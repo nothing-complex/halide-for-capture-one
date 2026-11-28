@@ -1245,9 +1245,10 @@ internal static class SpektraFilmTool
             var version = typeof(LookPanel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
             // Export only the enumerated state and version identities. The log,
             // variant, paths, metadata and control values stay on the computer.
+            var display = DisplayProfileDiagnostic.Read(window);
             return JsonSerializer.Serialize(new
             {
-                SchemaVersion = 3,
+                SchemaVersion = 4,
                 Build = version,
                 CaptureOne = LaunchHealth.HostVersion,
                 RendererProtocol = RendererProtocol.Version,
@@ -1258,7 +1259,8 @@ internal static class SpektraFilmTool
                 {
                     Encoding = "sRGB",
                     RecipeProofing = P1.C1.ApplicationSettings.Default.IsProofingRecipeSettings,
-                    WindowsAssociatedIccSha256 = DisplayProfileDiagnostic.ReadAssociatedIccSha256(window),
+                    WindowsDisplayColorMode = display.Mode.ToString(),
+                    WindowsAssociatedIccSha256 = display.AssociatedIccSha256,
                     SpektrafilmAnalysisInput = "SettledViewerPreview",
                     CaptureOneAnalysisInput = "CaptureOneDevelopment",
                 },

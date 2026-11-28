@@ -22,6 +22,7 @@
     <Compile Include="../../NativePanel/ViewerCacheBudget.cs" Link="ViewerCacheBudget.cs" />
     <Compile Include="../../NativePanel/ViewerRenderSession.cs" Link="ViewerRenderSession.cs" />
     <Compile Include="../../NativePanel/ViewerDisplayBitmap.cs" Link="ViewerDisplayBitmap.cs" />
+    <Compile Include="../../NativePanel/WindowsDisplayColor.cs" Link="WindowsDisplayColor.cs" />
     <Compile Include="../../NativePanel/DevelopedFrameDescription.cs" Link="DevelopedFrameDescription.cs" />
     <Compile Include="../../NativePanel/ColorTransfer.cs" Link="ColorTransfer.cs" />
     <Compile Include="../../NativePanel/SrgbDelivery.cs" Link="SrgbDelivery.cs" />

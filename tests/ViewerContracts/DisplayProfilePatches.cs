@@ -10,6 +10,24 @@ using System.Windows.Media.Imaging;
 
 internal static partial class Program
 {
+    private static void TestWindowsDisplayColor()
+    {
+        Check(WindowsDisplayColor.ModernMode(0) == WindowsDisplayColorMode.Sdr
+            && WindowsDisplayColor.ModernMode(1) == WindowsDisplayColorMode.WideColor
+            && WindowsDisplayColor.ModernMode(2) == WindowsDisplayColorMode.Hdr,
+            "the exact DisplayConfig active mode distinguishes SDR, WCG and HDR");
+        Check(WindowsDisplayColor.ModernMode(uint.MaxValue) == WindowsDisplayColorMode.Unknown,
+            "unknown future modes remain unclassified");
+        Check(WindowsDisplayColor.LegacyMode(2, false) == WindowsDisplayColorMode.AdvancedColor
+            && WindowsDisplayColor.LegacyMode(4, true) == WindowsDisplayColorMode.AdvancedColor,
+            "the legacy active flags indicate Advanced Color without guessing HDR");
+        Check(WindowsDisplayColor.LegacyMode(1, false) == WindowsDisplayColorMode.Sdr
+            && WindowsDisplayColor.LegacyMode(1, true) == WindowsDisplayColorMode.Unknown,
+            "a legacy capable display does not prove active HDR or rule out Windows 11 automatic SDR management");
+        Check(WindowsDisplayColor.Read("Spektrafilm test device with no matching path") == WindowsDisplayColorMode.Unknown,
+            "the query does not use the primary display for a missing device");
+    }
+
     private static void MeasureWpfDisplayPatches(string profile, string report)
     {
         var patches = new byte[][]

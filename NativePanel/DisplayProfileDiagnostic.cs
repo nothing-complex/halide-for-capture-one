@@ -9,10 +9,15 @@ internal static class DisplayProfileDiagnostic
 {
     // Query the Windows profile association on demand. This does not tell us
     // which color transforms the host or the compositor actually applies.
-    internal static string? ReadAssociatedIccSha256(object window)
+    internal static (WindowsDisplayColorMode Mode, string? AssociatedIccSha256) Read(object window)
     {
-        if (window is not Form { IsDisposed: false, IsHandleCreated: true } form) return null;
+        if (window is not Form { IsDisposed: false, IsHandleCreated: true } form) return default;
         var device = Screen.FromHandle(form.Handle).DeviceName;
+        return (WindowsDisplayColor.Read(device), ReadAssociatedIccSha256(device));
+    }
+
+    private static string? ReadAssociatedIccSha256(string device)
+    {
         var context = CreateDCW(device, device, null, IntPtr.Zero);
         if (context == IntPtr.Zero) return null;
         try

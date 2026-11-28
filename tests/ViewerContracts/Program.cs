@@ -90,6 +90,12 @@ internal static partial class Program
             MeasureWpfDisplayPatches(alternateIcc, patchReport);
             return;
         }
+        if (args is ["--windows-display-color"])
+        {
+            TestWindowsDisplayColor();
+            Console.WriteLine($"PASS: {assertions} Windows display mode checks.");
+            return;
+        }
         if (args.Length > 0)
         {
             RunContracts(Directory.CreateDirectory(Path.GetFullPath(args[0])).FullName);

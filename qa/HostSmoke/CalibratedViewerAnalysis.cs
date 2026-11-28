@@ -93,7 +93,7 @@ public static partial class StartupHook
                 "all three film histogram distributions change with the visible frame");
             using var report = JsonDocument.Parse((string)Call(panel, "BuildSupportDetails")!);
             var presentation = report.RootElement.GetProperty("ViewerPresentation");
-            Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 3
+            Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 4
                 && presentation.GetProperty("SpektrafilmAnalysisInput").GetString() == "SettledViewerPreview"
                 && presentation.GetProperty("CaptureOneAnalysisInput").GetString() == "CaptureOneDevelopment"
                 && !presentation.GetRawText().Contains(chart, StringComparison.OrdinalIgnoreCase),

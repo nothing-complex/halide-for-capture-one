@@ -18,6 +18,17 @@ public static partial class StartupHook
     private static async Task TestNativeSupportDiagnostics(FieldInfo hookField, object exportHook, object hosted,
         object panel, object window, object spatial, object store, Guid variant, object exposure, CheckBox toggle)
     {
+        using (var support = JsonDocument.Parse((string)Call(panel, "BuildSupportDetails")!))
+        {
+            var report = support.RootElement;
+            var presentation = report.GetProperty("ViewerPresentation");
+            var mode = presentation.GetProperty("WindowsDisplayColorMode").GetString();
+            Check(report.GetProperty("SchemaVersion").GetInt32() == 4
+                && presentation.GetProperty("Encoding").GetString() == "sRGB"
+                && mode is "Unknown" or "Sdr" or "WideColor" or "Hdr" or "AdvancedColor",
+                "the live report distinguishes the Windows display mode from the sRGB Viewer bitmap");
+            File.WriteAllText(Path.Combine(folder, "display-presentation.json"), presentation.GetRawText());
+        }
         var route = (TextBlock)Field(panel, "exportRouteStatus")!;
         var saveWarning = (TextBlock)Field(panel, "saveError")!;
         var bridgeWarning = (TextBlock)Field(panel, "exportBridgeStatus")!;
