@@ -88,6 +88,7 @@ param(
     [string] $DevelopmentLeaseFixtureDirectory,
     [string] $DeviceLossFixtureDirectory,
     [string] $CalibrationChart,
+    [string] $NativeAlphaFixture,
     [switch] $CalibratedViewerAnalysis,
     [string] $ResultsDirectory
 )
@@ -112,6 +113,24 @@ if ($CalibratedViewerAnalysis) {
     if (!$CalibrationChart -or !$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
         throw 'Calibrated Viewer analysis requires its own copied chart, test catalog and native settings backup.'
     }
+}
+if ($NativeAlphaFixture) {
+    $allowed=@('NativeAlphaFixture','SourceCatalog','CaptureOnePath','HostCompatibilityFixtureDirectory','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'Native alpha verification requires an isolated catalog and a verified preferences backup.'
+    }
+    $alphaRoot=Get-Item -LiteralPath $NativeAlphaFixture -Force
+    if (!$alphaRoot.PSIsContainer -or ($alphaRoot.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Use an ordinary directory from make-alpha-chart.py.'
+    }
+    $alphaInputs=@(foreach ($name in 'Alpha16.tif','Alpha16.png','reference.json') {
+        $asset=Get-Item -LiteralPath (Join-Path $alphaRoot.FullName $name) -Force
+        if ($asset.PSIsContainer -or ($asset.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $asset.Length -lt 1 -or $asset.Length -gt 1MB) { throw "Invalid native alpha fixture file: $name" }
+        $asset
+    })
+    $SkipRestart=$true
+    $ShowTool=$true
 }
 if ($NativeViewerTools) {
     $allowed=@('NativeViewerTools','SourceCatalog','CaptureOnePath','HostCompatibilityFixtureDirectory','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','SkipRestart')
@@ -928,6 +947,18 @@ if($SessionIsolation){
 }
 [IO.File]::WriteAllText((Join-Path $folder 'disposable-catalog.marker'),$sourceHash)
 $fixtureChart=$null
+$fixtureAlpha=$null
+if ($NativeAlphaFixture) {
+    $fixtureAlpha=Join-Path $folder 'Calibration'
+    [void][IO.Directory]::CreateDirectory($fixtureAlpha)
+    foreach ($asset in $alphaInputs) {
+        $copy=Join-Path $fixtureAlpha $asset.Name
+        Copy-Item -LiteralPath $asset.FullName -Destination $copy
+        if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $asset.FullName).Hash) {
+            throw "Native alpha fixture was not copied exactly: $($asset.Name)"
+        }
+    }
+}
 if ($CalibrationChart) {
     $calibration=Join-Path $folder 'Calibration'
     [void][IO.Directory]::CreateDirectory($calibration)
@@ -1058,6 +1089,7 @@ try {
     $env:SPEKTRAFILM_HOST_INACTIVE_VIEWER=if($ViewerInactiveRetention){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_SESSION=$sessionDatabase
     $env:SPEKTRAFILM_HOST_CALIBRATION=$fixtureChart
+    $env:SPEKTRAFILM_HOST_ALPHA_FIXTURE=$fixtureAlpha
     $env:SPEKTRAFILM_HOST_ORIGINAL_AVAILABILITY_PROBE=if($OriginalAvailabilityProbe){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_ORIGINAL_REPLACEMENT=if($NativeOriginalReplacement){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_DEVELOPMENT_DEADLINE=if($NativeDevelopmentDeadline){'1'}else{$null}

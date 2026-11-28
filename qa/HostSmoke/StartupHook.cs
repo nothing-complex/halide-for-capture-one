@@ -190,6 +190,11 @@ public static partial class StartupHook
                 await TestNativeLifetimeSoak(hook, (FrameworkElement)panel, cycles);
                 return;
             }
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_ALPHA_FIXTURE") is { Length: > 0 } alphaFixture)
+            {
+                await TestNativeViewerAlpha(panelAssembly, panel, spatial, window, alphaFixture);
+                return;
+            }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_CALIBRATION") is { Length: > 0 } chart)
             {
                 if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_CALIBRATED_VIEWER_ANALYSIS") == "1")

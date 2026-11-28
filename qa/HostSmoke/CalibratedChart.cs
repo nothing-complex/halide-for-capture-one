@@ -28,9 +28,10 @@ public static partial class StartupHook
         var importer = Activator.CreateInstance(importerType, nonPublic: true)!;
         var result = Call(importer, "ImportImage", chart, document, null, false)!;
         var status = Field(result, "Item1")?.ToString();
+        var format = Path.GetExtension(chart).TrimStart('.').ToUpperInvariant();
         if (status != "Ok" || Field(result, "Item2") is null)
-            throw new InvalidOperationException($"Capture One's actual catalog importer rejected the Bayer DNG ({status}).");
-        Check(true, "the native catalog importer accepted the documented Bayer DNG");
+            throw new InvalidOperationException($"Capture One's actual catalog importer rejected the {format} fixture ({status}).");
+        Check(true, $"the native catalog importer accepted the {format} fixture");
         var image = Field(result, "Item2")!;
         var variantType = core.GetType("P1.C1.Core.ICoreVariant", true)!;
         var provider = core.GetType("P1.C1.Core.Interfaces.ISelectedCollectionsProvider", true)!;
@@ -59,7 +60,7 @@ public static partial class StartupHook
         {
             await Task.Delay(100);
         }
-        Check(HasImported(), "the actual All Images collection contains the exact imported DNG variant");
+        Check(HasImported(), $"the actual All Images collection contains the exact imported {format} variant");
         var selection = provider.GetProperty("PrimarySelectedCollectionSelection")!.GetValue(document)!;
         var targetSelection = core.GetType("P1.C1.Core.Selection.ISelection", true)!.GetProperty("SelectedVariants")!.GetValue(selection)!;
         var select = core.GetType("P1.C1.Core.Selection.IVariantSelection", true)!.GetMethod("SelectAndSetAsPrimary")!;
