@@ -459,6 +459,20 @@ foreach ($name in $catalogFixtures.Keys) {
     [CatalogIdentityFixture]::Create($file, ($catalogSchema + "`n" + $catalogFixtures[$name]))
     $databasesByName[$name] = $file
 }
+$label = ('catalog %23 # [' + [char]0x00e9 + '].cocatalogdb')
+$padding = [Math]::Max(0, 285 - ($identityFixtures.Length + 1 + $label.Length))
+$longCatalog = Join-Path $identityFixtures (('x' * $padding) + $label)
+[IO.File]::Copy($databasesByName.updated, $longCatalog)
+$longHash = (Get-FileHash -LiteralPath $longCatalog -Algorithm SHA256).Hash
+Assert ($longCatalog.Length -ge 285) 'The catalog path exceeds legacy Win32 MAX_PATH'
+$longLease = [IO.File]::Open($longCatalog, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+try {
+    Confirm-CatalogIntegrity $longCatalog
+    Assert ((Get-CatalogDocumentId $longCatalog) -eq '22222222-2222-2222-2222-222222222222') 'Long literal Unicode paths work for read-only SQLite integrity and identity'
+} finally { $longLease.Dispose() }
+Assert ((Get-FileHash -LiteralPath $longCatalog -Algorithm SHA256).Hash -eq $longHash -and
+    !(Test-Path -LiteralPath ($longCatalog + '-wal')) -and !(Test-Path -LiteralPath ($longCatalog + '-journal')) -and
+    !(Test-Path -LiteralPath ($longCatalog + '-shm'))) 'Long-path SQLite verification leaves the database and its sidecars untouched'
 # Reuse the state already associated with this test-only source path.
 [IO.File]::Copy($databasesByName.original, $db, $true)
 $identityBackup = Save-CatalogBackup $db

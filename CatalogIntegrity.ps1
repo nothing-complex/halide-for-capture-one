@@ -386,9 +386,20 @@ namespace Spektrafilm
         {
             // The caller verifies the database is closed and holds it read-only.
             // Immutable URI mode prevents SQLite journal reads or writes.
-            var uri = new Uri(Path.GetFullPath(path)).AbsoluteUri + "?mode=ro&immutable=1";
+            var fullPath = Path.GetFullPath(path);
+            var file = new Uri(fullPath);
+            var uri = file.AbsoluteUri;
+            var options = "?mode=ro&immutable=1";
+            if (fullPath.Length >= 260)
+            {
+                // The long-path VFS raises SQLite's own limit. The escaped Win32
+                // extended prefix also lets non-long-path-aware hosts open the file.
+                var tail = file.IsUnc ? "UNC/" + uri.Substring("file://".Length) : uri.Substring("file:///".Length);
+                uri = "file:////%3F/" + tail;
+                options += "&vfs=win32-longpath";
+            }
             IntPtr database;
-            int open = sqlite3_open_v2(Utf8(uri), out database, 0x41, IntPtr.Zero); // READONLY | URI
+            int open = sqlite3_open_v2(Utf8(uri + options), out database, 0x41, IntPtr.Zero); // READONLY | URI
             try
             {
                 if (open != 0) throw Failure(operation, ReadError(database));

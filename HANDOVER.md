@@ -1686,7 +1686,13 @@ Evidence is in `.test-results/catalog-restore-resume-final-ps51-20261120.log`, `
 - [x] Force-stop a separate backup process after both companions are visible. The next backup removes the verified leftovers and private staging, keeps the prior database, manifest and archive byte-exact, and preserves a deliberately mismatched pair. The updated rollback test verifies that an obstructed archive preserves the obstruction and rolls back only the newly published manifest.
 - [ ] A physical power cut and a genuinely full volume still need independent coverage. Older unpaired archives without a manifest are preserved.
 
-Windows PowerShell 5.1 and PowerShell 7 each passed 167 checks. See `.test-results/backup-publication-recovery/final-ps51/catalog-backup.log` and `.test-results/bpr7/catalog-backup.log`. Use a short fixture results path on Windows. The longer PowerShell 7 path exceeded 260 characters in the SQLite identity check. This run used synthetic catalogs and wrote no images.
+Windows PowerShell 5.1 and PowerShell 7 each passed 167 checks. See `.test-results/backup-publication-recovery/final-ps51/catalog-backup.log` and `.test-results/bpr7/catalog-backup.log`. The first deep PowerShell 7 attempt exposed a separate SQLite open limit and the short-path rerun passed. This run used synthetic catalogs and wrote no images.
+
+### Windows long paths in backup and restore
+
+The shared read-only catalog check supplies SQLite's long-path VFS and an escaped extended Windows path when the normalized pathname reaches 260 characters. Testing the previous 269-character failure showed that the VFS alone still returned SQLite error 14 in PowerShell 7. The extended path allowed the open with the same immutable read flags. A 285-character catalog path containing Unicode, a literal percent escape and a hash passes integrity and native identity checks with a read lease. The fixture compares the original SHA-256 and verifies no SQLite sidecars were created. Both Windows PowerShell 5.1 and PowerShell 7 pass 170 checks including the full deeper backup and restore run. Deep UNC paths are formatted as extended UNC paths and still need a live share test. [SQLite Windows VFS](https://www.sqlite.org/vfs.html)
+
+Evidence is in `.test-results/backup-publication-recovery/{deep-ps51,deep-ps7}/catalog-backup.log`. These runs used synthetic catalogs and wrote no images.
 
 ## Viewer pixel cache lifetime
 
