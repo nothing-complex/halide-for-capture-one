@@ -1845,7 +1845,8 @@
         "Verify a read-only numbering forecast against a real two-photo Capture One batch with both Spektrafilm masters off. Use a fresh native observation token with its local value seeded. Future names match the actual files, including native Original Name and two Counter tokens. Values 41 and 44 use one step per photo and Capture One ends at 47. The 102-check fixture verifies exact embedded recipe ICC, 16-bit delivery, and the recipe and donor backups.",
         "Run the forecast in confirmed native recipe batches. Save the approved paths and counter range before advancing the live counter. The 104-check native control and the 122-check licensed production fixture agree on Add Suffix and Skip, preserving the occupied TIFF and ending at 47. The enabled TIFF verifies the film path, 16-bit delivery and recipe ICC. The version 4 journal preserves filenames and tests reconciliation of a reserved range in the 12,703-check Windows suite.",
         "Match Capture One 16.4.6 when Counter text appears in the recipe folder. The licensed native control proves that the folder manager preserves the token literally and only the filename consumes counter numbers. Remove the redundant refusal of numbered filenames inside that folder. The 150-check production fixture matches the independent native paths and counter values for both templates, verifies the film and 16-bit delivery, and matches the exact recipe ICC. The donor catalog and all nine recipes verify.",
-        "Reconcile the saved numbered range after a real Capture One termination. A restart loses the native value 53 and reopens at 0. The Resume prompt discloses the forward advance and current increment. A stale approval fails after the increment changes, a decline preserves all files and counters, and a confirmed recovery retains its original four filenames and ends at 53. Pass 12,705 Windows checks plus 20 first-launch and 24 restart assertions on 16.4.6. The restarted fixture reconciles a published film TIFF and renders the pending RAF in the original recipe folder."
+        "Reconcile the saved numbered range after a real Capture One termination. A restart loses the native value 53 and reopens at 0. The Resume prompt discloses the forward advance and current increment. A stale approval fails after the increment changes, a decline preserves all files and counters, and a confirmed recovery retains its original four filenames and ends at 53. Pass 12,705 Windows checks plus 20 first-launch and 24 restart assertions on 16.4.6. The restarted fixture reconciles a published film TIFF and renders the pending RAF in the original recipe folder.",
+        "Both native commands now dispatch the confirmed enabled recipe set for one photo or a multi-selection. Freeze each native recipe, preflight every output, and keep one version 5 job per variant and recipe with its original directory and filename. Capture One shares a per-photo counter and the last enabled recipe controls advancement. The 63-check live fixture compares native versus film TIFF and PNG names, correct counter use, differing geometry and exact recipe ICC, and verifies film only for the enabled variant. The version 5 Windows checks reject missing or duplicate pairs and inconsistent originals."
       ],
       "evidence_paths": [
         "NativePanel/SpektraFilmTool.cs",
@@ -1983,10 +1984,16 @@
         ".test-results/host-numbered-subfolder-production-20261128/first.passed",
         ".test-results/contracts-numbered-recovery-20261128/ViewerContracts.log",
         ".test-results/host-numbered-batch-recovery-approved-20261128/native-batch-counter-recovery.jsonl",
-        ".test-results/host-numbered-batch-recovery-approved-20261128/native-batch-recovered.json"
+        ".test-results/host-numbered-batch-recovery-approved-20261128/native-batch-recovered.json",
+        "NativePanel/SpatialPreview.RecipeSet.cs",
+        "qa/HostSmoke/NativeMultiRecipeExport.cs",
+        ".test-results/contracts-multi-recipe-20261128/ViewerContracts.log",
+        ".test-results/host-multi-recipe-final-20261128/first.passed",
+        ".test-results/host-multi-recipe-final-20261128/native-multi-recipe.json",
+        ".test-results/host-single-recipe-multi-route-regression-20261128/first.passed"
       ],
       "remaining_work": [
-        "Verify numbered recovery before publication of the interrupted item as well as after the proven publication seam. Multiple simultaneously active recipes remain outside the verified route.",
+        "Verify numbered recovery before publication of the interrupted item and complete a real multi-recipe restart. Version 5 journal reopening and the normal native multi-recipe routes are verified. Measure reuse of native development and film rendering between compatible recipes.",
         "The wider location token matrix, automatic Overwrite, tiling and other format and quality settings remain open. Extend multi-folder checks to native confirmation, different filesystem and alias cases, and the outstanding interrupted retry in VE-13. The absent explicit custom base is verified on local NTFS for both native commands and native batch, with redirected automatic creation refused by the Windows contract.",
         "Determine whether the first existing-folder TIFF's repeatability outlier has a reproducible cause. Preserve the November 28 comparison rather than repeating the unchanged fixture.",
         "Verify editable guides with a licensed Studio or Enterprise document and selected native PSB recipes on an admitted Capture One 16.7 host. Cover 16.7 mask export metadata, watermark tokens, output profiles, post-film Screen and Print sharpening, remaining delivery settings and sidecars. Explicit overwrite still requires Save approval."
@@ -4043,7 +4050,8 @@
         "Use an extended normalized path for the Win32 staging open that marks temporary files for removal on process exit. A Windows state fixture verifies that a forcibly stopped writer releases its stage on a deep NTFS path. The shared-writer regression passes all 12,603 Viewer and export assertions. This proves the staging path behavior independently of the host's own recipe path support.",
         "Both native commands journal one immutable output per image in a shared recipe folder without folder approval. Duplicate stems use Capture One numeric suffixes. An all-skipped batch writes separate read-only receipts, preserves the file and closes the native confirmation. The 51-check fixture observes saved film on one selected variant and native-only processing on the other.",
         "Version 2 batch plans pin the approved Windows directory identity and persist the exact per-photo destination. Older flat plans still reopen. A licensed batch started from native Previous Settings, reached active encoding, was interrupted and reopened all four job IDs. It reconciled a published TIFF, rendered the unchanged pending TIFF and kept its prior Skip decision after the skipped file moved. Only three native metadata refresh timestamps are excluded from the model comparison. The 53-check negative fixture still rejects actual native adjustment edits. The 20 first-run and 23 restart assertions verify all original recipe files and the donor catalog.",
-        "Version 4 numbered jobs reopen after the licensed host loses its own counter on termination. Explicit approval reconciles the forward range and rejects stale values. A four-photo native Previous Settings run recognizes one film TIFF already published, renders a separate pending 16-bit TIFF, retains the first TIFF exact and preserves the earlier Skip decision and bytes. Pass 20 pre-termination and 24 restart checks with the original catalog and recipes verified."
+        "Version 4 numbered jobs reopen after the licensed host loses its own counter on termination. Explicit approval reconciles the forward range and rejects stale values. A four-photo native Previous Settings run recognizes one film TIFF already published, renders a separate pending 16-bit TIFF, retains the first TIFF exact and preserves the earlier Skip decision and bytes. Pass 20 pre-termination and 24 restart checks with the original catalog and recipes verified.",
+        "Version 5 plans retain independent job IDs and the original recipe for multiple deliveries of one variant. The native one- and two-photo matrix verifies terminal receipts for all files. Windows tests reopen the stored pair matrix and reject duplicate recipes, incomplete variant/recipe sets and inconsistent original IDs."
       ],
       "evidence_paths": [
         "NativePanel/SpatialPreview.cs",
@@ -4149,7 +4157,9 @@
         ".test-results/host-multi-root-restart-20261128/independent-multi-root-evidence.json",
         "qa/HostSmoke/NativeBatchRecovery.cs",
         ".test-results/host-numbered-batch-recovery-approved-20261128/restart.passed",
-        ".test-results/host-numbered-batch-recovery-approved-20261128/native-batch-recovered.json"
+        ".test-results/host-numbered-batch-recovery-approved-20261128/native-batch-recovered.json",
+        ".test-results/contracts-multi-recipe-20261128/ViewerContracts.log",
+        ".test-results/host-multi-recipe-final-20261128/native-multi-recipe.json"
       ],
       "remaining_work": [
         "Extend verified retry tests to other mask families and external camera ICC files resolved through the native profile library. Verify a stop during native batch plan preparation ahead of the journal write and other native stages. Extend restart fingerprint coverage beyond the demonstrated metadata timestamp case. Verify re-rendering of the interrupted image after a changed film setting is restored. Measure descriptor preparation on large network-backed originals.",

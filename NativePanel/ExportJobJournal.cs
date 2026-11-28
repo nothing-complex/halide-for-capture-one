@@ -50,7 +50,8 @@ internal sealed record ExportBatchRoot(string Folder, OutputPathGuard.DirectoryI
 internal sealed record ExportBatchEntry(Guid JobId, Guid ImageId, Guid VariantId, string OriginalPath, string Destination,
     ExportRetryDescriptor? Retry,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SkipExisting = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExportBatchRoot? RecipeRoot = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExportBatchRoot? RecipeRoot = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RecipeName = null);
 
 internal enum ExportCounterAction { Reject, Reserve, Keep }
 
@@ -82,8 +83,11 @@ internal sealed record ExportBatchPlan(int Version, Guid Id, DateTime AcceptedUt
 {
     internal static ExportBatchPlan Create(string folder, ExportBatchEntry[] entries, OutputPathGuard.DirectoryIdentity? rootIdentity = null,
         ExportBatchCounter? counter = null) =>
-        new(counter is not null ? 4 : entries.Any(item => item.RecipeRoot is not null) ? 3 : rootIdentity is null ? 1 : 2,
+        new(entries.Any(item => item.RecipeName is not null) ? 5
+            : counter is not null ? 4 : entries.Any(item => item.RecipeRoot is not null) ? 3 : rootIdentity is null ? 1 : 2,
             Guid.NewGuid(), DateTime.UtcNow, folder, entries, RootIdentity: rootIdentity, Counter: counter);
+
+    internal int CounterSlots => Version == 5 ? Entries.DistinctBy(entry => entry.VariantId).Count() : Entries.Length;
 
     internal ExportBatchRoot? RootFor(ExportBatchEntry entry) =>
         entry.RecipeRoot ?? (RootIdentity is { } identity ? new ExportBatchRoot(Folder, identity) : null);
@@ -104,7 +108,7 @@ internal sealed record ExportReceipt([property: JsonRequired] int Version, [prop
 
 internal sealed class ExportJobJournal(string directory, Action<string> log)
 {
-    private const int MaxBatchEntries = 1000;
+    internal const int MaxBatchEntries = 1000;
     private const int MaxBatchBytes = 4 * 1024 * 1024;
     private string BatchPath => Path.Combine(directory, "batch", "pending.json");
     // Windows cannot replace an open destination even when the reader shares
@@ -208,25 +212,27 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
     private static void ValidateBatch(ExportBatchPlan plan)
     {
         var sharedRoot = plan.RootIdentity;
-        var individualRoots = plan.Version == 3 || plan.Version == 4 && sharedRoot is null;
-        if (plan.Version is not (1 or 2 or 3 or 4) || plan.Id == Guid.Empty || !Path.IsPathFullyQualified(plan.Folder)
-            || plan.Version is (1 or 3) && sharedRoot is not null || plan.Version == 2 && sharedRoot is null
+        var recipeSet = plan.Version == 5;
+        var individualRoots = plan.Version is 3 or 5 || plan.Version == 4 && sharedRoot is null;
+        if (plan.Version is not (1 or 2 or 3 or 4 or 5) || plan.Id == Guid.Empty || !Path.IsPathFullyQualified(plan.Folder)
+            || plan.Version is (1 or 3 or 5) && sharedRoot is not null || plan.Version == 2 && sharedRoot is null
             || sharedRoot is not null && !Path.IsPathFullyQualified(sharedRoot.FinalName)
             || plan.AcceptedUtc.Ticks > DateTime.MaxValue.Ticks - MaxBatchEntries
             || plan.Entries is not { Length: > 0 and <= MaxBatchEntries }
-            || (plan.Version == 4) != (plan.Counter is not null)
-            || plan.Counter is { } counter && !counter.Valid(plan.Entries.Length))
+            || !recipeSet && (plan.Version == 4) != (plan.Counter is not null))
             throw new InvalidDataException("The saved export batch is invalid.");
         var ids = new System.Collections.Generic.HashSet<Guid>();
-        var variants = new System.Collections.Generic.HashSet<Guid>();
+        var variants = new System.Collections.Generic.HashSet<(Guid Variant, string? Recipe)>();
         var paths = new System.Collections.Generic.Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in plan.Entries)
         {
-            if (item is null || item.JobId == Guid.Empty || !ids.Add(item.JobId) || item.VariantId == Guid.Empty || !variants.Add(item.VariantId)
+            if (item is null || item.JobId == Guid.Empty || !ids.Add(item.JobId) || item.VariantId == Guid.Empty
+                || !variants.Add((item.VariantId, item.RecipeName))
                 || item.ImageId == Guid.Empty || !Path.IsPathFullyQualified(item.OriginalPath) || !Path.IsPathFullyQualified(item.Destination)
                 || item.Retry is { Valid: false } || item.SkipExisting && item.Retry is not null
                 || individualRoots != (item.RecipeRoot is not null)
-                || plan.Counter is not null && !item.SkipExisting && item.Retry is null
+                || recipeSet != (item.RecipeName is not null) || recipeSet && (string.IsNullOrWhiteSpace(item.RecipeName) || item.RecipeName.Length > 4096)
+                || (plan.Counter is not null || recipeSet) && !item.SkipExisting && item.Retry is null
                 || item.RecipeRoot is { } approved && (!Path.IsPathFullyQualified(approved.Folder)
                     || approved.Identity is null || !Path.IsPathFullyQualified(approved.Identity.FinalName)))
                 throw new InvalidDataException("A saved export batch item is invalid.");
@@ -239,6 +245,17 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
             if (!paths.TryAdd(destination, item.SkipExisting) && (!item.SkipExisting || !paths[destination]))
                 throw new InvalidDataException("Two batch items would write to the same destination.");
         }
+        if (recipeSet)
+        {
+            var names = plan.Entries.Select(item => item.RecipeName!).ToHashSet(StringComparer.Ordinal);
+            if (names.Count < 2 || names.Count * plan.CounterSlots != plan.Entries.Length
+                || plan.Counter is { } range && !names.Contains(range.Recipe)
+                || plan.Entries.GroupBy(item => item.VariantId).Any(group => group.Any(item => item.ImageId != group.First().ImageId
+                    || !StringComparer.OrdinalIgnoreCase.Equals(item.OriginalPath, group.First().OriginalPath))))
+                throw new InvalidDataException("The saved recipe set is incomplete or its images changed.");
+        }
+        if (plan.Counter is { } counter && !counter.Valid(plan.CounterSlots))
+            throw new InvalidDataException("The saved Output Counter range is invalid.");
     }
 
     private static bool ValidReceipt(ExportReceipt receipt, string path) =>

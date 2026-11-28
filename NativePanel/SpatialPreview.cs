@@ -21,10 +21,11 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using P1.C1.Core.DestinationProcessing;
 using P1.C1.Core.ModelEntities;
 using P1.C1.Framework.Win10.ToastNotifications.Templates;
 
-internal sealed class SpatialPreview : IDisposable
+internal sealed partial class SpatialPreview : IDisposable
 {
     private const int InitialPreviewLongEdge = 1200;
     private const int DragSettleDelay = 220;
@@ -688,7 +689,8 @@ internal sealed class SpatialPreview : IDisposable
         OutputPathGuard.ApprovedDestination? Destination = null,
         ExportBatchPlan? Plan = null, ExportBatchEntry? Entry = null);
 
-    private async Task<BatchExport> CaptureBatchSourceAsync(HostProfile.Selection item, CancellationToken token)
+    private async Task<BatchExport> CaptureBatchSourceAsync(HostProfile.Selection item, CancellationToken token,
+        IDestinationProcessingSettings? destination = null)
     {
         var target = HostProfile.TargetFor(item.Variant);
         var saved = readBatchLook(target.VariantId);
@@ -700,7 +702,7 @@ internal sealed class SpatialPreview : IDisposable
             : LookRendererOptions.Build(saved.Look, input.Id, encoding, export: true, draft: false, saved.Optics, fastSynthesis: false);
         var original = await Task.Run(() => new OutputPathGuard.OriginalFile(target.SourcePath), token).WaitAsync(token);
         token.ThrowIfCancellationRequested();
-        var snapshot = HostImageSource.CaptureBatchExport(item, target, input.Space);
+        var snapshot = HostImageSource.CaptureBatchExport(item, target, input.Space, destination);
         if (snapshot.Recipe is not { } recipe)
             throw new InvalidOperationException("Select an Export Recipe before starting a batch.");
         return new(target, snapshot, input, encoding, strength, arguments, original, snapshot.ReadRetryModel(),
@@ -997,7 +999,7 @@ internal sealed class SpatialPreview : IDisposable
             if (plan.Counter is { } counter)
             {
                 var live = (Value: document.OutputCounter, Increment: document.OutputCounterIncrement);
-                var next = counter.At(plan.Entries.Length);
+                var next = counter.At(plan.CounterSlots);
                 if (live.Value < next)
                 {
                     approvedCounter = live;
@@ -1038,7 +1040,9 @@ internal sealed class SpatialPreview : IDisposable
                             continue;
                         }
                     }
-                    var source = await CaptureBatchSourceAsync(HostProfile.RecoverSelection(window, document, entry), token);
+                    var recipe = entry.RecipeName is { } name ? HostImageSource.FindEnabledRecipe(window, name)
+                        ?? throw new InvalidOperationException($"Enable the saved Export Recipe '{name}' to resume this file.") : null;
+                    var source = await CaptureBatchSourceAsync(HostProfile.RecoverSelection(window, document, entry), token, recipe);
                     var approved = await Task.Run(() => approvedRoot is not null
                         ? source.Original.ApproveInBatch(entry.Destination, approvedRoot.Folder, approvedRoot.Identity)
                         : source.Original.Approve(entry.Destination), token).WaitAsync(token);
@@ -1106,15 +1110,17 @@ internal sealed class SpatialPreview : IDisposable
         if (plan.Counter is not { } counter)
             return plan;
         stop.ThrowIfCancellationRequested();
-        var next = counter.At(plan.Entries.Length);
+        var next = counter.At(plan.CounterSlots);
         var current = (document.OutputCounter, document.OutputCounterIncrement);
-        switch (counter.Action(current.OutputCounter, current.OutputCounterIncrement, plan.Entries.Length, resuming, approvedRecovery))
+        switch (counter.Action(current.OutputCounter, current.OutputCounterIncrement, plan.CounterSlots, resuming, approvedRecovery))
         {
             case ExportCounterAction.Reject:
                 throw new InvalidOperationException("Capture One's Output Counter changed after approval. Resume again to review the current counter.");
             case ExportCounterAction.Reserve:
-                var recipe = HostImageSource.ActiveRecipe(window);
-                if (recipe?.Name != counter.Recipe || recipe.Filename != counter.Template
+                var recipeMatches = plan.Version == 5
+                    ? HostImageSource.FindEnabledRecipe(window, counter.Recipe)?.DestinationFilename == counter.Template
+                    : HostImageSource.ActiveRecipe(window) is { } recipe && recipe.Name == counter.Recipe && recipe.Filename == counter.Template;
+                if (!recipeMatches
                     || current != (document.OutputCounter, document.OutputCounterIncrement))
                     throw new InvalidOperationException("Capture One's recipe or Output Counter changed. Check the active recipe before resuming or discard the saved batch.");
                 // The accepted paths were durably saved before this absolute

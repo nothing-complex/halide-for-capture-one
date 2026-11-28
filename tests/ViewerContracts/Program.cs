@@ -547,6 +547,37 @@ internal static partial class Program
             Check(rejected && reader.ReadPendingBatch()?.Counter == committed,
                 "invalid numbered approval cannot replace the last durable reservation");
         }
+
+        var recipeSet = ExportBatchPlan.Create(approved, new[]
+        {
+            entries[0] with { RecipeRoot = firstRoot, RecipeName = "Recipe" },
+            entries[0] with { JobId = Guid.NewGuid(), Destination = Path.Combine(other, "Proof.png"),
+                RecipeRoot = otherRoot, RecipeName = "Proof" },
+            entries[1] with { RecipeRoot = firstRoot, RecipeName = "Recipe" },
+            entries[1] with { JobId = Guid.NewGuid(), Destination = Path.Combine(other, "Proof 2.png"),
+                RecipeRoot = otherRoot, RecipeName = "Proof" },
+        }, counter: committed);
+        writer.SaveBatch(recipeSet);
+        var reopenedRecipes = reader.ReadPendingBatch();
+        Check(reopenedRecipes is { Version: 5, CounterSlots: 2 } && reopenedRecipes.Counter == committed
+            && reopenedRecipes.Entries.SequenceEqual(recipeSet.Entries)
+            && reopenedRecipes.Counter.At(reopenedRecipes.CounterSlots) == 47,
+            "a recipe set keeps one task per recipe and variant but one Output Counter slot per variant");
+        foreach (var invalid in new[]
+        {
+            recipeSet with { Entries = recipeSet.Entries[..3] },
+            recipeSet with { Entries = [recipeSet.Entries[0],
+                recipeSet.Entries[1] with { RecipeName = "Recipe" }, .. recipeSet.Entries[2..]] },
+            recipeSet with { Entries = [recipeSet.Entries[0],
+                recipeSet.Entries[1] with { ImageId = Guid.NewGuid() }, .. recipeSet.Entries[2..]] },
+        })
+        {
+            rejected = false;
+            try { writer.SaveBatch(invalid); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected && reader.ReadPendingBatch()?.Id == recipeSet.Id,
+                "incomplete recipe sets, duplicate recipes per variant and mismatched originals are rejected");
+        }
     }
 
     private static void TestExportJobJournal(string folder)

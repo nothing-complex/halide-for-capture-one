@@ -92,7 +92,9 @@ If the filename includes **Output Counter**, confirming a supported direct batch
 
 If Capture One closes during a batch, reopen the same catalog and choose **Resume interrupted batch**. Confirm the original destination to continue verified jobs at their approved filenames. If Capture One lost the reserved counter range, the confirmation shows the exact advance needed. Approving it keeps the saved filenames and your current increment. Spektrafilm recognizes an already saved file by its checksum and completes that job. Other existing files in the approved folder are preserved. Images with changed settings stay pending so you can restore the look or recipe and try again. **Discard interrupted batch** clears the pending jobs and keeps the files already exported.
 
-Choose one enabled recipe for Spektrafilm export. Export supports a canvas up to 100 megapixels and 16,384 pixels per edge when system and GPU memory allow it. Grain synthesis supports up to 32 megapixels. Choose a smaller Export Recipe if a requested frame exceeds these limits. Turn off **Enable Spektrafilm** for the variants you want to export through Capture One alone.
+You can enable several supported Export Recipes for one photo or a selection. Each recipe keeps its own format, dimensions, profile, name and destination. Use 16-bit TIFF, PNG, PSD or PSB recipes with resolvable destinations. The batch checks every recipe before writing files. Capture One shares the same counter value across the recipes for a photo and advances to the next number when its last enabled recipe uses the Counter token.
+
+Export supports a canvas up to 100 megapixels and 16,384 pixels per edge when system and GPU memory allow it. Grain synthesis supports up to 32 megapixels. Choose a smaller Export Recipe if a requested frame exceeds these limits. Turn off **Enable Spektrafilm** for the variants you want to export through Capture One alone.
 
 ### .cube export
 

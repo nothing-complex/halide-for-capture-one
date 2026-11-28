@@ -21,6 +21,7 @@ using P1.C1.Components.Docking.WPF;
 using P1.C1.Components.Docking.WPF.Floating;
 using P1.C1.Components.InspectorTools;
 using P1.C1.Controls.Inspector.Dummy;
+using P1.C1.Core.DestinationProcessing;
 using P1.C1.Core.Interfaces;
 using P1.C1.Core.Messaging;
 using P1.C1.Core.ModelEntities;
@@ -131,6 +132,8 @@ internal static class SpektraFilmTool
         internal Task<bool> ExportAsync(Window? owner) => panel.ExportAsync(owner);
         internal Task<int> ExportBatchAsync(Window? owner) =>
             panel.ExportSelectedImagesWithOwnerAsync(owner, ChooseBatchFolder, useRecipeDestination: true);
+        internal Task<int> ExportRecipeSetAsync(Window? owner, bool multiple, IDestinationProcessingSettings[] recipes) =>
+            panel.ExportRecipeSetAsync(owner, multiple, recipes);
         internal bool ProtectPendingLooks() => panel.ProtectPendingLooks();
         internal void SetExportBridgeStatus(ExportBridgeState state, string? detail = null) => panel.SetExportBridgeStatus(state, detail);
         internal InspectorToolHeaderViewModel CreateDockedHeader(ILifeCycleRegistrationService registration) =>
@@ -1061,6 +1064,14 @@ internal static class SpektraFilmTool
         }
 
         internal bool IsSpektraExportActive => SyncSelection() && IsSpektraFilmEnabled;
+
+        internal Task<int> ExportRecipeSetAsync(Window? owner, bool multiple, IDestinationProcessingSettings[] recipes)
+        {
+            if (disposed || !StocksReady || defaultLook is null) return Task.FromResult(0);
+            FlushLooks();
+            var selected = multiple ? HostProfile.CaptureSelectionSet(window, document) : [HostProfile.ReadSelection(window)];
+            return opticalPreview.ExportRecipeSetAsync(selected, owner, recipes);
+        }
 
         internal Task<int> ExportSelectedImagesWithOwnerAsync(Window? owner, Func<OpenFolderDialog, Window?, string?> chooseFolder,
             bool useRecipeDestination)

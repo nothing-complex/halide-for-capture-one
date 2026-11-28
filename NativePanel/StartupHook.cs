@@ -333,6 +333,7 @@ internal static class StartupHook
                 hosted.WouldLoseSavedLook)
             {
                 Batch = new(hosted.ExportBatchAsync, () => hosted.BatchExportReady, hosted.NeedsBatchLook),
+                RecipeSet = hosted.ExportRecipeSetAsync,
             };
             hosted.SetExportBridgeStatus(ExportBridgeState.Connected);
         }

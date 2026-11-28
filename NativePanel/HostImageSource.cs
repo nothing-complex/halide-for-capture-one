@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -155,6 +156,18 @@ internal static class HostImageSource
         return ReadRecipe(selection, ref settings);
     }
 
+    internal static IDestinationProcessingSettings[] CopyRecipes(IEnumerable<IDestinationProcessingSettings> recipes)
+    {
+        var profiles = (ColorProfileLibrary)ColorProfilesProperty.GetValue(null)!;
+        return recipes.Select(recipe => recipe.CreateDeepCopy(profiles, profiles.WatermarkProfilePath)).ToArray();
+    }
+
+    internal static IDestinationProcessingSettings? FindEnabledRecipe(object window, string name)
+    {
+        var selection = HostProfile.ReadSelection(window);
+        return DestinationManager(selection)?.EnabledDestinations.SingleOrDefault(recipe => recipe.Name == name);
+    }
+
     internal static Snapshot Capture(object window, HostProfile.Target target,
         PreviewInputSpace inputSpace = PreviewInputSpace.Srgb, bool captureRecipe = false) =>
         CaptureSnapshot(window, target, inputSpace, captureRecipe, forExport: false);
@@ -164,14 +177,14 @@ internal static class HostImageSource
         CaptureSnapshot(window, target, inputSpace, captureRecipe, forExport: true);
 
     internal static Snapshot CaptureBatchExport(HostProfile.Selection selection, HostProfile.Target target,
-        PreviewInputSpace inputSpace)
+        PreviewInputSpace inputSpace, IDestinationProcessingSettings? recipe = null)
     {
-        try { return CaptureSnapshot(selection, target, inputSpace, captureRecipe: true, forExport: true); }
+        try { return CaptureSnapshot(selection, target, inputSpace, captureRecipe: true, forExport: true, recipe); }
         catch (ExportSourceChangedException)
         {
             // An inactive variant may finish loading during its first native
             // settings read. Take one fresh snapshot before verification.
-            return CaptureSnapshot(selection, target, inputSpace, captureRecipe: true, forExport: true);
+            return CaptureSnapshot(selection, target, inputSpace, captureRecipe: true, forExport: true, recipe);
         }
     }
 
@@ -188,7 +201,7 @@ internal static class HostImageSource
         CaptureSnapshot(RequireSelection(window, target.VariantId, forExport), target, inputSpace, captureRecipe, forExport);
 
     private static Snapshot CaptureSnapshot(HostProfile.Selection selection, HostProfile.Target target,
-        PreviewInputSpace inputSpace, bool captureRecipe, bool forExport)
+        PreviewInputSpace inputSpace, bool captureRecipe, bool forExport, IDestinationProcessingSettings? destination = null)
     {
         var variant = selection.Variant;
         var image = variant.CoreImage;
@@ -221,17 +234,20 @@ internal static class HostImageSource
 
         var scheduler = SchedulerProperty.GetValue(null) as ImageCoreScheduler
             ?? throw new InvalidOperationException("Capture One’s image scheduler is unavailable.");
-        var recipe = captureRecipe ? ReadRecipe(selection, ref settings) : null;
+        var recipe = captureRecipe ? ReadRecipe(selection, ref settings, destination) : null;
         var host = StartupHook.VerifiedHost ?? throw new InvalidOperationException("The Capture One image source requires a verified host.");
         var description = new FrameSourceDescription(target.VariantId, target.SourceFormat, inputSpace, profileSha256, revision,
             host.FileVersion, host.AssemblySha256);
         return new Snapshot(scheduler, selection.Document, variant, profilePath, settings, description, recipe, nativeIdentity, target);
     }
 
-    private static RecipeInfo? ReadRecipe(HostProfile.Selection selection, ref IC_ProcessSettings settings)
+    private static IDestinationDocumentManager? DestinationManager(HostProfile.Selection selection) =>
+        GetDestinationManager?.Invoke(selection.Manager, new object[] { selection.Document }) as IDestinationDocumentManager;
+
+    private static RecipeInfo? ReadRecipe(HostProfile.Selection selection, ref IC_ProcessSettings settings,
+        IDestinationProcessingSettings? recipe = null)
     {
-        var manager = GetDestinationManager?.Invoke(selection.Manager, new object[] { selection.Document }) as IDestinationDocumentManager;
-        var recipe = manager?.SelectedDestination;
+        recipe ??= DestinationManager(selection)?.SelectedDestination;
         if (recipe is null)
             return null;
 

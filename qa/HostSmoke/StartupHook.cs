@@ -281,6 +281,11 @@ public static partial class StartupHook
                 return;
             }
             var exportFixture = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT");
+            if (exportFixture == "multi-recipe")
+            {
+                await TestNativeMultiRecipeExport(exportHook!, panel, spatial, window);
+                return;
+            }
             if (exportFixture == "recipe-destination")
             {
                 await TestNativeRecipeDestination(exportHook!, panel, spatial, window);

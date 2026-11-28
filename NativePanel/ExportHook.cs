@@ -6,6 +6,7 @@ using System.Windows;
 using P1.C1.Components;
 using P1.C1.Components.CommandsLogic;
 using P1.C1.Components.ExportDialog;
+using P1.C1.Core.DestinationProcessing;
 using P1.C1.Core.Interfaces;
 using P1.C1.Core.ModelEntities;
 using P1.C1.Core.Messaging;
@@ -76,6 +77,7 @@ internal sealed class ExportHook : IDisposable
     internal Window? Dialog => dialog;
     internal sealed record BatchExportRoute(Func<Window?, Task<int>> Start, Func<bool> Ready, Func<Guid, bool> NeedsLook);
     internal BatchExportRoute? Batch { get; init; }
+    internal Func<Window?, bool, IDestinationProcessingSettings[], Task<int>>? RecipeSet { get; init; }
     private bool Busy => choosingDestination || activeExport is { } job && (!job.IsCompleted || dialog is not null);
 
     private bool IsApprovedDocument() =>
@@ -131,8 +133,8 @@ internal sealed class ExportHook : IDisposable
         }
         if (!RequiresSpektrafilm(editMultiple))
             return true;
-        if (CheckLookReady(editMultiple) && CheckRecipe())
-            _ = ExportAsync(IsBatchSelection(editMultiple));
+        if (CheckLookReady(editMultiple))
+            StartCheckedExport(editMultiple);
         // Spektrafilm closes the native dialog only after its accepted file is saved.
         return false;
     }
@@ -162,8 +164,8 @@ internal sealed class ExportHook : IDisposable
                 previous.Original(command, editMultiple);
                 return;
             }
-            if (!Busy && dialog is null && CheckConfirmationSupport() && CheckLookReady(editMultiple) && CheckRecipe())
-                _ = ExportAsync(IsBatchSelection(editMultiple));
+            if (!Busy && dialog is null && CheckConfirmationSupport() && CheckLookReady(editMultiple))
+                StartCheckedExport(editMultiple);
         }
         catch (Exception error)
         {
@@ -212,14 +214,16 @@ internal sealed class ExportHook : IDisposable
         }
     }
 
-    private bool CheckRecipe()
+    private void StartCheckedExport(bool editMultiple)
     {
         var manager = destinations();
         var enabled = manager.EnabledDestinations;
         if (enabled.Count == 1 && StringComparer.Ordinal.Equals(enabled[0].Name, manager.SelectedDestination?.Name))
-            return true;
-        Warn("Enable and select one Export Recipe to use Spektrafilm.");
-        return false;
+            _ = ExportAsync(IsBatchSelection(editMultiple));
+        else if (enabled.Count > 1 && RecipeSet is not null)
+            _ = ExportAsync(IsBatchSelection(editMultiple), HostImageSource.CopyRecipes(enabled));
+        else
+            Warn("Enable and select an Export Recipe to use Spektrafilm.");
     }
 
     private ExportDialogFactory PrepareDialog(bool editMultiple)
@@ -259,7 +263,7 @@ internal sealed class ExportHook : IDisposable
         }
     }
 
-    private async Task<bool> ExportAsync(bool multiple)
+    private async Task<bool> ExportAsync(bool multiple, IDestinationProcessingSettings[]? recipes = null)
     {
         var owner = dialog;
         Task<bool>? job = null;
@@ -270,7 +274,12 @@ internal sealed class ExportHook : IDisposable
             // is returned. Once the window has closed and the task completes,
             // the next command can proceed before this continuation resumes.
             choosingDestination = true;
-            try { activeExport = job = multiple && Batch is { } batch ? StartBatch(batch, owner) : export(); }
+            try
+            {
+                activeExport = job = recipes is not null && RecipeSet is { } startRecipes
+                    ? StartRecipeSet(startRecipes, owner, multiple, recipes)
+                    : multiple && Batch is { } batch ? StartBatch(batch, owner) : export();
+            }
             finally { choosingDestination = false; }
             if (!await job)
                 return false;
@@ -298,6 +307,9 @@ internal sealed class ExportHook : IDisposable
     }
 
     private static async Task<bool> StartBatch(BatchExportRoute batch, Window? owner) => await batch.Start(owner) > 0;
+
+    private static async Task<bool> StartRecipeSet(Func<Window?, bool, IDestinationProcessingSettings[], Task<int>> start,
+        Window? owner, bool multiple, IDestinationProcessingSettings[] recipes) => await start(owner, multiple, recipes) > 0;
 
     private void Fail(Exception error)
     {
