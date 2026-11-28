@@ -94,6 +94,8 @@ If Capture One closes during a batch, reopen the same catalog and choose **Resum
 
 You can enable several supported Export Recipes for one photo or a selection. Each recipe keeps its own format, dimensions, profile, name and destination. Use 16-bit TIFF, PNG, PSD or PSB recipes with resolvable destinations. The batch checks every recipe before writing files. Capture One shares the same counter value across the recipes for a photo and advances to the next number when its last enabled recipe uses the Counter token.
 
+Consecutive recipes with the same image size, crop and input sharpening can share one RAW development and film render if there is enough memory. Each file still uses its own output colour profile and recipe settings.
+
 Export supports a canvas up to 100 megapixels and 16,384 pixels per edge when system and GPU memory allow it. Grain synthesis supports up to 32 megapixels. Choose a smaller Export Recipe if a requested frame exceeds these limits. Turn off **Enable Spektrafilm** for the variants you want to export through Capture One alone.
 
 ### .cube export
@@ -190,6 +192,6 @@ Andrea Volpato created the original spectral simulation and built the film profi
 
 Capture One integration by [Luka Kauzlaric](https://www.lukakauzlaric.com). I'm also building [Lensflare](https://www.lensflare.io).
 
-ThomCoffee (tkawecki) brought the integration to Capture One 16.9. Their Darkroom fork informed the visible-region Viewer work and native recipe counter planning here. Both projects use `%LOCALAPPDATA%\FilmToolsForCaptureOne` by default. Use separate test catalogs and look data when comparing them, and back up your saved looks first. [Spektrafilm Darkroom for Capture One](https://github.com/tkawecki/spektrafilm-darkroom-capture-one)
+ThomCoffee (tkawecki) brought the integration to Capture One 16.9. Their Darkroom fork informed the visible-region Viewer, native recipe counters and sharing one render across compatible recipes. Both projects use `%LOCALAPPDATA%\FilmToolsForCaptureOne` by default. Use separate test catalogs and look data when comparing them, and back up your saved looks first. [Spektrafilm Darkroom for Capture One](https://github.com/tkawecki/spektrafilm-darkroom-capture-one)
 
 Spektrafilm for Capture One is an unofficial integration developed independently of Capture One and the upstream authors. The integration is distributed under the GNU GPL v3. Film profiles and direct derivatives have separate CC BY-SA 4.0 terms. [GPL v3](LICENSE) · [Profile and LUT license](upstream-spektrafilm/SPEKTRAFILM_LICENSE.txt)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -10,6 +11,44 @@ using P1.C1.Core.DestinationProcessing;
 
 internal sealed partial class SpatialPreview
 {
+    private sealed record RecipeRender(string RuntimeFingerprint, HostImageSource.ExportFrame Frame, byte[] Film);
+
+    private sealed class RecipeRenderReuse(RecipeRender? previous, bool retainForNext)
+    {
+        internal RecipeRender? Previous { get; } = previous;
+        internal bool RetainForNext { get; } = retainForNext;
+        internal RecipeRender? Saved { get; set; }
+    }
+
+    private static bool CanShareRecipeRender(BatchExport first, BatchExport second) =>
+        first.Strength > 0 && first.Strength == second.Strength
+        && ReferenceEquals(first.Arguments, second.Arguments) && ReferenceEquals(first.Original, second.Original)
+        && first.Encoding == second.Encoding && first.Snapshot.SourceIdentity == second.Snapshot.SourceIdentity
+        && first.RetryModel is not null && first.RetryModel == second.RetryModel
+        && first.Snapshot.Recipe is { } a && second.Snapshot.Recipe is { } b
+        && a.Scale == b.Scale && a.IgnoreCrop == b.IgnoreCrop && a.Width == b.Width && a.Height == b.Height
+        && a.Sharpening == b.Sharpening;
+
+    private static async Task<string?> ReadRecipeRenderRuntimeAsync(CancellationToken token)
+    {
+        var root = Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT");
+        if (root is null) return null;
+        try
+        {
+            using var fingerprint = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            foreach (var path in RuntimeAssets.RequiredFiles)
+            {
+                await using var file = OpenForFingerprint(Path.Combine(root, path));
+                fingerprint.AppendData(await SHA256.HashDataAsync(file, token).ConfigureAwait(false));
+            }
+            return Convert.ToHexString(fingerprint.GetHashAndReset());
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     internal async Task<int> ExportRecipeSetAsync(HostProfile.Selection[] selection, Window? owner,
         IDestinationProcessingSettings[] recipes)
     {
@@ -118,20 +157,29 @@ internal sealed partial class SpatialPreview
             interruptedBatch = plan;
             plan = ReserveBatchCounter(plan, token, resuming: false);
             exportActivity.PersistBatchStop = () => CloseBatchPlan(plan);
+            RecipeRender? previousRender = null;
             for (var index = 0; index < total && !exportActivity.BatchStopped; index++)
             {
                 token.ThrowIfCancellationRequested();
                 var entry = entries[index];
                 if (entry.SkipExisting)
                 {
+                    previousRender = null;
                     RecordBatchSkip(plan, entry);
                     skipped++;
                     continue;
                 }
                 var source = jobs[index].Source with { Plan = plan, Entry = entry, Destination = destinations[index] };
                 exportActivity.Report(null, $"Exporting file {index + 1} of {total} · {entry.RecipeName}");
-                if (await RunExportWithDestinationAsync(true, null, ChooseExportDestination, null, source))
+                var retainForNext = index + 1 < total && !entries[index + 1].SkipExisting
+                    && CanShareRecipeRender(source, jobs[index + 1].Source);
+                var reuse = previousRender is not null || retainForNext ? new RecipeRenderReuse(previousRender, retainForNext) : null;
+                previousRender = null;
+                if (await RunExportWithDestinationAsync(true, null, ChooseExportDestination, null, source, sharedRecipeRender: reuse))
+                {
+                    previousRender = reuse?.Saved;
                     completed++;
+                }
                 else
                     message ??= exportActivity.Message;
             }

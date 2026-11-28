@@ -612,6 +612,23 @@ internal static class HostImageSource
                     "Capture One source adjustments or camera profiles changed during the retry. Restore them or start a new export.");
         }
 
+        internal bool CanReuseExportFrame(string expectedModel)
+        {
+            if (variant.CoreImage is not { IsFileAvailable: true } image || image.UUID != target.ImageId
+                || !string.Equals(image.FullpathFilename, target.SourcePath, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(ReadRetryModel(), expectedModel, StringComparison.Ordinal))
+                return false;
+            try
+            {
+                using var profile = new FileStream(profilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return Convert.ToHexString(SHA256.HashData(profile)) == description.ProfileSha256;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
         internal Frame RenderNativePreview(CancellationToken token) =>
             Render(new RenderOptions(NativePreviewEdgeLimit, RenderPurpose.NativePreview), token).Image;
 

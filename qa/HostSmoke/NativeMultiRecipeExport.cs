@@ -32,7 +32,7 @@ public static partial class StartupHook
         var oldStep = step.GetValue(document);
         var fields = new[] { "FileType", "TiffBits", "DestinationRootFolder", "DestinationCustomRootFolder", "DestinationSubFolder",
             "DestinationFilename", "FileOverwriteAction", "CropExportMethod", "WatermarkType", "SharpeningOutputControl",
-            "IncludeAnnotations", "IncludeOverlay", "IncludeGuides", "ColorProfilePath" };
+            "IncludeAnnotations", "IncludeOverlay", "IncludeGuides", "ColorProfilePath", "ScaleType", "ScaleUnit", "ScaleLongEdge" };
         var originalValues = new[] { first, second }.Select(item => (Item: item, Fields: fields.Select(name => item.GetType().GetProperty(name, Flags)!)
             .ToDictionary(member => member.Name, member => (Property: member, Value: member.GetValue(item))))).ToArray();
         var selection = new FixtureSelection(panel);
@@ -91,9 +91,37 @@ public static partial class StartupHook
             var filmSingle = await FilmRecipes("film-single", nativeSingle, numberedStem, numberedStem,
                 useDialog: false, multiple: false);
             Check(nativeSingle.Counter == 44, "one selected photo consumes one native counter slot across both recipes");
+            foreach (var name in new[] { "ScaleType", "ScaleUnit", "ScaleLongEdge" })
+                originalValues[0].Fields[name].Property.SetValue(first, originalValues[1].Fields[name].Value);
+            toggle.IsChecked = false;
+            var compatibleReference = await NativeReference("native-compatible", numberedStem, numberedStem, multiple: false);
+            Check(compatibleReference.Files.Select(file => (file.Width, file.Height)).Distinct().Count() == 1,
+                "different native formats and profiles are configured with exactly the same delivery dimensions");
+            toggle.IsChecked = true;
+            var compatible = await FilmRecipes("film-compatible", compatibleReference, numberedStem, numberedStem,
+                useDialog: true, multiple: false, expectReuse: true);
+            var isolated = await FilmRecipes("film-different-sharpening", compatibleReference, numberedStem, numberedStem,
+                useDialog: false, multiple: false, disableSharpeningFor: enabled[0]);
+            var sharedFile = compatibleReference.Files.Single(file => Path.GetDirectoryName(file.Path) ==
+                (enabled[1] == firstName ? "first" : "second")).Path;
+            var sharedPixels = ReadSamples(Path.Combine(folder, "film-compatible", sharedFile));
+            var separatePixels = ReadSamples(Path.Combine(folder, "film-different-sharpening", sharedFile));
+            Check(sharedPixels.Length == separatePixels.Length, "the shared and independent recipe frames have identical pixel layouts");
+            long difference = 0;
+            var peak = 0;
+            for (var i = 0; i < sharedPixels.Length; i++)
+            {
+                var sample = Math.Abs(sharedPixels[i] - separatePixels[i]);
+                difference += sample;
+                peak = Math.Max(peak, sample);
+            }
+            var mean = (double)difference / sharedPixels.Length;
+            Check(mean <= 1.0 && peak <= 128,
+                $"the reused film pixels match independent development to within native repeatability (mean {mean:F5}, peak {peak} RGB16 codes)");
             File.WriteAllText(Path.Combine(folder, "native-multi-recipe.json"), JsonSerializer.Serialize(new
             {
                 enabled, firstName, secondName, bothNumbered, secondNumbered, firstNumbered, confirmed, previousSettings, nativeSingle, filmSingle,
+                compatibleReference, compatible, isolated, comparison = new { sharedFile, samples = sharedPixels.Length, mean, peak },
             }, new JsonSerializerOptions { WriteIndented = true }));
             File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native multi-recipe assertions");
         }
@@ -191,10 +219,16 @@ public static partial class StartupHook
         }
 
         async Task<object> FilmRecipes(string label, RecipeExportObservation native, string firstTemplate, string secondTemplate,
-            bool useDialog, bool multiple = true)
+            bool useDialog, bool multiple = true, bool expectReuse = false, string? disableSharpeningFor = null)
         {
             var output = Path.Combine(folder, label);
             Prepare(output, firstTemplate, secondTemplate);
+            if (disableSharpeningFor is not null)
+            {
+                var (item, set) = originalValues[disableSharpeningFor == firstName ? 0 : 1];
+                var sharpening = set["SharpeningOutputControl"].Property;
+                sharpening.SetValue(item, Enum.Parse(sharpening.PropertyType, "Disabled"));
+            }
             if (useDialog)
             {
                 ShowNativeExportDialog(bridge, window, normal, () =>
@@ -238,10 +272,29 @@ public static partial class StartupHook
                 .Select(line => line.GetProperty("Details"))
                 .Where(detail => ids.ContainsKey(detail.GetProperty("JobId").GetGuid())).ToArray();
             Check(rendered.Length == entries.Length && rendered.All(row => row.GetProperty("SourceBitDepth").GetInt32() == 16
-                && (row.GetProperty("FilmRenderAndTransportMs").ValueKind == JsonValueKind.Number)
-                    == (ids[row.GetProperty("JobId").GetGuid()] == variants[0])),
-                "both recipes use high-depth development and apply film only to the enabled variant");
-            return new { label, files, counter = value, jobs = entries.Select(entry => entry.GetProperty("JobId").GetGuid()).ToArray() };
+                && row.GetProperty("FilmApplied").GetBoolean() == (ids[row.GetProperty("JobId").GetGuid()] == variants[0])),
+                "both recipes use high-depth input and apply film only to the enabled variant");
+            var reuse = rendered.Where(row => row.GetProperty("ReusedRecipeRender").GetBoolean()).ToArray();
+            Check(reuse.Length == (expectReuse ? 1 : 0)
+                && rendered.All(row => row.GetProperty("ReusedRecipeRender").GetBoolean()
+                    ? row.GetProperty("NativeDevelopmentMs").GetDouble() == 0
+                        && row.GetProperty("FilmRenderAndTransportMs").ValueKind == JsonValueKind.Null
+                    : row.GetProperty("NativeDevelopmentMs").GetDouble() > 0
+                        && (row.GetProperty("FilmRenderAndTransportMs").ValueKind == JsonValueKind.Number)
+                            == row.GetProperty("FilmApplied").GetBoolean()),
+                "only exactly compatible render settings skip a repeated native development and film render");
+            return new { label, files, counter = value, jobs = ids.Keys.ToArray(), timings = rendered };
+        }
+
+        static ushort[] ReadSamples(string path)
+        {
+            using var stream = File.OpenRead(path);
+            var bitmap = BitmapDecoder.Create(stream, BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat,
+                BitmapCacheOption.OnDemand).Frames.Single();
+            var stride = bitmap.PixelWidth * bitmap.Format.BitsPerPixel / 8;
+            var samples = new ushort[stride * bitmap.PixelHeight / 2];
+            bitmap.CopyPixels(samples, stride, 0);
+            return samples;
         }
 
         async Task RunRecovery()

@@ -1287,7 +1287,7 @@ internal sealed partial class SpatialPreview : IDisposable
 
     private async Task<bool> RunExportWithDestinationAsync(bool useRecipeSize, Window? owner,
         Func<SaveFileDialog, Window?, string?> chooseDestination, ExportReceipt? interrupted, BatchExport? batch = null,
-        bool useRecipeDestination = false)
+        bool useRecipeDestination = false, RecipeRenderReuse? sharedRecipeRender = null)
     {
         if (exportActivity.Active is not null || (batch is null && (disposed || !enabled || exportActivity.BatchActive)))
             return false;
@@ -1476,21 +1476,29 @@ internal sealed partial class SpatialPreview : IDisposable
                 Advance(ExportStage.DevelopingSource, "Developing export pixels in Capture One…");
                 var result = await Task.Run(async () =>
                 {
+                    var reusableModel = sharedRecipeRender is not null && batch?.RetryModel is { } expectedModel
+                        && snapshot.CanReuseExportFrame(expectedModel) ? expectedModel : null;
+                    var runtimeFingerprint = reusableModel is not null
+                        ? await ReadRecipeRenderRuntimeAsync(work.Token).ConfigureAwait(false) : null;
+                    var previous = sharedRecipeRender?.Previous;
+                    var reused = previous is not null && previous.RuntimeFingerprint == runtimeFingerprint;
                     var developStarted = Stopwatch.GetTimestamp();
-                    var rendered = verifiedNativeModel is null
+                    var modelToVerify = verifiedNativeModel ?? (runtimeFingerprint is not null ? reusableModel : null);
+                    var rendered = reused ? previous!.Frame : modelToVerify is null
                         ? snapshot.RenderExport(null, work.Token, useRecipeSize)
-                        : snapshot.RenderVerifiedExport(work.Token, useRecipeSize, verifiedNativeModel);
-                    var developMs = Stopwatch.GetElapsedTime(developStarted).TotalMilliseconds;
+                        : snapshot.RenderVerifiedExport(work.Token, useRecipeSize, modelToVerify);
+                    var developMs = reused ? 0 : Stopwatch.GetElapsedTime(developStarted).TotalMilliseconds;
                     var source = rendered.Image;
                     if (source.BitDepth < 16 || source.Description is not { } description
                         || description.Source != snapshot.SourceIdentity
                         || description.Source.VariantId != work.VariantId || description.Source.InputEncoding != input.Space
                         || !description.Describes(source.Width, source.Height, source.BitDepth, source.FloatBytes.Length))
                         throw new InvalidDataException("Capture One did not produce the captured high-bit-depth input for this export.");
-                    StartupHook.Log($"Capture One developed {target.SourceFormat} export input at {source.Width} × {source.Height}, {source.BitDepth}-bit {input.Space}.");
-                    byte[]? pixels = null;
+                    if (!reused)
+                        StartupHook.Log($"Capture One developed {target.SourceFormat} export input at {source.Width} × {source.Height}, {source.BitDepth}-bit {input.Space}.");
+                    byte[]? pixels = reused ? previous!.Film : null;
                     double? renderMs = null;
-                    if (strength > 0)
+                    if (strength > 0 && !reused)
                     {
                         Advance(ExportStage.RenderingFilm, "Rendering the Spektrafilm look…");
                         await using var exporter = new OpticalRenderer(export: true)
@@ -1579,6 +1587,8 @@ internal sealed partial class SpatialPreview : IDisposable
                         ViewerDrainBeforeApproval = true,
                         NativeDevelopmentMs = developMs,
                         FilmRenderAndTransportMs = renderMs,
+                        FilmApplied = pixels is not null,
+                        ReusedRecipeRender = reused,
                         BlendAndCropMs = blendAndCropMs,
                         IccProfileSetupMs = profileSetupMs,
                         TransformsDeliveryProfile = deliveryProfile.RequiresConversion,
@@ -1588,6 +1598,13 @@ internal sealed partial class SpatialPreview : IDisposable
                         // Count the automated preparation and export. Exclude time spent in Save.
                         TotalMs = viewerDrainMs + Stopwatch.GetElapsedTime(started).TotalMilliseconds,
                     });
+                    // The buffers count against available memory already. Retain at most one
+                    // moderate-sized frame, and only for the immediately following compatible recipe.
+                    const long reuseLimit = 256L * 1024 * 1024;
+                    if (sharedRecipeRender is { RetainForNext: true } && runtimeFingerprint is not null && pixels is not null
+                        && source.FloatBytes.LongLength + pixels.LongLength <= reuseLimit
+                        && RenderMemoryBudget.SystemMemory.AvailableForNewAllocation is long free && free >= reuseLimit)
+                        sharedRecipeRender.Saved = new(runtimeFingerprint, rendered, pixels);
                     return (output.PixelWidth, output.PixelHeight);
                 }, work.Token);
                 var counterStatus = batch is null && form is { IsDisposed: false, Disposing: false } && recipe?.Naming?.AdvanceCounter is { } advance
