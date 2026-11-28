@@ -39,13 +39,13 @@ internal static class LookRendererOptions
         FilmControls.AppendRendererOptions(look, printing, args);
 
         foreach (var binding in Choices)
-            if (binding.ShouldSend(printing, IsOn, Selected))
+            if (binding.ShouldSend(printing, IsOn, Selected, Number))
                 Set(binding.Parameter.Key, Selected(binding.Parameter.Key));
         var fastGrain = !export && (draft || fastSynthesis) && Selected("grain-model") == "synthesis";
         var grainQuality = Math.Min(Number("grain-synthesis-quality"), 2);
         foreach (var binding in Numbers)
         {
-            if (!binding.ShouldSend(printing, IsOn, Selected))
+            if (!binding.ShouldSend(printing, IsOn, Selected, Number))
                 continue;
             var key = binding.Parameter.Key;
             var value = Number(key);
@@ -56,7 +56,7 @@ internal static class LookRendererOptions
             Numeric(key, value);
         }
         foreach (var binding in Switches)
-            if (binding.ShouldSend(printing, IsOn, Selected))
+            if (binding.ShouldSend(printing, IsOn, Selected, Number))
                 Set(binding.Parameter.Key, IsOn(binding.Parameter.Key) ? "true" : "false");
         return args.ToArray();
     }

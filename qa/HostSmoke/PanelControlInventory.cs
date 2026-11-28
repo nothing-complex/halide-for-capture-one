@@ -272,6 +272,11 @@ public static partial class StartupHook
             var chooser = (ComboBox)choices[key]!;
             chooser.SelectedItem = OpticalOption(chooser, option);
         }
+        void Value(string key, double number)
+        {
+            var slider = numbers[key]!;
+            slider.GetType().GetProperty("Value", Flags)!.SetValue(slider, number);
+        }
         void Expect(string key, FrameworkElement control, string? value)
         {
             var wire = OpticalWire(panel, spatial);
@@ -331,6 +336,60 @@ public static partial class StartupHook
             Expect("scanner-white-level", white, null);
             Check(Equals(((IDictionary)Prop(Call(spatial, "CaptureSettings")!, "Numbers")!)["scanner-white-level"], .8d),
                 "reloading dormant optics restores availability and keeps the staged white point");
+
+            Select("camera-diffusion-family", "glimmerglass");
+            Select("print-diffusion-family", "pro_mist");
+            Toggle("scanner-enabled", true);
+            Toggle("custom-halation-rgb", true);
+            var detail = new (string Key, double Staged, string Wire)[]
+            {
+                ("enlarger-x", 31, "31"), ("enlarger-y", -22, "-22"), ("scatter-scale", 2.5, "2.5"),
+                ("halation-scale", 2, "2"), ("halation-boost-range", .45, "0.45"),
+                ("halation-protect", 2.5, "2.5"), ("halation-red", .11, "0.11"),
+                ("scanner-glare-roughness", 1.3, "1.3"), ("scanner-glare-blur", 1.8, "1.8"),
+                ("scanner-unsharp-radius", 8, "8"), ("camera-diffusion-warmth", .5, "0.5"),
+                ("print-diffusion-bloom-size", 2.4, "2.4"), ("dir-tail-size", 372, "372"), ("dir-tail-weight", .12, "0.12"),
+            };
+            foreach (var entry in detail) Value(entry.Key, entry.Staged);
+            var drivers = new (string Key, double Bypassed, double Active)[]
+            {
+                ("enlarger-scale", 1, 1.5), ("halation-amount", 0, .7), ("scatter-amount", 0, .6),
+                ("scanner-glare", 0, .02), ("scanner-unsharp-amount", 0, .6),
+                ("camera-diffusion-strength", 0, .8), ("print-diffusion-scale", 0, 1), ("dir-diffusion", 0, 20),
+            };
+            foreach (var driver in drivers) Value(driver.Key, driver.Bypassed);
+            Value("halation-boost", 1.3);
+            foreach (var entry in detail) Expect(entry.Key, (FrameworkElement)numbers[entry.Key]!, null);
+            Expect("halation-boost", (FrameworkElement)numbers["halation-boost"]!, null);
+            var numericDormant = Call(spatial, "CaptureSettings")!;
+            var numericDormantWire = OpticalWire(panel, spatial);
+            Check(detail.All(entry => Equals(((IDictionary)Prop(numericDormant, "Numbers")!)[entry.Key], entry.Staged)),
+                "native numeric gates retain every staged value");
+
+            Value("scatter-amount", .6);
+            Expect("scatter-scale", (FrameworkElement)numbers["scatter-scale"]!, "2.5");
+            Expect("halation-boost", (FrameworkElement)numbers["halation-boost"]!, "1.3");
+            Expect("halation-red", (FrameworkElement)numbers["halation-red"]!, null);
+            foreach (var driver in drivers) Value(driver.Key, driver.Active);
+            foreach (var entry in detail) Expect(entry.Key, (FrameworkElement)numbers[entry.Key]!, entry.Wire);
+            Check(OpticalWire(panel, spatial, numericDormant).SequenceEqual(numericDormantWire),
+                "the frozen Export computes numeric prerequisites from its snapshot instead of the live controls");
+            var numericActive = OpticalWire(panel, spatial);
+            Value("halation-boost", 0);
+            Expect("halation-boost-range", (FrameworkElement)numbers["halation-boost-range"]!, null);
+            Value("camera-diffusion-scale", 0);
+            Expect("camera-diffusion-warmth", (FrameworkElement)numbers["camera-diffusion-warmth"]!, null);
+            Value("dir-tail-weight", 0);
+            Expect("dir-tail-size", (FrameworkElement)numbers["dir-tail-size"]!, null);
+            Call(spatial, "LoadSettings", numericDormant);
+            Expect("enlarger-x", (FrameworkElement)numbers["enlarger-x"]!, null);
+            Value("enlarger-scale", 1.5);
+            Expect("enlarger-x", (FrameworkElement)numbers["enlarger-x"]!, "31");
+            File.WriteAllText(Path.Combine(folder, "native-optical-numeric-vectors.json"), JsonSerializer.Serialize(new
+            {
+                Dormant = numericDormantWire, Active = numericActive,
+                Staged = detail.ToDictionary(entry => entry.Key, entry => entry.Wire),
+            }));
         }
         finally
         {

@@ -1323,7 +1323,8 @@
         "Use the same film and optical control definitions for stable Windows UI Automation IDs, labels and defaults. Expose disabled prerequisites through UI Automation while retaining staged values and default help. Licensed Scan Negative coverage verifies that print stock, the print section and print diffusion announce the Print Simulation prerequisite. The Metering default and its conditional help are independently verified in both states. The state and recovery suite passes 989 checks.",
         "Interpret sparse version-one looks through the same authored development defaults and integer optical types used by native controls. Keep the saved file unchanged. Batch preflight validates loaded stock, film mode and optics, and preserves dormant inversion in the saved look. Pass 1,024 state checks and 49 licensed Capture One 16.4.6 checks. The exact batch and panel arguments match for sparse development and fractional legacy grain, and all 202 native control entries match the tracked inventory.",
         "Configure a read-only hosted Windows job to build the real renderer and verify compiled numeric types, ranges, defaults and optical choices. The same build command passes locally with all 112 numeric controls and Vulkan device discovery disabled.",
-        "Drive the reconstruction menu and archived look validation from the exact stock and method pair, using both compiled Hanatos flags. Check an intentionally changed stock, a missing calibration, and the archived-look refusal on the real 16.4.6 tool. The real compiled descriptor covers all 20 public stock selections, retains the Hanatos 2025 default and validates all 112 numeric controls. The spectral checks passed. The broader run stopped after 364 assertions at the previously shelved detach receipt check."
+        "Drive the reconstruction menu and archived look validation from the exact stock and method pair, using both compiled Hanatos flags. Check an intentionally changed stock, a missing calibration, and the archived-look refusal on the real 16.4.6 tool. The real compiled descriptor covers all 20 public stock selections, retains the Hanatos 2025 default and validates all 112 numeric controls. The spectral checks passed. The broader run stopped after 364 assertions at the previously shelved detach receipt check.",
+        "Use numeric stage thresholds in the shared optical definitions for enlarger offset, halation and scatter details, highlight boost, camera and print diffusion, scanner glare and sharpening, and the DIR diffusion tail. Evaluate the backend's float boundaries and update only dependent controls when a stage driver moves. Preserve every staged value in saved looks and use the same predicates for frozen exports. Pass 1,093 state checks, 105 licensed optical availability checks, 112 compiled numeric controls and 106 licensed native multi-recipe export checks. Both native commands deliver 16-bit film output with the selected profiles. The donor and nine recipe files verify."
       ],
       "evidence_paths": [
         "NativePanel/LookStateValidation.cs",
@@ -1361,10 +1362,14 @@
         ".github/workflows/contracts.yml",
         ".test-results/stock-spectral-capabilities-20261128/state.log",
         ".test-results/stock-spectral-capabilities-20261128/compiled.log",
-        ".test-results/host-stock-spectral-capabilities-20261128/host-smoke.log"
+        ".test-results/host-stock-spectral-capabilities-20261128/host-smoke.log",
+        ".test-results/numeric-optical-stages-state-20261128.log",
+        ".test-results/numeric-optical-stages-compiled-20261128.log",
+        ".test-results/host-numeric-optical-stages-20261128/native-optical-numeric-vectors.json",
+        ".test-results/host-numeric-optical-stages-export-20261128/native-multi-recipe.json"
       ],
       "remaining_work": [
-        "Extend schema availability checks to the remaining backend conditions and verify any newly added historical schema transitions. Observe the configured public compiled-renderer check on GitHub Actions. The local Windows source build and native control inventory are verified."
+        "Cover remaining film-development numeric dependencies such as preflash and the DIR master, as well as future historical schema transitions. Observe the configured public compiled-renderer check on GitHub Actions. The local Windows source build and native optics are verified."
       ],
       "original_acceptance_tests": [
         "enumerate all upstream exposed controls and exact wire mappings",
@@ -2160,7 +2165,8 @@
         "The optical definitions now drive presentation, persisted ranges and wire option ownership. The Windows panel build checks every managed renderer option type and choice against the actual worker descriptor. All 112 numeric controls accept their authored minimum, default and maximum.",
         "Apply the same print stage boundary to live preview, native still export and LUT arguments. Both scan encodings produce byte-identical Vulkan frames with and without the dormant print development and optics options. Print Simulation changes with both groups. The standalone worker passes 24 renders across the actual preview and export streams.",
         "Use explicit compiled integer types and authored missing-value defaults at the v1 render boundary. The native saved Hanatos 2025 method and fractional continuous optics are preserved, integer controls round as they do in the Viewer, and unsupported film/mode combinations fail before batch development. The new independent source build verifies 112 numeric types and bounds against the actual public worker.",
-        "Admit calibrated reconstruction per film stock and method, retaining prior Hanatos 2025 settings for supported films. One missing flag no longer hides the method for every film. Unavailable saved pairs fail visibly before changing controls and before native batch source capture. The state and recovery suite passes 1,033 checks, and its compiled contract verifies an available method for every public film stock."
+        "Admit calibrated reconstruction per film stock and method, retaining prior Hanatos 2025 settings for supported films. One missing flag no longer hides the method for every film. Unavailable saved pairs fail visibly before changing controls and before native batch source capture. The state and recovery suite passes 1,033 checks, and its compiled contract verifies an available method for every public film stock.",
+        "The physical Vulkan worker replays native panel commands with their 29 inactive numeric options restored. Omitting the inactive options preserves every output byte across packed preview, float preview and float export. Re-enabling the stages changes all three replies. The panel and frozen export use the same state without rewriting the archived values."
       ],
       "evidence_paths": [
         "stocks.json",
@@ -2187,10 +2193,13 @@
         ".test-results/ci-compiled-renderer-20261128/build/still-renderer/Release/parameter-capabilities.json",
         ".test-results/stock-spectral-capabilities-20261128/compiled.log",
         ".test-results/host-stock-spectral-capabilities-20261128/stock-spectral-capability-fixture.json",
-        ".test-results/host-stock-spectral-capabilities-20261128/host-smoke.log"
+        ".test-results/host-stock-spectral-capabilities-20261128/host-smoke.log",
+        "ofx-still-renderer/smoke.py",
+        ".test-results/numeric-optical-stages-gpu-20261128.log",
+        ".test-results/host-numeric-optical-stages-20261128/native-optical-numeric-vectors.json"
       ],
       "remaining_work": [
-        "Extend the declared dependencies beyond the verified reconstruction, paper-stage, optical and grain prerequisites to any further optional renderer conditions. Preserve the verified v1 interpretation when adding subsequent appearance versions.",
+        "Extend dependencies into film-development stages and other optional backend conditions beyond the verified optical response and numeric thresholds. Preserve the verified v1 interpretation when adding subsequent appearance versions.",
         "Check host colour generation against native reference probes on each supported host; a worker accepting an encoding does not prove the exact native RAW transform."
       ],
       "original_acceptance_tests": [

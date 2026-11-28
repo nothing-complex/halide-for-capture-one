@@ -461,7 +461,12 @@ internal sealed partial class SpatialPreview : IDisposable
     {
         var control = new NativeSlider(definition.Key, definition.Label, definition.Minimum, definition.Maximum, definition.Initial, definition.Increment);
         TrackSliderDrag(control);
-        control.ValueChanged += (_, _) => OnSettingsChanged();
+        control.ValueChanged += (_, _) =>
+        {
+            if (!loading && OpticalControls.NumericDependents.TryGetValue(definition.Key, out var dependents))
+                RefreshOpticalAvailability(dependents);
+            OnSettingsChanged();
+        };
         values.Add(definition.Key, control);
         panel.Children.Add(control);
     }
@@ -550,9 +555,9 @@ internal sealed partial class SpatialPreview : IDisposable
         OnSettingsChanged();
     }
 
-    private void RefreshOpticalAvailability()
+    private void RefreshOpticalAvailability(IEnumerable<OpticalControls.Binding>? affected = null)
     {
-        foreach (var binding in OpticalControls.ConditionalParameters)
+        foreach (var binding in affected ?? OpticalControls.ConditionalParameters)
         {
             var key = binding.Parameter.Key;
             FrameworkElement control = binding.Parameter switch
@@ -561,7 +566,7 @@ internal sealed partial class SpatialPreview : IDisposable
                 OpticalChoice => choices[key],
                 _ => toggles[key],
             };
-            var hint = binding.UnavailableReason(printing, OpticalToggleEnabled, SelectedOpticalChoice);
+            var hint = binding.UnavailableReason(printing, OpticalToggleEnabled, SelectedOpticalChoice, key => values[key].Value);
             control.IsEnabled = hint is null;
             if (control is NativeSlider slider)
                 slider.SetAvailabilityHint(hint);

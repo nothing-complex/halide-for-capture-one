@@ -1342,6 +1342,34 @@ def check_packed_strength(exe, base):
                   f"{width * height * 3 * len(strengths):,} samples, exact regional crop and alpha.")
 
 
+def check_numeric_stage_vectors(exe, receipt):
+    vectors = json.loads(receipt.read_text(encoding="utf-8"))
+    dormant, active = vectors["Dormant"], vectors["Active"]
+    restored = {key: active[key] for key in active.keys() - dormant.keys()}
+    assert restored and all(restored[key] == value for key, value in vectors["Staged"].items())
+    # Restore only the former dormant arguments and leave every stage driver off.
+    legacy = dormant | restored
+    frame = source_frame(None)[::2, ::2].copy()
+    frame[..., 3] = np.linspace(.2, 1, frame.shape[1], dtype=np.float32)
+
+    for mode, verb, bytes_per_pixel in (
+        ("--native-preview-stream", "FRAME", 16),
+        ("--native-preview-stream", "FRAME8", 4),
+        ("--export-stream", "FRAME", 16),
+    ):
+        requests = b"".join(
+            frame_request(frame, " ".join(f"--{key} {value}" for key, value in options.items()), verb=verb)
+            for options in (dormant, legacy, active)
+        )
+        replies = run_stream(exe, requests + b"QUIT\n", mode=mode, timeout=45)
+        assert len(replies) == 4 and replies[-1] == (0, b"")
+        assert all(status == 0 and len(payload) == frame.shape[0] * frame.shape[1] * bytes_per_pixel
+                   for status, payload in replies[:3])
+        assert replies[0] == replies[1], f"{mode} {verb} changed with dormant detail options"
+        assert replies[0] != replies[2], f"{mode} {verb} did not respond to active stages"
+        print(f"PASS {mode} {verb}: omitting {len(restored)} dormant settings preserves every byte; the active look changes output.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, help="Optional photograph. Defaults to a synthetic image.")
@@ -1352,10 +1380,14 @@ def main():
     parser.add_argument("--adaptive-viewer", action="store_true", help="Compare packed tile layouts on a 33 MP chart using a physical GPU.")
     parser.add_argument("--regional-viewer", action="store_true", help="Compare regional and full-frame packed Viewer pixels.")
     parser.add_argument("--packed-strength", action="store_true", help="Check packed linear-light Viewer strength against the managed reference.")
+    parser.add_argument("--numeric-stage-vectors", type=Path, help="Compare the active and dormant settings recorded by native optical QA.")
     parser.add_argument("--grain-density-cache", action="store_true", help="Compare reuse of grained density with forced recomputation.")
     parser.add_argument("--scanner-cache", action="store_true", help="Compare scanner cache hits with forced recomputation.")
     args = parser.parse_args()
     base = "--stock kodak_portra_400 --paper kodak_portra_endura --input-color srgb"
+    if args.numeric_stage_vectors:
+        check_numeric_stage_vectors(args.exe, args.numeric_stage_vectors)
+        return
     if args.packed_strength:
         check_packed_strength(args.exe, base)
         return

@@ -76,39 +76,44 @@ internal static class OpticalControlContracts
             }
 
             void CheckCondition(OpticalCondition condition) =>
-                check($"{key} has a valid prerequisite {condition.Key}", condition.Choice is { } choiceId
+                check($"{key} has a valid prerequisite {condition.Key}", condition.Above is { } threshold
+                    ? condition.Choice is null && OpticalControls.Parameters[condition.Key].Parameter is OpticalSlider trigger
+                        && threshold >= trigger.Minimum && threshold < trigger.Maximum
+                        && OpticalControls.NumericDependents[condition.Key].Contains(binding)
+                    : condition.Choice is { } choiceId
                     ? OpticalControls.HasChoice(condition.Key, choiceId)
                     : OpticalControls.Parameters[condition.Key].Parameter is OpticalToggle);
         }
         bool On(string _) => true;
         string Filter(string key) => key == "grain-model" ? "production" : "pro_mist";
         string NoFilter(string key) => key == "grain-model" ? "production" : "off";
+        double Raised(string key) => ((OpticalSlider)OpticalControls.Parameters[key].Parameter).Maximum;
         bool WithoutOverrides(string key) => !key.StartsWith("custom-", StringComparison.Ordinal);
         check("scan omits exactly the 13 print settings and keeps native negative controls",
-            OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter) && !option.ShouldSend(false, On, Filter)) == 13
-            && OpticalControls.Parameters["camera-diffusion-strength"].ShouldSend(false, On, Filter)
-            && OpticalControls.Parameters["scanner-unsharp-amount"].ShouldSend(false, On, Filter));
+            OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter, Raised) && !option.ShouldSend(false, On, Filter, Raised)) == 13
+            && OpticalControls.Parameters["camera-diffusion-strength"].ShouldSend(false, On, Filter, Raised)
+            && OpticalControls.Parameters["scanner-unsharp-amount"].ShouldSend(false, On, Filter, Raised));
         check("the 12 stock overrides need their individual switches",
-            OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter) && !option.ShouldSend(true, WithoutOverrides, Filter)) == 12
-            && OpticalControls.Parameters["halation-red"].ShouldSend(true, key => key == "custom-halation-rgb", Filter)
-            && !OpticalControls.Parameters["dir-r-to-g"].ShouldSend(true, key => key == "custom-halation-rgb", Filter));
+            OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter, Raised) && !option.ShouldSend(true, WithoutOverrides, Filter, Raised)) == 12
+            && OpticalControls.Parameters["halation-red"].ShouldSend(true, key => key == "custom-halation-rgb", Filter, Raised)
+            && !OpticalControls.Parameters["dir-r-to-g"].ShouldSend(true, key => key == "custom-halation-rgb", Filter, Raised));
         check("both diffusion families stay selectable while their 18 inactive tuning parameters are omitted",
-            OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter) && !option.ShouldSend(true, On, NoFilter)) == 18
-            && OpticalControls.Parameters["camera-diffusion-family"].ShouldSend(true, On, NoFilter)
-            && OpticalControls.Parameters["print-diffusion-family"].ShouldSend(true, On, NoFilter));
+            OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter, Raised) && !option.ShouldSend(true, On, NoFilter, Raised)) == 18
+            && OpticalControls.Parameters["camera-diffusion-family"].ShouldSend(true, On, NoFilter, Raised)
+            && OpticalControls.Parameters["print-diffusion-family"].ShouldSend(true, On, NoFilter, Raised));
         foreach (var name in new[] { "white", "black" })
         {
             var level = OpticalControls.Parameters[$"scanner-{name}-level"];
             check($"scanner {name} point needs the master and its correction switch",
-                level.ShouldSend(true, On, Filter)
-                && !level.ShouldSend(true, key => key == "scanner-enabled", Filter)
-                && !level.ShouldSend(true, key => key == $"scanner-{name}", Filter));
+                level.ShouldSend(true, On, Filter, Raised)
+                && !level.ShouldSend(true, key => key == "scanner-enabled", Filter, Raised)
+                && !level.ShouldSend(true, key => key == $"scanner-{name}", Filter, Raised));
         }
         foreach (var (parent, count) in new[] { ("auto-exposure", 1), ("scanner-enabled", 10), ("color-adaptation", 4) })
             check($"disabling {parent} omits its {count} settings and preserves the switch",
-                OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter)
-                    && !option.ShouldSend(true, key => key != parent, Filter)) == count
-                && OpticalControls.Parameters[parent].ShouldSend(true, _ => false, Filter));
+                OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter, Raised)
+                    && !option.ShouldSend(true, key => key != parent, Filter, Raised)) == count
+                && OpticalControls.Parameters[parent].ShouldSend(true, _ => false, Filter, Raised));
 
         foreach (var model in new[] { "off", "preview", "production", "synthesis" })
         foreach (var emulsion in new[] { false, true })
@@ -116,7 +121,7 @@ internal static class OpticalControlContracts
         {
             bool Switch(string key) => key == "grain-sublayers" ? emulsion : layered;
             string Choice(string key) => key == "grain-model" ? model : "off";
-            bool Send(string key) => OpticalControls.Parameters[key].ShouldSend(true, Switch, Choice);
+            bool Send(string key) => OpticalControls.Parameters[key].ShouldSend(true, Switch, Choice, Raised);
             var grain = model != "off";
             var particle = model is "preview" or "production";
             var synthesis = model == "synthesis";
@@ -136,6 +141,7 @@ internal static class OpticalControlContracts
                 && Send("grain-synthesis-layer-scale-0") == (synthesis && layered));
         }
 
+        VerifyNumericStages(check);
         var sliders = OpticalControls.Parameters.Values.Select(option => option.Parameter).OfType<OpticalSlider>().ToArray();
         var random = new Random(20261120);
         for (var index = 0; index < 32; index++)
@@ -159,5 +165,63 @@ internal static class OpticalControlContracts
                 check($"{mutated.Key} rejects an out-of-range persisted value", true);
             }
         }
+    }
+
+    private static void VerifyNumericStages(Action<string, bool> check)
+    {
+        var look = new LookSettings("kodak_portra_400", "kodak_portra_endura", 0, 0, 1, "print", "hanatos2025", false, []);
+        var optics = new SpatialPreview.Settings(new()
+        {
+            ["enlarger-x"] = 31, ["enlarger-y"] = -22,
+            ["halation-scale"] = 2, ["scatter-scale"] = 2.5, ["halation-boost"] = 1,
+            ["halation-boost-range"] = .45, ["halation-red"] = .11,
+            ["scanner-glare"] = 0, ["scanner-glare-roughness"] = 1.3,
+            ["scanner-unsharp-amount"] = 0, ["scanner-unsharp-radius"] = 8,
+            ["camera-diffusion-strength"] = 0, ["camera-diffusion-warmth"] = .5,
+            ["print-diffusion-scale"] = 0, ["print-diffusion-bloom-size"] = 2.4,
+            ["dir-diffusion"] = 0, ["dir-tail-weight"] = .12, ["dir-tail-size"] = 372,
+        }, new() { ["camera-diffusion-family"] = "pro_mist", ["print-diffusion-family"] = "glimmerglass" },
+            new() { ["custom-halation-rgb"] = true, ["scanner-enabled"] = true });
+        Dictionary<string, string> Wire(bool export)
+        {
+            var args = LookRendererOptions.Build(look, "srgb", "srgb", export, false, optics, false);
+            return Enumerable.Range(0, args.Length / 2).ToDictionary(i => args[2 * i][2..], i => args[2 * i + 1], StringComparer.Ordinal);
+        }
+        var staged = new[] { "enlarger-x", "enlarger-y", "halation-scale", "scatter-scale", "halation-boost-range",
+            "halation-red", "scanner-glare-roughness", "scanner-unsharp-radius", "camera-diffusion-warmth",
+            "print-diffusion-bloom-size", "dir-tail-weight", "dir-tail-size" };
+        var bytes = PanelFiles.EncodeCompactPreset(optics);
+        var off = Wire(false);
+        check("settled and export arguments ignore staged controls in bypassed numeric stages without changing saved state",
+            staged.All(key => !off.ContainsKey(key)) && !off.ContainsKey("halation-boost") && off.SequenceEqual(Wire(true))
+            && bytes.SequenceEqual(PanelFiles.EncodeCompactPreset(optics)));
+        check("the off values and stage drivers remain explicit",
+            new[] { "halation-amount", "scatter-amount", "scanner-glare", "scanner-unsharp-amount", "camera-diffusion-strength",
+                "print-diffusion-scale", "dir-diffusion" }.All(key => off[key] == "0") && off["enlarger-scale"] == "1");
+        optics.Numbers["enlarger-scale"] = 1 + 1e-6d;
+        check("sub-threshold scale is still a bypass after float conversion", !Wire(false).ContainsKey("enlarger-x"));
+        optics.Numbers["enlarger-scale"] = MathF.BitIncrement(1 + 1e-6f);
+        optics.Numbers["scatter-amount"] = .6;
+        var scatterOnly = Wire(false);
+        check("enlarger offsets activate at the exact float boundary and scatter alone enables boost",
+            scatterOnly["enlarger-x"] == "31" && scatterOnly["enlarger-y"] == "-22" && scatterOnly["halation-boost"] == "1"
+            && scatterOnly["halation-boost-range"] == "0.45" && scatterOnly["scatter-scale"] == "2.5" && !scatterOnly.ContainsKey("halation-red"));
+        optics.Numbers["halation-amount"] = .7;
+        optics.Numbers["scanner-glare"] = .02;
+        optics.Numbers["scanner-unsharp-amount"] = .6;
+        optics.Numbers["camera-diffusion-strength"] = .8;
+        optics.Numbers["print-diffusion-scale"] = 1;
+        optics.Numbers["dir-diffusion"] = 20;
+        var on = Wire(true);
+        check("re-enabling numeric stages sends their exact staged values in both routes",
+            staged.All(on.ContainsKey) && on.SequenceEqual(Wire(false)) && on["halation-red"] == "0.11"
+            && on["scanner-unsharp-radius"] == "8" && on["camera-diffusion-warmth"] == "0.5" && on["dir-tail-size"] == "372");
+        optics.Numbers["halation-boost"] = 0;
+        optics.Numbers["halation-scale"] = 0;
+        optics.Numbers["dir-tail-weight"] = 0;
+        var bypass = Wire(false);
+        check("nested zero sub-effects keep their own driver and omit only inactive detail controls",
+            bypass["halation-boost"] == "0" && bypass["halation-scale"] == "0" && bypass["dir-tail-weight"] == "0"
+            && !bypass.ContainsKey("halation-boost-range") && !bypass.ContainsKey("halation-red") && !bypass.ContainsKey("dir-tail-size"));
     }
 }

@@ -20,15 +20,18 @@ internal sealed record OpticalSlider(string Key, string Label, double Minimum, d
 internal sealed record OpticalOption(string Id, string Label);
 internal sealed record OpticalChoice(string Key, string Label, IReadOnlyList<OpticalOption> Options, string Default) : OpticalParameter(Key, Label);
 internal sealed record OpticalToggle(string Key, string Label, bool Initial = false, bool SendsToWorker = true) : OpticalParameter(Key, Label);
-internal sealed record OpticalCondition(string Key, string? Choice = null, bool Expected = true)
+internal sealed record OpticalCondition(string Key, string? Choice = null, bool Expected = true, float? Above = null)
 {
-    internal bool IsMet(Func<string, bool> isOn, Func<string, string> selected) =>
-        (Choice is { } choice ? selected(Key) == choice : isOn(Key)) == Expected;
+    // The worker evaluates these bounds on parsed float values.
+    internal bool IsMet(Func<string, bool> isOn, Func<string, string> selected, Func<string, double> number) =>
+        (Above is { } threshold ? (float)number(Key) > threshold
+            : Choice is { } choice ? selected(Key) == choice
+            : isOn(Key)) == Expected;
 }
 internal sealed record OpticalRequirement(string Hint, OpticalCondition Condition, OpticalCondition? Alternative = null)
 {
-    internal bool IsMet(Func<string, bool> isOn, Func<string, string> selected) =>
-        Condition.IsMet(isOn, selected) || Alternative?.IsMet(isOn, selected) == true;
+    internal bool IsMet(Func<string, bool> isOn, Func<string, string> selected, Func<string, double> number) =>
+        Condition.IsMet(isOn, selected, number) || Alternative?.IsMet(isOn, selected, number) == true;
 }
 internal sealed record OpticalSection(string? Key, string Label, IReadOnlyList<OpticalItem> Items,
     bool PrintOnly = false, OpticalRequirement? Requires = null) : OpticalItem;
@@ -68,18 +71,31 @@ internal static class OpticalControls
         ]),
         new("optics-halation", "Halation and scatter", [
             new OpticalSlider("halation-amount", "Halation amount", 0, 4, 0, .05),
-            new OpticalSlider("halation-scale", "Halation spread", 0, 4, 1, .05),
-            new OpticalSlider("scatter-amount", "Emulsion scatter", 0, 2, 0, .05),
-            new OpticalSlider("scatter-scale", "Emulsion scatter spread", 0, 4, 1, .05),
-            new OpticalSlider("halation-boost", "Highlight boost (EV)", 0, 20, 0, .1),
-            new OpticalSlider("halation-boost-range", "Highlight boost range", 0, 1, .3, .01),
-            new OpticalSlider("halation-protect", "Highlight protection (EV)", 0, 10, 4, .1),
-            new OpticalToggle("custom-halation-rgb", "Override stock halation channels", SendsToWorker: false),
             new OpticalSection(null, "", [
-                new OpticalSlider("halation-red", "Red strength", 0, 1, .05, .005),
-                new OpticalSlider("halation-green", "Green strength", 0, 1, .015, .005),
-                new OpticalSlider("halation-blue", "Blue strength", 0, 1, 0, .005),
-            ], Requires: new("Enable the stock halation override to adjust individual channels.", new("custom-halation-rgb"))),
+                new OpticalSlider("halation-scale", "Halation spread", 0, 4, 1, .05),
+            ], Requires: new("Increase Halation amount to adjust its spread.", new("halation-amount", Above: 0))),
+            new OpticalSlider("scatter-amount", "Emulsion scatter", 0, 2, 0, .05),
+            new OpticalSection(null, "", [
+                new OpticalSlider("scatter-scale", "Emulsion scatter spread", 0, 4, 1, .05),
+            ], Requires: new("Increase Emulsion scatter to adjust its spread.", new("scatter-amount", Above: 0))),
+            new OpticalSection(null, "", [
+                new OpticalSlider("halation-boost", "Highlight boost (EV)", 0, 20, 0, .1),
+                new OpticalSection(null, "", [
+                    new OpticalSlider("halation-boost-range", "Highlight boost range", 0, 1, .3, .01),
+                    new OpticalSlider("halation-protect", "Highlight protection (EV)", 0, 10, 4, .1),
+                ], Requires: new("Increase Highlight boost to adjust its range and protection.", new("halation-boost", Above: 0))),
+            ], Requires: new("Increase Halation amount or Emulsion scatter to use Highlight boost.",
+                new("halation-amount", Above: 0), new("scatter-amount", Above: 0))),
+            new OpticalSection(null, "", [
+                new OpticalSection(null, "", [
+                    new OpticalToggle("custom-halation-rgb", "Override stock halation channels", SendsToWorker: false),
+                    new OpticalSection(null, "", [
+                        new OpticalSlider("halation-red", "Red strength", 0, 1, .05, .005),
+                        new OpticalSlider("halation-green", "Green strength", 0, 1, .015, .005),
+                        new OpticalSlider("halation-blue", "Blue strength", 0, 1, 0, .005),
+                    ], Requires: new("Enable the stock halation override to adjust individual channels.", new("custom-halation-rgb"))),
+                ], Requires: new("Increase Halation spread to adjust the stock channels.", new("halation-scale", Above: 0))),
+            ], Requires: new("Increase Halation amount to adjust the stock channels.", new("halation-amount", Above: 0))),
         ]),
         DiffusionSection("camera", "Camera diffusion"),
         DiffusionSection("print", "Print diffusion", printOnly: true),
@@ -164,23 +180,33 @@ internal static class OpticalControls
                 ], Requires: new("Enable black-level correction to adjust the black point.", new("scanner-black"))),
                 new OpticalSection(null, "", [
                     new OpticalSlider("scanner-glare", "Scanner glare", 0, .2, .03, .001),
-                    new OpticalSlider("scanner-glare-roughness", "Glare roughness", 0, 4, .7, .05),
-                    new OpticalSlider("scanner-glare-blur", "Glare blur", 0, 32, .5, .1),
+                    new OpticalSection(null, "", [
+                        new OpticalSlider("scanner-glare-roughness", "Glare roughness", 0, 4, .7, .05),
+                        new OpticalSlider("scanner-glare-blur", "Glare blur", 0, 32, .5, .1),
+                    ], Requires: new("Increase Scanner glare to adjust its roughness and blur.", new("scanner-glare", Above: 0))),
                 ], PrintOnly: true),
                 new OpticalSlider("scanner-mtf", "Scanner MTF50 (lp/mm)", 0, 300, 60, 1),
-                new OpticalSlider("scanner-unsharp-radius", "Unsharp radius (µm)", 0, 100, 5, .5),
+                new OpticalSection(null, "", [
+                    new OpticalSlider("scanner-unsharp-radius", "Unsharp radius (µm)", 0, 100, 5, .5),
+                ], Requires: new("Increase Unsharp amount to adjust its radius.", new("scanner-unsharp-amount", Above: 0))),
                 new OpticalSlider("scanner-unsharp-amount", "Unsharp amount", 0, 4, .7, .05),
             ], Requires: new("Enable scanner controls to adjust this setting.", new("scanner-enabled"))),
         ]),
         new("optics-enlarger", "Enlarger positioning", [
             new OpticalSlider("enlarger-scale", "Enlarger scale", 1, 32, 1, .1),
-            new OpticalSlider("enlarger-x", "Horizontal offset (%)", -100, 100, 0, 1),
-            new OpticalSlider("enlarger-y", "Vertical offset (%)", -100, 100, 0, 1),
+            new OpticalSection(null, "", [
+                new OpticalSlider("enlarger-x", "Horizontal offset (%)", -100, 100, 0, 1),
+                new OpticalSlider("enlarger-y", "Vertical offset (%)", -100, 100, 0, 1),
+            ], Requires: new("Increase Enlarger scale to position the image.", new("enlarger-scale", Above: 1 + 1e-6f))),
         ]),
         new("optics-couplers", "Coupler diffusion", [
             new OpticalSlider("dir-diffusion", "Diffusion width (µm)", 0, 100, 20, .5),
-            new OpticalSlider("dir-tail-size", "Tail width (µm)", 0, 1000, 200, 1),
-            new OpticalSlider("dir-tail-weight", "Tail weight", 0, 1, .06, .01),
+            new OpticalSection(null, "", [
+                new OpticalSection(null, "", [
+                    new OpticalSlider("dir-tail-size", "Tail width (µm)", 0, 1000, 200, 1),
+                ], Requires: new("Increase Tail weight to adjust its width.", new("dir-tail-weight", Above: 0))),
+                new OpticalSlider("dir-tail-weight", "Tail weight", 0, 1, .06, .01),
+            ], Requires: new("Increase Diffusion width to use the coupler tail.", new("dir-diffusion", Above: 0))),
             new OpticalToggle("custom-dir-rgb", "Override stock coupler channels", SendsToWorker: false),
             new OpticalSection(null, "", [
                 .. Channels("dir-gamma", "Same-layer gamma", 0, 1, (.341, .319, .273), .001),
@@ -207,18 +233,18 @@ internal static class OpticalControls
     {
         internal const string PrintOnlyHint = "Available in Print Simulation mode.";
 
-        internal string? UnavailableReason(bool printing, Func<string, bool> isOn, Func<string, string> selected)
+        internal string? UnavailableReason(bool printing, Func<string, bool> isOn, Func<string, string> selected, Func<string, double> number)
         {
             if (PrintOnly && !printing)
                 return PrintOnlyHint;
             foreach (var requirement in Requirements)
-                if (!requirement.IsMet(isOn, selected))
+                if (!requirement.IsMet(isOn, selected, number))
                     return requirement.Hint;
             return null;
         }
 
-        internal bool ShouldSend(bool printing, Func<string, bool> isOn, Func<string, string> selected) =>
-            Parameter is not OpticalToggle { SendsToWorker: false } && UnavailableReason(printing, isOn, selected) is null;
+        internal bool ShouldSend(bool printing, Func<string, bool> isOn, Func<string, string> selected, Func<string, double> number) =>
+            Parameter is not OpticalToggle { SendsToWorker: false } && UnavailableReason(printing, isOn, selected, number) is null;
     }
 
     internal static IReadOnlyDictionary<string, Binding> Parameters { get; } =
@@ -226,6 +252,14 @@ internal static class OpticalControls
 
     internal static IReadOnlyList<Binding> ConditionalParameters { get; } =
         Parameters.Values.Where(binding => binding.PrintOnly || binding.Requirements.Length > 0).ToArray();
+
+    internal static IReadOnlyDictionary<string, Binding[]> NumericDependents { get; } =
+        ConditionalParameters.SelectMany(binding => binding.Requirements
+            .SelectMany(requirement => new[] { requirement.Condition, requirement.Alternative })
+            .OfType<OpticalCondition>().Where(condition => condition.Above.HasValue)
+            .Select(condition => (condition.Key, Binding: binding)))
+        .GroupBy(pair => pair.Key, StringComparer.Ordinal)
+        .ToDictionary(group => group.Key, group => group.Select(pair => pair.Binding).Distinct().ToArray(), StringComparer.Ordinal);
 
     internal static void ValidateNumber(string key, double value)
     {
@@ -281,13 +315,17 @@ internal static class OpticalControls
             new OpticalSection(null, "", [
                 new OpticalSlider(prefix + "strength", "Filter strength", 0, 2, .5, .125),
                 new OpticalSlider(prefix + "scale", "Spatial scale", 0, 4, 1, .05),
-                new OpticalSlider(prefix + "warmth", "Halo warmth", -1.5, 1.5, 0, .05),
-                new OpticalSlider(prefix + "core-intensity", "Core intensity", 0, 4, 1, .05),
-                new OpticalSlider(prefix + "core-size", "Core size", .1, 4, 1, .05),
-                new OpticalSlider(prefix + "halo-intensity", "Halo intensity", 0, 4, 1, .05),
-                new OpticalSlider(prefix + "halo-size", "Halo size", .1, 4, 1, .05),
-                new OpticalSlider(prefix + "bloom-intensity", "Bloom intensity", 0, 4, 1, .05),
-                new OpticalSlider(prefix + "bloom-size", "Bloom size", .1, 4, 1, .05),
+                new OpticalSection(null, "", [
+                    new OpticalSection(null, "", [
+                        new OpticalSlider(prefix + "warmth", "Halo warmth", -1.5, 1.5, 0, .05),
+                        new OpticalSlider(prefix + "core-intensity", "Core intensity", 0, 4, 1, .05),
+                        new OpticalSlider(prefix + "core-size", "Core size", .1, 4, 1, .05),
+                        new OpticalSlider(prefix + "halo-intensity", "Halo intensity", 0, 4, 1, .05),
+                        new OpticalSlider(prefix + "halo-size", "Halo size", .1, 4, 1, .05),
+                        new OpticalSlider(prefix + "bloom-intensity", "Bloom intensity", 0, 4, 1, .05),
+                        new OpticalSlider(prefix + "bloom-size", "Bloom size", .1, 4, 1, .05),
+                    ], Requires: new("Increase Spatial scale to tune the filter.", new(prefix + "scale", Above: 0))),
+                ], Requires: new("Increase Filter strength to tune the filter.", new(prefix + "strength", Above: 0))),
             ], Requires: new("Choose a diffusion filter to adjust this setting.", new(prefix + "family", "off", false))),
         ], PrintOnly: printOnly);
     }
