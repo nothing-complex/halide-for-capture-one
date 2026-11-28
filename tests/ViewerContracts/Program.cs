@@ -305,6 +305,29 @@ internal static partial class Program
             "an unresolved subfolder is a Save hint while a recipe with no subfolder uses the exact root");
         Check(SpektraExport.ResolveRecipeLocation("relative-root", "Prints", true) == new SpektraExport.RecipeLocation(null, null, null, "Prints"),
             "an unavailable recipe root still retains the subfolder for the explicitly selected batch base");
+        var missingRoot = Path.Combine(root, "New", "Recipe base");
+        Check(SpektraExport.ResolveRecipeLocation(missingRoot, relative, true, allowMissingCustomRoot: true)
+            == new SpektraExport.RecipeLocation(missingRoot, null, null, relative, CreateRoot: true)
+            && SpektraExport.ResolveRecipeLocation(missingRoot, null, false, allowMissingCustomRoot: true)
+                == new SpektraExport.RecipeLocation(missingRoot, null, null, null, CreateRoot: true)
+            && !Directory.Exists(Path.Combine(root, "New")),
+            "missing custom base and subfolder are captured without creating anything");
+        Check(SpektraExport.ResolveRecipeLocation(missingRoot, null, false).Root is null
+            && SpektraExport.ResolveRecipeLocation(missingRoot, "..", true, allowMissingCustomRoot: true).Root is null,
+            "implicit roots and unresolved subfolders cannot authorize a new output base");
+        var rootCanceled = false;
+        try { OutputPathGuard.PrepareRecipeRoot(missingRoot, create: true, new CancellationToken(true)); }
+        catch (OperationCanceledException) { rootCanceled = true; }
+        Check(rootCanceled && !Directory.Exists(Path.Combine(root, "New")), "canceling before root preparation leaves the tree absent");
+        var rootIdentity = OutputPathGuard.PrepareRecipeRoot(missingRoot, create: true, CancellationToken.None);
+        Check(Directory.Exists(missingRoot) && OutputPathGuard.IsDirectDirectory(missingRoot, rootIdentity)
+            && !Directory.Exists(Path.Combine(missingRoot, relative)), "prepare captures the exact newly created base independently of its subfolders");
+        var obstructed = Path.Combine(root, "Occupied");
+        File.WriteAllText(obstructed, "keep");
+        var obstructionRejected = false;
+        try { OutputPathGuard.PrepareRecipeRoot(Path.Combine(obstructed, "New"), create: true, CancellationToken.None); }
+        catch (IOException) { obstructionRejected = true; }
+        Check(obstructionRejected && File.ReadAllText(obstructed) == "keep", "a file in the parent chain is preserved and prevents automatic creation");
         var cancellation = new CancellationToken(true);
         var identity = OutputPathGuard.CaptureDirectory(root);
         var canceled = false;
@@ -886,6 +909,9 @@ internal static partial class Program
                 {
                     ExpectRefused(() => OutputPathGuard.Validate(Path.Combine(junction, "source.tif"), junctionSource), "Output junction alias accepted");
                     ExpectRefused(() => OutputPathGuard.Validate(junctionSource, Path.Combine(junction, "source.tif")), "Source junction alias accepted");
+                    ExpectRefused(() => OutputPathGuard.PrepareRecipeRoot(Path.Combine(junction, "Missing recipe base"),
+                        create: true, CancellationToken.None), "automatic recipe root creation followed a redirected ancestor");
+                    Check(!Directory.Exists(Path.Combine(junctionTarget, "Missing recipe base")), "the redirected target was modified");
                     OutputPathGuard.Approve(Path.Combine(junction, "separate.tif"), junctionSource).Write(stream => stream.WriteByte(17));
                     Check(File.ReadAllBytes(Path.Combine(junctionTarget, "separate.tif")).SequenceEqual(new byte[] { 17 }), "Separate junction output was not committed");
                     Check(File.ReadAllText(junctionSource) == "JUNCTION ORIGINAL", "Junction test altered the original");

@@ -154,17 +154,21 @@ internal static class SpektraExport
 
     private static bool Occupied(string path) => File.Exists(path) || Directory.Exists(path);
 
-    internal sealed record RecipeLocation(string? Root, string? Suggested, string? Exact, string? RelativeSubfolder);
+    internal sealed record RecipeLocation(string? Root, string? Suggested, string? Exact, string? RelativeSubfolder,
+        bool CreateRoot = false);
 
-    internal static RecipeLocation ResolveRecipeLocation(string? root, string? subfolder, bool hasSubfolder)
+    internal static RecipeLocation ResolveRecipeLocation(string? root, string? subfolder, bool hasSubfolder,
+        bool allowMissingCustomRoot = false)
     {
         var relative = hasSubfolder ? RecipeSubfolder(subfolder) : null;
         var unresolved = new RecipeLocation(null, null, null, relative);
         if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root)) return unresolved;
         try
         {
-            var baseDirectory = Path.GetFullPath(root);
-            if (!Directory.Exists(baseDirectory)) return unresolved;
+            var baseDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            if (!Directory.Exists(baseDirectory))
+                return allowMissingCustomRoot && (!hasSubfolder || relative is not null)
+                    ? new(baseDirectory, null, null, relative, CreateRoot: true) : unresolved;
             if (!hasSubfolder) return new(baseDirectory, baseDirectory, baseDirectory, null);
             var candidate = relative is null ? null : Path.Combine(baseDirectory, relative);
             if (Directory.Exists(candidate))

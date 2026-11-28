@@ -48,6 +48,32 @@ internal static class OutputPathGuard
         return new(info.FinalName, info.Identity);
     }
 
+    internal static DirectoryIdentity PrepareRecipeRoot(string root, bool create, CancellationToken stop)
+    {
+        stop.ThrowIfCancellationRequested();
+        if (!create) return CaptureDirectory(root);
+
+        // Pin the nearest existing ancestor before applying the same component
+        // checks used for a recipe's relative subfolders.
+        var ancestor = root;
+        while (Describe(ancestor, allowMissing: true) is null)
+        {
+            stop.ThrowIfCancellationRequested();
+            ancestor = Path.GetDirectoryName(ancestor)
+                ?? throw new IOException("Choose a recipe folder below an available drive or share.");
+        }
+        var identity = CaptureDirectory(ancestor);
+        if (!IsDirectDirectory(ancestor, identity))
+            throw new IOException("The missing recipe folder is reached through a redirected path. Choose another output folder.");
+        if (!SamePath(ancestor, root))
+            PrepareRecipeSubfolder(ancestor, identity, Path.GetRelativePath(ancestor, root), stop);
+        VerifyDirectory(ancestor, identity);
+        var prepared = CaptureDirectory(root);
+        if (!IsDirectDirectory(root, prepared))
+            throw new IOException("The recipe output folder redirects outside its expected location.");
+        return prepared;
+    }
+
     internal static void PrepareRecipeSubfolder(string root, DirectoryIdentity identity, string relative, CancellationToken stop)
     {
         if (SpektraExport.RecipeSubfolder(relative) != relative)

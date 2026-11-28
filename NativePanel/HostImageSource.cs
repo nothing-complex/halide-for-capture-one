@@ -310,7 +310,8 @@ internal static class HostImageSource
     {
         var variant = selection.Variant;
         if (variant.CoreImage is not { } image) return new(null, null, null, null);
-        var root = recipe.DestinationRootFolder.ToString() switch
+        var rootMode = recipe.DestinationRootFolder.ToString();
+        var root = rootMode switch
         {
             "CustomPath" => recipe.DestinationCustomRootFolder,
             "ImageFolder" => image.PathToImageDirectory,
@@ -335,7 +336,11 @@ internal static class HostImageSource
         {
             // A missing native preview still permits the manual Save location.
         }
-        return SpektraExport.ResolveRecipeLocation(root, subfolder, hasSubfolder);
+        // Create an absent root only when the recipe explicitly holds that exact
+        // custom path. Other destination modes apply to existing native folders.
+        var canCreateRoot = rootMode == "CustomPath"
+            && StringComparer.OrdinalIgnoreCase.Equals(root, recipe.DestinationCustomRootFolder);
+        return SpektraExport.ResolveRecipeLocation(root, subfolder, hasSubfolder, canCreateRoot);
     }
 
     private static RecipeNaming? ReadRecipeNaming(HostProfile.Selection selection, IDestinationProcessingSettings recipe)

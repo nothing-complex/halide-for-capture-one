@@ -151,6 +151,47 @@ public static partial class StartupHook
             await WaitForReceipt(previousNested, "Skipped", previousNestedReceipt);
             Check(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(previousNested))) == nestedDigest,
                 "Skip still preserves the existing file in the newly created recipe folder");
+            Choose("FileType", "Tiff");
+            Set("TiffBits", 16);
+            Choose("FileOverwriteAction", "Rename");
+            var missingBase = Path.Combine(folder, "native-new-output", "Base");
+            Set("DestinationCustomRootFolder", missingBase);
+            Set("DestinationSubFolder", "Proofs");
+            var newRecipe = CurrentRecipe();
+            var newLocation = Prop(newRecipe, "Location")!;
+            Check(Prop(newRecipe, "FormatId") is "Tiff" && Prop(newRecipe, "TiffBits") is 16
+                && Prop(newRecipe, "Omissions")?.ToString() == "None",
+                "the missing-root fixture requests a supported 16-bit TIFF before confirming native Export");
+            Check(Equals(Prop(newLocation, "Root"), missingBase) && Prop(newLocation, "CreateRoot") is true
+                && Prop(newRecipe, "ExactDirectory") is null && !Directory.Exists(Path.GetDirectoryName(missingBase)!),
+                "capture preserves the explicit missing native custom base without any filesystem changes");
+            var beforeNewRoot = Call(journal, "ReadLatest");
+            ShowNativeExportDialog(bridge, window, normal, () =>
+            {
+                if (Prop(bridge, "Dialog") is not Window { IsVisible: true } owner) return false;
+                owner.Close();
+                return true;
+            });
+            Check(Equals(Call(journal, "ReadLatest"), beforeNewRoot) && !Directory.Exists(Path.GetDirectoryName(missingBase)!),
+                "dismissing the native dialog leaves the missing base and all subfolders absent");
+            var newBaseTiff = Path.Combine(missingBase, "Proofs", "Native proof.tif");
+            ConfirmSingle();
+            var newBaseReceipt = await WaitForReceipt(newBaseTiff, "Completed", beforeNewRoot);
+            Check(VerifyDepth(newBaseTiff, PixelFormats.Rgb48, icc) == dimensions
+                && RenderedFilm(File.ReadLines(Path.Combine(folder, "panel.log")).Single(line =>
+                    line.Contains("export.performance.v2", StringComparison.Ordinal)
+                    && line.Contains(((Guid)Prop(newBaseReceipt, "JobId")!).ToString(), StringComparison.OrdinalIgnoreCase))),
+                "native Export writes the 16-bit film result into the new custom base and its recipe subfolder");
+            Choose("FileType", "Png");
+            var previousBase = Path.Combine(folder, "native-previous-output", "Base");
+            Set("DestinationCustomRootFolder", previousBase);
+            Set("DestinationSubFolder", "");
+            var previousBasePng = Path.Combine(previousBase, "Native proof.png");
+            ExecuteNativeExportCommand(previous);
+            await WaitForReceipt(previousBasePng, "Completed", newBaseReceipt);
+            Check(VerifyDepth(previousBasePng, PixelFormats.Rgba64, icc) == dimensions,
+                "Previous Settings saves at the newly created custom base when the recipe has no subfolder");
+            Set("DestinationCustomRootFolder", output);
             Set("DestinationSubFolder", "Proofs");
             var batch = await VerifyBatchDestinations(icc);
             File.WriteAllText(Path.Combine(folder, "native-recipe-destination.json"), JsonSerializer.Serialize(new
@@ -160,6 +201,8 @@ public static partial class StartupHook
                 photoshop,
                 singleCreatedSubfolder = nested,
                 previousCreatedSubfolder = previousNested,
+                singleCreatedRoot = newBaseTiff,
+                previousCreatedRoot = previousBasePng,
                 occupiedUnchanged = true,
                 skippedUnchanged = true,
                 dimensions.Width, dimensions.Height, icc,
@@ -247,7 +290,12 @@ public static partial class StartupHook
                 selection.Select(primary, primary, secondary);
                 ConfirmBatch();
                 var tokenFolders = VerifyPair(nested[0], nested[1], output);
-                return new { native, previousSettings = previousPair, skipped = skipped.Length, tokenFolders };
+                var newRoot = Path.Combine(folder, "native-batch-output", "Base");
+                Set("DestinationCustomRootFolder", newRoot);
+                Check(!Directory.Exists(Path.GetDirectoryName(newRoot)!), "before confirmation the batch custom base is absent");
+                ConfirmBatch();
+                var createdBatchRoot = VerifyPair(nested[0], nested[1], newRoot);
+                return new { native, previousSettings = previousPair, skipped = skipped.Length, tokenFolders, createdBatchRoot };
             }
             finally
             {
