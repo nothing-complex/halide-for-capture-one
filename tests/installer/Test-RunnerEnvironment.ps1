@@ -38,4 +38,33 @@ try {
     if ($results.Count -ne 1 -or $results[0].exitCode -ne 0) { throw 'Production runner did not record successful probe completion.' }
 } finally { $env:PSModulePath=$parentPath }
 if ($env:PSModulePath -cne $parentPath) { throw 'Fixture did not restore its parent environment.' }
-Write-Output "PASS: 6 runner environment assertions. Evidence: $fixture"
+
+# Use the real entry point with an empty checkout. It cannot execute any
+# project for these early-failure paths.
+$runner = Join-Path $fixture 'Test-Windows.ps1'
+Copy-Item -LiteralPath (Join-Path $repo 'Test-Windows.ps1') -Destination $runner
+[void][IO.Directory]::CreateDirectory((Join-Path $fixture 'tests'))
+$renderer = Join-Path $fixture 'inert-renderer.exe'
+[IO.File]::WriteAllText($renderer, 'test only')
+$cases = @(
+    @{ Name='no-projects'; Arguments=@{}; Error='No managed contract test projects found'; GpuReason='GPU tier requires' },
+    @{ Name='no-renderer'; Arguments=@{Gpu=$true;RendererPath=(Join-Path $fixture 'missing-renderer.exe')};
+        Error='staged Vulkan renderer executable is missing'; GpuReason='staged Vulkan renderer executable is missing' },
+    @{ Name='no-python'; Arguments=@{Gpu=$true;RendererPath=$renderer;PythonPath=(Join-Path $fixture 'missing-python.exe')};
+        Error='Python executable for the GPU smoke test is missing'; GpuReason='Python executable for the GPU smoke test is missing' }
+)
+foreach ($case in $cases) {
+    $receiptRoot = Join-Path $fixture $case.Name
+    $runnerArgs = $case.Arguments
+    $failure = $null
+    try { $null = & $runner -ResultsDirectory $receiptRoot @runnerArgs } catch { $failure = $_.Exception.Message }
+    if (!$failure -or !$failure.Contains($case.Error)) { throw "Unexpected test-runner error for $($case.Name): $failure" }
+    $receipt = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $receiptRoot 'summary.json')))
+    $gpu = $receipt | Where-Object name -eq 'renderer-smoke'
+    $hostTest = $receipt | Where-Object name -eq 'capture-one-integration'
+    if ($receipt.Count -ne 2 -or $gpu.status -cne 'not-run' -or $gpu.reason -notlike "*$($case.GpuReason)*" -or
+        $hostTest.status -cne 'not-run' -or !$hostTest.reason) {
+        throw "Incomplete validation coverage in the $($case.Name) receipt."
+    }
+}
+Write-Output "PASS: 12 runner environment assertions. Evidence: $fixture"

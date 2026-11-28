@@ -4098,7 +4098,8 @@
         "Both GitHub-hosted Windows runners on draft PR #1 uploaded their host-independent JSON receipts through the pinned action. The downloaded summaries each contain nine passing contracts and explicit not-run reasons for Vulkan and licensed Capture One.",
         "A genuine outside fork opened PR 2 against experimental/unchecked-capture-one without upstream write access. The contributor branch predates the audit workflow and currently lists only a skipped third-party check. Fork submission works, while fork-triggered Windows contract execution is still unverified.",
         "Add the ordinary-only disposable host startup baseline with both managed hooks and build prerequisites removed. It exits with -1 before opening the catalog on the unlocked interactive workstation with the default Windows temp path. The donor and exact native preferences hashes verify. This isolates the current startup failure from the Spektrafilm panel and QA startup hook.",
-        "Add a read-only public Windows Server 2022 compiled-controls job with pinned actions, SDK and loader checksums. Validate workflow YAML, embedded PowerShell and a fresh local renderer build without an available Vulkan device. The hosted job publishes only the compiled descriptor."
+        "Add a read-only public Windows Server 2022 compiled-controls job with pinned actions, SDK and loader checksums. Validate workflow YAML, embedded PowerShell and a fresh local renderer build without an available Vulkan device. The hosted job publishes only the compiled descriptor.",
+        "Keep GPU and licensed-host results in the Windows receipt after an early failure. An explicitly requested GPU test fails if the renderer or Python is missing and marks that tier as not run with its reason. The local workflow exposes coverage in the job summary and requires a receipt attachment. Windows PowerShell 5.1 and PowerShell 7 each pass 12 runner assertions, and the release gate passes 31 manifest assertions. The public-equivalent local runner reports nine passing suites and both not-run tiers. The exact public release PR succeeded on both Windows images, while the PR 2 fork still has zero Windows workflow runs as of November 28."
       ],
       "evidence_paths": [
         ".github/workflows/contracts.yml",
@@ -4117,7 +4118,13 @@
         "D:/Library AI testing/sf-tag-gate-20261120/.test-results/tagged-release-proof.json",
         "https://github.com/nothing-complex/spektrafilm-for-capture-one/actions/runs/44675783266",
         ".test-results/host-ordinary-launch-only-20261121/proof-settings-receipt.json",
-        ".test-results/ci-compiled-renderer-20261128/workflow-validation.json"
+        ".test-results/ci-compiled-renderer-20261128/workflow-validation.json",
+        ".test-results/ci-receipt-20261128/runner-environment-124d2f5942a740b2814e94dea22a3daf",
+        ".test-results/ci-receipt-20261128/runner-environment-a6dcacdd317442b9ad230e2cc487cc1b",
+        ".test-results/ci-gate-20261128/manifest-109454d96b7b4da492db4840ad061882",
+        ".test-results/cir/summary.json",
+        "https://github.com/nothing-complex/spektrafilm-for-capture-one/actions/runs/44885014086",
+        "https://github.com/nothing-complex/spektrafilm-for-capture-one/pull/2"
       ],
       "remaining_work": [
         "Observe the read-only Windows contract workflow and new compiled-controls job on a fork PR targeting a branch which contains the audited workflow. Keep licensed 16.4 and 16.7 compatibility evidence separate."

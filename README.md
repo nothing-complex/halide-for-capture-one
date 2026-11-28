@@ -177,13 +177,15 @@ Use `-VulkanSdkPath` to specify a Vulkan SDK location or `-CaptureOneDirectory` 
 
 Run `./Test-Windows.ps1` from a Windows checkout with the .NET 8 SDK or newer. This tests saved-state and renderer contracts, viewer geometry, exact 16-bit output, release manifests, and installation into disposable folders. It does not open Capture One or use the real Desktop. Logs and JSON summaries are written to `.test-results`.
 
-Add `-Gpu -PythonPath $python` after staging a renderer to run the Vulkan smoke suite as well. GPU and real Capture One integration are reported separately from the public no-host suite; passing the latter does not certify another Capture One version. GitHub runs the no-host suite on hosted Windows runners for pull requests, with read-only repository permissions and no private credentials.
+Add `-Gpu -PythonPath $python` after staging a renderer to run the Vulkan smoke suite as well. GitHub's Windows contract jobs run with read-only repository permissions and no private credentials. Check each job's summary for the GPU and licensed Capture One test status. Validate Capture One versions separately on the exact licensed host.
 
 ## Contribute a compatibility fix
 
 For ongoing development, start with the [handover](HANDOVER.md) and [current audit task status](qa/AUDIT-FIX-STATUS.json). They distinguish completed delivery steps, remaining acceptance work and the tested/installed runtime revision.
 
 Changes for newer Capture One builds can be submitted from a fork. Push your fix to your fork, then open a pull request against `experimental/unchecked-capture-one`. [Fork and pull request instructions](https://github.com/nothing-complex/spektrafilm-for-capture-one/tree/experimental/unchecked-capture-one#contribute-a-compatibility-fix)
+
+Run the Windows contracts locally when targeting an older branch without the workflow. On branches with the workflow, GitHub may ask a maintainer to approve a run from a fork. [GitHub Actions approval for forks](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
 
 A host compatibility patch should include the exact executable build, the `CaptureOne.dll` SHA-256 and disposable-catalog results for attachment, high-depth development, export, Undo and teardown. The supported entries live in `capture-one-hosts.json`. [GitHub fork pull requests](https://docs.github.com/en/pull-requests/how-tos/create-pull-requests/creating-a-pull-request-from-a-fork)
 

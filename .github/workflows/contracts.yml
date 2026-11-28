@@ -29,7 +29,11 @@ jobs:
         shell: pwsh
         run: |
           Get-Content .test-results/summary.json -ErrorAction SilentlyContinue
-          'GPU rendering and licensed Capture One integration require a separately reviewed test run.'
+          @(
+            '### Validation coverage'
+            '- Vulkan smoke: **Not run**. Requires a GPU runner with the built Vulkan renderer.'
+            '- Licensed Capture One: **Not run**. Requires the exact host and a disposable catalog.'
+          ) >> $env:GITHUB_STEP_SUMMARY
       - name: Attach host-independent contract receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -37,7 +41,7 @@ jobs:
           name: windows-contracts-${{ matrix.windows }}
           path: .test-results/summary.json
           include-hidden-files: true
-          if-no-files-found: ignore
+          if-no-files-found: error
   compiled-controls:
     runs-on: windows-2022
     timeout-minutes: 30

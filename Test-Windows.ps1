@@ -39,7 +39,18 @@ function Invoke-Test([string] $name,[string] $program,[string[]] $arguments) {
     $results.Add([ordered]@{name=$name;exitCode=$code;elapsedMs=([DateTime]::UtcNow-$started).TotalMilliseconds;log=$log})
     if($code -ne 0){throw "$name failed with exit code $code. See $log"}
 }
+$gpuNotRun = if ($Gpu) { 'Contract validation stopped before the GPU smoke test started.' }
+    else { 'GPU tier requires -Gpu and a built Vulkan renderer.' }
+$gpuInvoked = $false
 try {
+    if ($Gpu -and !(Test-Path -LiteralPath $RendererPath -PathType Leaf)) {
+        $gpuNotRun = 'The staged Vulkan renderer executable is missing.'
+        throw "$gpuNotRun Build or stage the renderer first."
+    }
+    if ($Gpu -and !(Get-Command $PythonPath -CommandType Application -ErrorAction SilentlyContinue)) {
+        $gpuNotRun = 'The Python executable for the GPU smoke test is missing.'
+        throw "$gpuNotRun Supply its path with -PythonPath."
+    }
     # No host binaries or running Capture One required for this tier.
     $projects=@(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Recurse -Filter '*.csproj' -File |
         Where-Object {$_.FullName -notmatch '[\\/](bin|obj)[\\/]'} | Sort-Object FullName)
@@ -53,12 +64,18 @@ try {
     Invoke-Test 'catalog-backup' $powershell @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'tests\installer\Test-CatalogBackup.ps1'),'-ResultsDirectory',$ResultsDirectory)
     if(!$SkipInstaller){Invoke-Test 'installer' $powershell @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'tests\installer\Test-Installer.ps1'),'-ResultsDirectory',$ResultsDirectory)}
     if($Gpu){
+        $gpuInvoked = $true
         Invoke-Test 'renderer-smoke' $PythonPath @((Join-Path $PSScriptRoot 'ofx-still-renderer\smoke.py'),'--exe',$RendererPath)
-    } else {
-        $results.Add([ordered]@{name='renderer-smoke';status='not-run';reason='GPU tier requires -Gpu and a built Vulkan renderer.'})
     }
-    $results.Add([ordered]@{name='capture-one-integration';status='not-run';reason='Requires exact supported host and a separately backed-up disposable catalog; not part of public no-host suite.'})
     Write-Output 'All requested contract checks passed.'
 } finally {
+    if (!($results | Where-Object name -eq 'renderer-smoke')) {
+        if ($gpuInvoked) {
+            $results.Add([ordered]@{name='renderer-smoke';status='failed';reason='The GPU smoke test did not complete. See the runner error.'})
+        } else {
+            $results.Add([ordered]@{name='renderer-smoke';status='not-run';reason=$gpuNotRun})
+        }
+    }
+    $results.Add([ordered]@{name='capture-one-integration';status='not-run';reason='Requires the exact supported host and a separately backed-up disposable catalog.'})
     [IO.File]::WriteAllText((Join-Path $ResultsDirectory 'summary.json'),($results.ToArray()|ConvertTo-Json -Depth 5))
 }
