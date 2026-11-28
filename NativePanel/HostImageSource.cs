@@ -358,12 +358,19 @@ internal static class HostImageSource
             if (stem is null)
                 return null;
             // The native token advances lazily when it is used by name resolution.
-            // Refresh the preview before consuming it to avoid advancing a stale suggestion.
-            Func<bool>? advanceCounter = new DestinationName(format, null).HasCounter
-                ? () => StringComparer.Ordinal.Equals(format, recipe.DestinationFilename)
+            // A different step can leave the current filename unchanged.
+            // Check both native counter settings before consuming the token.
+            Func<bool>? advanceCounter = null;
+            if (new DestinationName(format, null).HasCounter)
+            {
+                var document = selection.Document;
+                var counter = document.OutputCounter;
+                var increment = document.OutputCounterIncrement;
+                advanceCounter = () => document.OutputCounter == counter && document.OutputCounterIncrement == increment
+                    && StringComparer.Ordinal.Equals(format, recipe.DestinationFilename)
                     && StringComparer.Ordinal.Equals(name, Resolve(increment: false))
-                    && StringComparer.Ordinal.Equals(name, Resolve(increment: true))
-                : null;
+                    && StringComparer.Ordinal.Equals(name, Resolve(increment: true));
+            }
             return new RecipeNaming(stem, advanceCounter);
         }
         catch (Exception error) when (error is TargetInvocationException or InvalidOperationException or ArgumentException)

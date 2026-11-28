@@ -295,13 +295,99 @@ public static partial class StartupHook
                 Check(!Directory.Exists(Path.GetDirectoryName(newRoot)!), "before confirmation the batch custom base is absent");
                 ConfirmBatch();
                 var createdBatchRoot = VerifyPair(nested[0], nested[1], newRoot);
-                return new { native, previousSettings = previousPair, skipped = skipped.Length, tokenFolders, createdBatchRoot };
+                var nativeCounters = await ObserveNativeCounters();
+                return new { native, previousSettings = previousPair, skipped = skipped.Length, tokenFolders, createdBatchRoot, nativeCounters };
             }
             finally
             {
                 selection.Select(secondary, secondary);
                 toggle.IsChecked = previousSecondary;
                 selection.Select(primary, primary);
+            }
+
+            async Task<object> ObserveNativeCounters()
+            {
+                var document = Prop(window, "Document")!;
+                var counter = document.GetType().GetProperty("OutputCounter", Flags)!;
+                var step = document.GetType().GetProperty("OutputCounterIncrement", Flags)!;
+                var previousCounter = (int)counter.GetValue(document)!;
+                var previousStep = (int)step.GetValue(document)!;
+                var counterOutput = Directory.CreateDirectory(Path.Combine(folder, "native-counter-reference")).FullName;
+                var token = NativeNameToken("Counter");
+                var format = "Frame " + token + " - " + NativeNameToken("OriginalName") + " - " + token;
+                int Value() => (int)counter.GetValue(document)!;
+                try
+                {
+                    Set("DestinationCustomRootFolder", counterOutput);
+                    Set("DestinationSubFolder", "");
+                    Set("DestinationFilename", format);
+                    Choose("FileOverwriteAction", "Rename");
+                    counter.SetValue(document, 41);
+                    step.SetValue(document, 3);
+                    // Both masters are off for the independent native control.
+                    selection.Select(primary, primary);
+                    toggle.IsChecked = false;
+                    var primaryFirst = Forecast(41);
+                    var primarySecond = Forecast(44);
+                    selection.Select(secondary, secondary);
+                    var secondaryFirst = Forecast(41);
+                    var secondarySecond = Forecast(44);
+                    selection.Select(primary, primary, secondary);
+                    Check(Value() == 41 && (int)step.GetValue(document)! == 3
+                        && primaryFirst.Contains("041", StringComparison.Ordinal) && primarySecond.Contains("044", StringComparison.Ordinal)
+                        && primaryFirst != secondaryFirst,
+                        "seeding only an observation token resolves future native filenames without modifying the catalog counter");
+                    Check(Call(bridge, "RequiresSpektrafilm", true) is false,
+                        "the numbered reference batch delegates to unmodified Capture One");
+                    ExecuteNativeExportCommand(previous, multiple: true);
+                    var timer = Stopwatch.StartNew();
+                    string[] files = [];
+                    do
+                    {
+                        files = Directory.GetFiles(counterOutput, "*.tif").Where(FinishedFile)
+                            .Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal).ToArray();
+                        if (files.Length == 2 && Value() == 47) break;
+                        await Task.Delay(60);
+                    } while (timer.Elapsed < TimeSpan.FromSeconds(20));
+                    var primaryFirstNames = new[] { primaryFirst, secondarySecond }.Order(StringComparer.Ordinal).ToArray();
+                    var secondaryFirstNames = new[] { secondaryFirst, primarySecond }.Order(StringComparer.Ordinal).ToArray();
+                    Check(files.Length == 2 && Value() == 47
+                        && (files.SequenceEqual(primaryFirstNames) || files.SequenceEqual(secondaryFirstNames)),
+                        "Capture One uses one counter step per selected photo and one value for both tokens in its filename");
+                    foreach (var file in files)
+                        _ = VerifyDepth(Path.Combine(counterOutput, file), PixelFormats.Rgb48, icc);
+                    return new { before = 41, increment = 3, after = Value(), files, primaryFirst = files.SequenceEqual(primaryFirstNames) };
+                }
+                finally
+                {
+                    selection.Select(primary, primary);
+                    toggle.IsChecked = true;
+                    counter.SetValue(document, previousCounter);
+                    step.SetValue(document, previousStep);
+                }
+
+                string Forecast(int value)
+                {
+                    var types = panel.GetType().Assembly;
+                    var native = types.GetType("HostProfile")!.GetMethod("ReadSelection", Flags)!.Invoke(null, new[] { window })!;
+                    var accessor = (MethodInfo)types.GetType("HostImageSource")!.GetField("GetExportNamingManager", Flags)!.GetValue(null)!;
+                    var naming = accessor.Invoke(Prop(native, "Manager"), new[] { document })!;
+                    var create = naming.GetType().GetMethod("CreateNamingCounterToken", Flags)!;
+                    var option = Nullable.GetUnderlyingType(create.GetParameters()[0].ParameterType)!;
+                    var seeded = create.Invoke(naming, new[] { Enum.Parse(option, "Output"), (object)false })!;
+                    var cachedCounter = seeded.GetType().GetField("mCounterReadValue", Flags)!;
+                    Check(cachedCounter.FieldType == typeof(int?), "the native observation token has a local counter value");
+                    cachedCounter.SetValue(seeded, value);
+                    var variant = Prop(native, "Variant")!;
+                    return Call(naming, "RetrieveName", seeded, Prop(variant, "CoreImage"), variant, recipe, "Fixture", null, 0,
+                        null, null, DateTime.Now, null, format) + ".tif";
+                }
+
+                static bool FinishedFile(string path)
+                {
+                    try { using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read); return stream.Length > 4096; }
+                    catch (IOException) { return false; }
+                }
             }
 
             void ConfirmBatch() => ShowNativeExportDialog(bridge, window, normal, () =>

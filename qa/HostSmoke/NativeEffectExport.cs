@@ -708,6 +708,18 @@ public static partial class StartupHook
                                 "an independently changed counter preserves the approved file and the host's newer counter");
                         }
                         finally { beforeDestinationApproval = null; }
+                        var stepName = InspectName();
+                        beforeDestinationApproval = () => increment.SetValue(document, Convert.ChangeType(7, increment.PropertyType));
+                        try
+                        {
+                            await Render("counter-step-changed-while-saving", extension, true, fixtureOutputDirectory: counterFolder,
+                                fixtureOutputFileName: stepName);
+                            Check(offeredFilename == stepName && ReadCounter() == 90
+                                && Convert.ToInt32(increment.GetValue(document)) == 7
+                                && ((TextBlock)Field(spatial, "exportStatus")!).Text.Contains("naming changed during export", StringComparison.Ordinal),
+                                "changing only the native counter step preserves both the new step and the counter");
+                        }
+                        finally { beforeDestinationApproval = null; }
                     }
                     finally
                     {
