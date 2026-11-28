@@ -202,10 +202,10 @@ internal sealed partial class SpatialPreview : IDisposable
         cancelExport.Click += (_, _) => exportActivity.Active?.Cancel();
         stopExportBatch.Click += (_, _) => exportActivity.StopBatch();
         retryExport.Click += async (_, _) => await RetryInterruptedExportAsync(ChooseExportDestination);
-        resumeExportBatch.Click += async (_, _) => await ResumeExportBatchAsync(message => ConfirmBatch(resumeExportBatch, message));
+        resumeExportBatch.Click += async (_, _) => await ResumeExportBatchAsync(message => ConfirmExportAction(resumeExportBatch, message));
         discardExportBatch.Click += (_, _) =>
         {
-            if (interruptedBatch is { } plan && ConfirmBatch(discardExportBatch, "Discard this batch’s pending jobs? Existing files are preserved.")
+            if (interruptedBatch is { } plan && ConfirmExportAction(discardExportBatch, "Discard this batch’s pending jobs? Existing files are preserved.")
                 && CloseBatchPlan(plan))
                 exportActivity.Report(null, "Interrupted batch discarded.");
         };
@@ -709,7 +709,7 @@ internal sealed partial class SpatialPreview : IDisposable
             ExportColorProfile.ForRecipe(recipe.ColorProfileName, recipe.ColorProfilePath));
     }
 
-    private static bool ConfirmBatch(Button button, string text) =>
+    private static bool ConfirmExportAction(Button button, string text) =>
         (Window.GetWindow(button) is { IsVisible: true } owner
             ? MessageBox.Show(owner, text, StartupHook.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
             : MessageBox.Show(text, StartupHook.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)) == MessageBoxResult.Yes;
@@ -1244,10 +1244,15 @@ internal sealed partial class SpatialPreview : IDisposable
         Func<SaveFileDialog, Window?, string?> chooseDestination) =>
         RunExportWithDestinationAsync(useRecipeSize, owner, chooseDestination, null);
 
-    private Task<ExportReceipt?> CompletePublishedAsync(ExportReceipt receipt, CancellationToken stop) =>
-        Task.Run(() => exportJobs.CompletePublished(receipt, stop), stop).WaitAsync(stop);
+    private Task<ExportReceipt?> CompletePublishedAsync(ExportReceipt receipt, CancellationToken stop,
+        Func<ExportSingleCounter, bool>? reconcileCounter = null) =>
+        Task.Run(() => exportJobs.CompletePublished(receipt, stop, reconcileCounter), stop).WaitAsync(stop);
 
-    private async Task<bool> RetryInterruptedExportAsync(Func<SaveFileDialog, Window?, string?> chooseDestination)
+    private Task<bool> RetryInterruptedExportAsync(Func<SaveFileDialog, Window?, string?> chooseDestination) =>
+        RecoverInterruptedExportAsync(chooseDestination, message => ConfirmExportAction(retryExport, message));
+
+    private async Task<bool> RecoverInterruptedExportAsync(Func<SaveFileDialog, Window?, string?> chooseDestination,
+        Func<string, bool> confirmCounter)
     {
         if (disposed || OutputRenderActive || interruptedExport is not { } interrupted) return false;
         if (interrupted.Publication is not null)
@@ -1257,14 +1262,22 @@ internal sealed partial class SpatialPreview : IDisposable
             try
             {
                 exportActivity.Report(check, "Checking the interrupted export’s output file…");
-                if (await CompletePublishedAsync(interrupted, lifetime.Token) is { } completed)
+                var stop = lifetime.Token;
+                var dispatcher = retryExport.Dispatcher;
+                if (await CompletePublishedAsync(interrupted, stop, counter =>
+                    dispatcher.Invoke(() => ReconcileSingleCounter(counter, confirmCounter, stop),
+                        System.Windows.Threading.DispatcherPriority.Normal, stop)) is { } completed)
                 {
                     interruptedExport = null;
                     exportActivity.Report(check, DescribePreviousExport(completed));
                     return true;
                 }
             }
-            catch (OperationCanceledException) { return false; }
+            catch (OperationCanceledException)
+            {
+                exportActivity.Report(check, DescribePreviousExport(interrupted));
+                return false;
+            }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException)
             {
                 exportActivity.Report(check, "Could not confirm the export’s output file. " + error.GetBaseException().Message);
@@ -1283,6 +1296,44 @@ internal sealed partial class SpatialPreview : IDisposable
             return false;
         }
         return await RunExportWithDestinationAsync(retry.FollowRecipe, Window.GetWindow(retryExport), chooseDestination, interrupted);
+    }
+
+    private bool ReconcileSingleCounter(ExportSingleCounter counter, Func<string, bool> confirm, CancellationToken stop)
+    {
+        VerifyDocument();
+        var current = ReadCounter();
+        var next = counter.Next;
+        if (current.Value >= next)
+            return true;
+        VerifyRecipe();
+        if (current.Value < 0 || current.Increment <= 0)
+            throw new InvalidOperationException("Capture One’s Output Counter has an invalid value.");
+        if (!confirm($"The numbered export is already saved. Move Capture One’s Output Counter from {current.Value} to {next}? "
+            + $"Its current increment of {current.Increment} will stay in use."))
+            return false;
+        VerifyDocument();
+        if (ReadCounter() != current)
+            throw new InvalidOperationException("Capture One’s Output Counter changed while you were confirming. Check the interrupted export again.");
+        VerifyRecipe();
+        document.OutputCounter = next;
+        if (document.OutputCounter != next)
+            throw new InvalidOperationException("Capture One did not accept the Output Counter update.");
+        return true;
+
+        (int Value, int Increment) ReadCounter() => (document.OutputCounter, document.OutputCounterIncrement);
+
+        void VerifyDocument()
+        {
+            stop.ThrowIfCancellationRequested();
+            if (disposed || document.UUID != counter.Document || !ReferenceEquals(HostProfile.ReadSelection(window).Document, document))
+                throw new InvalidOperationException("Open the original Capture One catalog to check this numbered export.");
+        }
+
+        void VerifyRecipe()
+        {
+            if (HostImageSource.FindEnabledRecipe(window, counter.Recipe)?.DestinationFilename != counter.Template)
+                throw new InvalidOperationException("Enable the original recipe and restore its naming template to check the interrupted export.");
+        }
     }
 
     private async Task<bool> RunExportWithDestinationAsync(bool useRecipeSize, Window? owner,
@@ -1453,6 +1504,8 @@ internal sealed partial class SpatialPreview : IDisposable
                 }
                 var outputFormat = SpektraExport.PixelFormatFor(outputContainer);
                 var deliveryNote = delivery.SavedNote(outputContainer);
+                var numbered = batch is null && StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileNameWithoutExtension(suggestedName),
+                    Path.GetFileNameWithoutExtension(approved.Path)) ? recipe?.Naming : null;
                 receipt = batch is { Plan: { } plan, Entry: { } entry }
                     ? exportJobs.BeginBatchItem(plan, entry)
                     : exportJobs.AcceptRetry(work.VariantId, approved.Path, interrupted?.JobId);
@@ -1570,7 +1623,11 @@ internal sealed partial class SpatialPreview : IDisposable
                     var writeStarted = Stopwatch.GetTimestamp();
                     SpektraExport.SaveApproved(approved, output, work.Token, recipe?.Metadata, deliveryProfile,
                         recipe?.TiffCompression ?? TiffCompressOption.Zip, work.ReportEncoderWrite,
-                        publication => receipt = exportJobs.RecordPublication(receipt!, publication with { DeliveryNote = deliveryNote }),
+                        publication => receipt = exportJobs.RecordPublication(receipt!, publication with
+                        {
+                            DeliveryNote = deliveryNote,
+                            Counter = numbered?.RecoveryCounter,
+                        }),
                         cropPath: recipe?.CropPath, guides: guides, layers: layers is { Count: > 1 } ? layers : null);
                     StartupHook.Log("export.performance.v2", new
                     {
@@ -1606,9 +1663,7 @@ internal sealed partial class SpatialPreview : IDisposable
                         sharedRecipeRender.Saved = new(runtimeFingerprint, rendered, pixels);
                     return (output.PixelWidth, output.PixelHeight);
                 }, work.Token);
-                var counterStatus = batch is null && form is { IsDisposed: false, Disposing: false } && recipe?.Naming?.AdvanceCounter is { } advance
-                    && StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileNameWithoutExtension(suggestedName),
-                        Path.GetFileNameWithoutExtension(approved.Path))
+                var counterStatus = form is { IsDisposed: false, Disposing: false } && numbered?.AdvanceCounter is { } advance
                     ? AdvanceNativeExportCounter(advance, jobId) : "";
                 var noteText = deliveryNote is null ? "" : Environment.NewLine + deliveryNote;
                 Advance(ExportStage.Completed, $"Saved 16-bit Spektrafilm export · {result.PixelWidth} × {result.PixelHeight}{counterStatus}{noteText}",

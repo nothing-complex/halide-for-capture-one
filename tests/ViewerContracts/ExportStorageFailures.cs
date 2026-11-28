@@ -125,6 +125,59 @@ internal static partial class Program
                 && File.ReadAllBytes(destination).SequenceEqual(published),
                 "recovery closes the one-item batch under its original job ID and leaves the TIFF byte-exact");
         }
+        TestNumberedPublication(folder);
+    }
+
+    private static void TestNumberedPublication(string folder)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(folder, "numbered-publication-" + Guid.NewGuid().ToString("N"))).FullName;
+        var path = Path.Combine(directory, "Film 041.tif");
+        var original = new byte[] { 5, 6, 7, 8 };
+        File.WriteAllBytes(path, original);
+        var journalPath = Path.Combine(directory, "jobs");
+        var journal = new ExportJobJournal(journalPath, _ => { });
+        var receipt = journal.Report(journal.Accept(Guid.NewGuid(), path), ExportStage.Encoding, width: 32, height: 24);
+        var counter = new ExportSingleCounter(Guid.NewGuid(), 41, 3, "User recipe", "Film [3 Digit Counter]");
+        var proof = new ExportPublication(original.Length, Convert.ToHexString(SHA256.HashData(original)), Counter: counter);
+        Check(counter.Valid && counter.Next == 44 && !(counter with { First = int.MaxValue }).Valid
+            && !(counter with { Document = Guid.Empty }).Valid, "numbered publication bounds its document and forward range");
+
+        using (File.Open(Directory.GetFiles(journalPath, "*.json").Single(), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var refused = false;
+            try { journal.RecordPublication(receipt, proof); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { refused = true; }
+            Check(refused && journal.ReadLatest() == receipt && File.ReadAllBytes(path).SequenceEqual(original),
+                "a numbered publication fails before replacement when its proof cannot be saved");
+        }
+        var saved = journal.RecordPublication(receipt, proof);
+        var reopened = new ExportJobJournal(journalPath, _ => { });
+        Check(reopened.ReadLatest() == saved, "the exact numbered publication intent survives a new journal instance");
+        var canCompleteWithoutOwner = true;
+        try { reopened.CompletePublished(saved, CancellationToken.None); }
+        catch (InvalidOperationException) { canCompleteWithoutOwner = false; }
+        Check(!canCompleteWithoutOwner && reopened.ReadLatest() == saved,
+            "a numbered publication cannot complete without its native catalog callback");
+        File.WriteAllBytes(path, new byte[] { 5, 6, 7, 9 });
+        Check(reopened.CompletePublished(saved, CancellationToken.None, _ => throw new InvalidOperationException(
+            "A changed output must never reach the counter callback.")) is null && reopened.ReadLatest() == saved,
+            "a same-length output change is rejected before any native counter work");
+        File.WriteAllBytes(path, original);
+        var declined = false;
+        try { reopened.CompletePublished(saved, CancellationToken.None, _ => false); }
+        catch (OperationCanceledException) { declined = true; }
+        Check(declined && reopened.ReadLatest() == saved, "declining counter confirmation preserves the unfinished receipt");
+        var completed = reopened.CompletePublished(saved, CancellationToken.None, plan =>
+        {
+            var fileProtected = false;
+            try { using var writer = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.Read); }
+            catch (IOException) { fileProtected = true; }
+            Check(plan == counter && fileProtected, "the complete verified file remains read-locked while its counter is reconciled");
+            return true;
+        });
+        Check(completed is { Stage: ExportStage.Completed, Publication: null } && completed.JobId == saved.JobId
+            && reopened.ReadLatest() == completed && File.ReadAllBytes(path).SequenceEqual(original),
+            "a confirmed counter finishes the original publication without writing its numbered output");
     }
 
     private static void HoldVerifiedExport(string directory, string point)

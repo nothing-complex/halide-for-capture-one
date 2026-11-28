@@ -315,9 +315,9 @@ public static partial class StartupHook
                 return;
             }
             var interruption = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_EXPORT_INTERRUPTION");
-            if (interruption == "Published")
+            if (interruption is "Published" or "PublishedNumbered")
             {
-                await TestPublishedNativeExport(exportHook!, panel, spatial, window);
+                await TestPublishedNativeExport(exportHook!, panel, spatial, window, numbered: interruption == "PublishedNumbered");
                 return;
             }
             if (interruption is "DevelopingSource" or "RenderingFilm" or "Encoding")

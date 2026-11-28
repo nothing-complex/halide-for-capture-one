@@ -17,9 +17,19 @@ internal sealed record ExportRetryDescriptor(bool FollowRecipe, string NativeMod
     internal static bool IsDigest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 }
 
-internal sealed record ExportPublication(long Length, string Sha256, string? DeliveryNote = null)
+internal sealed record ExportSingleCounter(Guid Document, int First, int Increment, string Recipe, string Template)
 {
-    internal bool Valid => Length > 0 && ExportRetryDescriptor.IsDigest(Sha256) && DeliveryNote is not { Length: > 2048 };
+    internal bool Valid => Document != Guid.Empty && First >= 0 && Increment > 0 && (long)First + Increment <= int.MaxValue
+        && Recipe is { Length: > 0 and <= 4096 } && Template is { Length: > 0 and <= 4096 };
+
+    internal int Next => checked(First + Increment);
+}
+
+internal sealed record ExportPublication(long Length, string Sha256, string? DeliveryNote = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExportSingleCounter? Counter = null)
+{
+    internal bool Valid => Length > 0 && ExportRetryDescriptor.IsDigest(Sha256) && DeliveryNote is not { Length: > 2048 }
+        && Counter is not { Valid: false };
 
     internal static ExportPublication Read(Stream stream, CancellationToken stop)
     {
@@ -264,6 +274,7 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         && receipt.AcceptedUtc <= receipt.UpdatedUtc && Path.GetFileName(path) == Name(receipt)
         && (receipt.Retry is null || receipt.Retry.Valid)
         && (receipt.Publication is null || receipt is { Stage: ExportStage.Encoding, Width: > 0, Height: > 0, Publication.Valid: true })
+        && (receipt.Publication?.Counter is null || receipt.BatchId is null)
         && (receipt.RetryOf is null || receipt.RetryOf != Guid.Empty && receipt.RetryOf != receipt.JobId)
         && receipt.BatchId != Guid.Empty;
 
@@ -317,14 +328,21 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
 
     internal ExportReceipt RecordPublication(ExportReceipt receipt, ExportPublication publication)
     {
-        if (receipt is not { Stage: ExportStage.Encoding, Width: > 0, Height: > 0, Publication: null } || !publication.Valid)
+        if (receipt is not { Stage: ExportStage.Encoding, Width: > 0, Height: > 0, Publication: null } || !publication.Valid
+            || receipt.BatchId is not null && publication.Counter is not null)
             throw new InvalidOperationException("A verified publication belongs to an export that is encoding.");
         var next = receipt with { Publication = publication };
-        Save(next);
+        if (publication.Counter is null) Save(next);
+        else
+        {
+            // If saving the counter intent fails, leave the previous file in place.
+            lock (FileGate) WriteReceipt(next);
+        }
         return next;
     }
 
-    internal ExportReceipt? CompletePublished(ExportReceipt receipt, CancellationToken stop)
+    internal ExportReceipt? CompletePublished(ExportReceipt receipt, CancellationToken stop,
+        Func<ExportSingleCounter, bool>? reconcileCounter = null)
     {
         if (receipt is not { Stage: ExportStage.Encoding, Publication: { Valid: true } publication })
             return null;
@@ -341,17 +359,33 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
             if (file.Length != publication.Length ||
                 !StringComparer.OrdinalIgnoreCase.Equals(ExportPublication.Read(file, stop).Sha256, publication.Sha256))
                 return null;
+            if (publication.Counter is { } counter)
+            {
+                if (reconcileCounter is null)
+                    throw new InvalidOperationException("A numbered export needs its original Capture One catalog to check its Output Counter.");
+                lock (FileGate) VerifyCurrentReceipt();
+                // Hold the output read lease, but release the journal lock while
+                // Capture One shows the confirmation and updates its counter.
+                if (!reconcileCounter(counter))
+                    throw new OperationCanceledException("The Capture One Output Counter check was dismissed.");
+            }
             lock (FileGate)
             {
                 stop.ThrowIfCancellationRequested();
-                var path = Path.Combine(directory, Name(receipt));
-                var current = PanelFiles.ReadPreset<ExportReceipt>(path);
-                if (!ValidReceipt(current, path) || current != receipt)
-                    throw new InvalidOperationException("The saved export changed while its output was being checked.");
+                VerifyCurrentReceipt();
                 var next = AdvanceReceipt(receipt, ExportStage.Completed, deliveryNote: publication.DeliveryNote);
                 WriteReceipt(next);
                 return next;
             }
+        }
+
+        void VerifyCurrentReceipt()
+        {
+            stop.ThrowIfCancellationRequested();
+            var path = Path.Combine(directory, Name(receipt));
+            var current = PanelFiles.ReadPreset<ExportReceipt>(path);
+            if (!ValidReceipt(current, path) || current != receipt)
+                throw new InvalidOperationException("The saved export changed while its output was being checked.");
         }
     }
 

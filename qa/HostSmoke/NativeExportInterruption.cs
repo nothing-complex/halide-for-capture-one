@@ -21,11 +21,17 @@ public static partial class StartupHook
     private sealed record PublishedExport(Guid Job, Guid Variant, long Length, string Sha256, string Icc,
         int Width, int Height, double FilmDelta, int ProcessId);
 
-    private static async Task TestPublishedNativeExport(object bridge, object panel, object spatial, object window)
+    private static async Task TestPublishedNativeExport(object bridge, object panel, object spatial, object window, bool numbered)
     {
         var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
         var receiptPath = Path.Combine(folder, "published-native-export.json");
-        var path = Path.Combine(folder, "Reconciled film.tif");
+        const int firstNumber = 41, originalIncrement = 3, nextNumber = firstNumber + originalIncrement;
+        var path = Path.Combine(folder, numbered ? "Reconciled film 041.tif" : "Reconciled film.tif");
+        var nameTemplate = numbered ? "Reconciled film " + NativeNameToken("Counter") : "Reconciled film";
+        var document = Field(panel, "document")!;
+        var nativeCounter = document.GetType().GetProperty("OutputCounter", Flags)!;
+        var nativeIncrement = document.GetType().GetProperty("OutputCounterIncrement", Flags)!;
+        (int Value, int Step) Counter() => ((int)nativeCounter.GetValue(document)!, (int)nativeIncrement.GetValue(document)!);
         var journal = Field(spatial, "exportJobs")!;
         var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
         var variant = (Guid)Prop(panel, "DisplayedVariant")!;
@@ -94,7 +100,12 @@ public static partial class StartupHook
                 Check(baseline is not null && Equals(Prop(baseline, "Destination"), control)
                     && Prop(baseline, "Stage")?.ToString() == "Completed" && File.Exists(control),
                     "the real native Export dialog writes a no-film control using the selected recipe");
-                Set("DestinationFilename", "Reconciled film");
+                Set("DestinationFilename", nameTemplate);
+                if (numbered)
+                {
+                    nativeCounter.SetValue(document, firstNumber);
+                    nativeIncrement.SetValue(document, originalIncrement);
+                }
                 var source = panel.GetType().Assembly.GetType("HostImageSource", true)!;
                 var settings = source.GetMethod("ActiveRecipe", Flags)!.Invoke(null, new[] { window })!;
                 var icc = Digest((string)Prop(settings, "ColorProfilePath")!);
@@ -133,6 +144,14 @@ public static partial class StartupHook
                                 Check(Equals(Prop(encoding, "VariantId"), variant) && Prop(encoding, "Finished") is false
                                     && Prop(bridge, "Busy") is true && Prop(encoding, "BatchId") is null,
                                     "the original one-photo job is still in Encoding after publication");
+                                if (numbered)
+                                {
+                                    var intent = Prop(proof, "Counter");
+                                    Check(intent is not null && Prop(intent, "First") is firstNumber
+                                        && Prop(intent, "Increment") is originalIncrement && Prop(intent, "Next") is nextNumber
+                                        && Equals(Prop(intent, "Template"), nameTemplate) && Counter() == (firstNumber, originalIncrement),
+                                        "the numbered file carries a durable counter intent before the native counter advances");
+                                }
                                 using var process = Process.GetCurrentProcess();
                                 File.WriteAllText(receiptPath, JsonSerializer.Serialize(new PublishedExport(
                                     (Guid)Prop(encoding, "JobId")!, variant, length, hash, icc,
@@ -198,7 +217,9 @@ public static partial class StartupHook
             File.WriteAllBytes(path, published);
         }
         var modified = File.GetLastWriteTimeUtc(path);
-        await CheckOutput();
+        object? counterEvidence = null;
+        if (numbered) counterEvidence = await VerifyNumberedRecovery();
+        else await CheckOutput();
         var completed = Latest()!;
         Check(Equals(Prop(completed, "JobId"), expected.Job) && Equals(Prop(completed, "VariantId"), expected.Variant)
             && Equals(Prop(completed, "Destination"), path) && Prop(completed, "Stage")?.ToString() == "Completed"
@@ -216,9 +237,56 @@ public static partial class StartupHook
         File.WriteAllText(Path.Combine(folder, "published-native-export-restart.json"), JsonSerializer.Serialize(new
         {
             OriginalJob = expected.Job, RecoveredPath = path, FileUnchanged = true, NoNewJob = true, expected.Sha256,
-            expected.Icc, expected.Width, expected.Height, expected.FilmDelta, checkedWithVariant = other,
+            expected.Icc, expected.Width, expected.Height, expected.FilmDelta, checkedWithVariant = other, counterEvidence,
         }));
         File.WriteAllText(Path.Combine(folder, "restart.passed"), $"PASS {checks} native single-photo publication recovery checks");
+
+        async Task<object> VerifyNumberedRecovery()
+        {
+            var onReopen = Counter();
+            var proof = Prop(pending, "Publication")!;
+            var intent = Prop(proof, "Counter") ?? throw new InvalidDataException("The numbered receipt lost its counter intent.");
+            var recipe = ReadSelectedRecipeForTest(bridge, out var notifications);
+            var filename = recipe.GetType().GetProperty("DestinationFilename", Flags)!;
+            var original = filename.GetValue(recipe);
+            var saveCalled = false;
+            var prompts = 0;
+            Task<bool> Recover(Func<string, bool> confirm) => ((Task<bool>)Call(spatial, "RecoverInterruptedExportAsync",
+                (Func<SaveFileDialog, Window?, string?>)((_, _) => { saveCalled = true; return null; }),
+                (Func<string, bool>)(message => { prompts++; return confirm(message); }))!).WaitAsync(TimeSpan.FromSeconds(20));
+            notifications.SetValue(recipe, true);
+            try
+            {
+                filename.SetValue(recipe, "Changed recipe");
+                nativeCounter.SetValue(document, 7);
+                nativeIncrement.SetValue(document, 2);
+                Check(!await Recover(_ => true) && prompts == 0 && Counter() == (7, 2) && Equals(Latest(), pending),
+                    "changing the original native numbering template blocks confirmation before any counter update");
+                filename.SetValue(recipe, nameTemplate);
+                nativeCounter.SetValue(document, 57);
+                Check(Call(spatial, "ReconcileSingleCounter", intent, (Func<string, bool>)(_ => throw new InvalidOperationException(
+                    "The existing higher counter needs no confirmation.")), CancellationToken.None) is true && Counter() == (57, 2),
+                    "a previously advanced counter stays ahead without a second increment");
+                nativeCounter.SetValue(document, 7);
+                string? offered = null;
+                Check(!await Recover(message => { offered = message; return false; }) && Counter() == (7, 2)
+                    && Equals(Latest(), pending) && offered?.Contains("from 7 to 44", StringComparison.Ordinal) == true
+                    && offered.Contains("increment of 2", StringComparison.Ordinal),
+                    "declining the disclosed forward update preserves the file, receipt and current Output Counter");
+                Check(!await Recover(_ => { nativeIncrement.SetValue(document, 5); return true; }) && Counter() == (7, 5)
+                    && Equals(Latest(), pending), "a step change during confirmation invalidates the stale approval");
+                Check(await Recover(message => message.Contains("from 7 to 44", StringComparison.Ordinal)
+                    && message.Contains("increment of 5", StringComparison.Ordinal)) && Counter() == (nextNumber, 5)
+                    && prompts == 3 && !saveCalled,
+                    "explicit approval advances only to the reserved number and keeps the live step without another Save");
+                return new { onReopen.Value, onReopen.Step, Until = nextNumber, FinalIncrement = Counter().Step, Prompts = prompts };
+            }
+            finally
+            {
+                try { filename.SetValue(recipe, original); }
+                finally { notifications.SetValue(recipe, false); }
+            }
+        }
 
         async Task CheckOutput()
         {

@@ -68,7 +68,8 @@ internal static class HostImageSource
     internal sealed record ExportFrame(Frame Image, Rectangle Crop);
     internal sealed class DevelopmentDeadlineException(string message) : TimeoutException(message);
     internal sealed class ExportSourceChangedException(string message) : InvalidOperationException(message);
-    internal sealed record RecipeNaming(string Stem, Func<bool>? AdvanceCounter, Func<int, string?>? ForecastCounter = null);
+    internal sealed record RecipeNaming(string Stem, Func<bool>? AdvanceCounter, Func<int, string?>? ForecastCounter = null,
+        ExportSingleCounter? RecoveryCounter = null);
     internal sealed record RecipeInfo(string Name, string FormatId, string ColorProfileName, string ColorProfilePath,
         string CropMode, string RootFolderMode, string CustomRootFolder, string Subfolder, string Filename,
         string Suffix, int TiffBits, int JpegQuality, int Width, int Height, double Scale, bool IgnoreCrop,
@@ -384,11 +385,14 @@ internal static class HostImageSource
             // Check both native counter settings before consuming the token.
             Func<bool>? advanceCounter = null;
             Func<int, string?>? forecastCounter = null;
+            ExportSingleCounter? recoveryCounter = null;
             if (new DestinationName(format, null).HasCounter)
             {
                 var document = selection.Document;
                 var counter = document.OutputCounter;
                 var increment = document.OutputCounterIncrement;
+                var intent = new ExportSingleCounter(document.UUID, counter, increment, recipe.Name, format);
+                if (intent.Valid) recoveryCounter = intent;
                 advanceCounter = () => document.OutputCounter == counter && document.OutputCounterIncrement == increment
                     && StringComparer.Ordinal.Equals(format, recipe.DestinationFilename)
                     && StringComparer.Ordinal.Equals(name, Resolve(naming.CreateNamingCounterToken(NamingCounterType.Output, argIncrementCounter: false)))
@@ -408,7 +412,7 @@ internal static class HostImageSource
                     };
                 }
             }
-            return new RecipeNaming(stem, advanceCounter, forecastCounter);
+            return new RecipeNaming(stem, advanceCounter, forecastCounter, recoveryCounter);
         }
         catch (Exception error) when (error is TargetInvocationException or InvalidOperationException or ArgumentException)
         {
