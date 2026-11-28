@@ -146,6 +146,7 @@ if ((Confirm-ReleaseContractSummary $passing) -ne 10) { throw 'FAIL: complete co
 $count++
 Assert-Rejected {Confirm-ReleaseContractSummary @($passing | Where-Object name -ne 'installer')} 'Missing installer suite'
 Assert-Rejected {Confirm-ReleaseContractSummary (@($passing | Where-Object name -ne 'installer') + @([pscustomobject]@{name='installer';exitCode=1}))} 'Failing installer suite'
+Assert-Rejected {Confirm-ReleaseContractSummary (@($passing | Where-Object name -ne 'installer') + @([pscustomobject]@{name='installer';status='failed';exitCode=0}))} 'Explicit failure status with a zero exit code'
 Assert-Rejected {Confirm-ReleaseContractSummary (@($passing | Where-Object name -ne 'renderer-smoke') + @([pscustomobject]@{name='renderer-smoke';status='not-run'}))} 'Missing physical Vulkan prerequisite'
 Assert-Rejected {Confirm-ReleaseContractSummary (@($passing) + @([pscustomobject]@{name='installer';exitCode=0}))} 'Duplicate result'
 Assert-Rejected {Confirm-ReleaseContractSummary (@($passing | Where-Object name -ne 'capture-one-integration') + @([pscustomobject]@{name='capture-one-integration';exitCode=0}))} 'Unverified licensed host advertised as passing'

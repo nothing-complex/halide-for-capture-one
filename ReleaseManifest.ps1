@@ -255,7 +255,9 @@ function Confirm-ReleaseContractSummary([object[]] $Results) {
             throw 'The release validation summary contains an invalid or duplicate result.'
         }
         $observed[$result.name]=$result
-        if ($null -ne $result.exitCode -and $result.exitCode -ne 0) { throw "The release contract failed: $($result.name)." }
+        if ($result.status -eq 'failed' -or ($null -ne $result.exitCode -and $result.exitCode -ne 0)) {
+            throw "The release contract failed: $($result.name)."
+        }
     }
     foreach ($name in $required) {
         $result=$observed[$name]

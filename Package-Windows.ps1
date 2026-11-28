@@ -9,28 +9,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 . (Join-Path $root 'ReleaseManifest.ps1')
-$build = Test-ReleaseManifest $root
 $sourceIdentity = Get-ReleaseSourceIdentity $root
-if ($sourceIdentity.treeDigest -ne $build.source.treeDigest -or $sourceIdentity.commit -ne $build.source.commit) {
-    throw 'Source no longer matches staged runtime. Run Build-Windows.ps1 -BuildPanel -StageRuntime again.'
-}
-$releaseValidation=$null
 if (!$Development) {
-    if ($sourceIdentity.dirty -or $build.source.dirty) { throw 'Release packaging requires committed clean source. Use -Development for an explicitly uncommitted test package.' }
-    if ($build.validation.rendererSmoke -ne 'passed' -or $build.validation.panelBuild -ne 'passed') { throw 'Release packaging requires a successful renderer smoke test and panel build.' }
+    if ($sourceIdentity.dirty) { throw 'Release packaging requires committed clean source. Use -Development for an explicitly uncommitted test package.' }
     $tag = & git -C $root rev-parse --verify "refs/tags/v$Version^{commit}" 2>$null
     if ($LASTEXITCODE -ne 0 -or $tag -ne $sourceIdentity.commit) { throw "Tag v$Version must identify the exact tested source commit before release packaging." }
-    $results=Join-Path $root ('.test-results/release-' + [Guid]::NewGuid().ToString('N'))
-    & (Join-Path $root 'Test-Windows.ps1') -Gpu -ResultsDirectory $results
-    $summaryPath=Join-Path $results 'summary.json'
-    $summary=Get-Content -Raw -LiteralPath $summaryPath | ConvertFrom-Json
-    $passed=Confirm-ReleaseContractSummary @($summary)
-    $stillCurrent=Get-ReleaseSourceIdentity $root
-    if ($stillCurrent.dirty -or $stillCurrent.commit -ne $sourceIdentity.commit -or $stillCurrent.treeDigest -ne $sourceIdentity.treeDigest) {
-        throw 'Source changed while release contracts were running. Rebuild and rerun the release check.'
-    }
-    $releaseValidation=[ordered]@{ verifiedContracts=$passed; rendererSmoke='passed'; licensedCaptureOne='separate validation required';
-        summarySha256=(Get-FileHash -LiteralPath $summaryPath -Algorithm SHA256).Hash.ToLowerInvariant() }
 }
 $dist = Join-Path $root 'dist'
 $archiveName = "Spektrafilm-for-Capture-One-v$Version-windows-x64.zip"
@@ -69,6 +52,33 @@ try {
         [void] [IO.Directory]::CreateDirectory((Split-Path -Parent $destination))
         [IO.File]::Copy($source.FullName, $destination)
     }
+
+    # Verify and test the private copies that will enter the ZIP. A separate
+    # build can replace the shared renderer and its manifest in the meantime.
+    $receipt = Get-ReleaseFileRecord $package 'build-manifest.json'
+    $build = Test-ReleaseManifest $package
+    if ($sourceIdentity.treeDigest -ne $build.source.treeDigest -or $sourceIdentity.commit -ne $build.source.commit) {
+        throw 'Source no longer matches staged runtime. Run Build-Windows.ps1 -BuildPanel -StageRuntime again.'
+    }
+    $releaseValidation = $null
+    if (!$Development) {
+        if ($build.source.dirty -or $build.validation.rendererSmoke -ne 'passed' -or $build.validation.panelBuild -ne 'passed') {
+            throw 'Release packaging requires a clean source build, successful renderer smoke test and panel build.'
+        }
+        $results = Join-Path $root ('.test-results/release-' + [Guid]::NewGuid().ToString('N'))
+        $renderer = Join-Path $package 'renderer/SpektraStillRenderer.exe'
+        & (Join-Path $root 'Test-Windows.ps1') -Gpu -RendererPath $renderer -ResultsDirectory $results
+        $summaryPath = Join-Path $results 'summary.json'
+        $summary = Get-Content -Raw -LiteralPath $summaryPath | ConvertFrom-Json
+        $passed = Confirm-ReleaseContractSummary @($summary)
+        if ((Get-ReleaseFileRecord $package 'build-manifest.json').sha256 -cne $receipt.sha256) {
+            throw 'The staged build receipt changed during validation.'
+        }
+        [void](Test-ReleaseManifest $package)
+        $releaseValidation = [ordered]@{verifiedContracts=$passed; rendererSmoke='passed'; licensedCaptureOne='separate validation required';
+            summarySha256=(Get-FileHash -LiteralPath $summaryPath -Algorithm SHA256).Hash.ToLowerInvariant()}
+    }
+
     $sourceRef = if ($Development) { $sourceIdentity.commit } else { "v$Version" }
     $sourceUrl = "https://github.com/nothing-complex/spektrafilm-for-capture-one/tree/$sourceRef"
     @(
@@ -87,6 +97,12 @@ try {
     if ($releaseValidation) { $packageManifest.validation=$releaseValidation }
     [IO.File]::WriteAllText((Join-Path $package 'package-manifest.json'),($packageManifest | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
     [void](Test-ReleaseManifest $package 'package-manifest.json')
+    if (!$Development) {
+        $stillCurrent = Get-ReleaseSourceIdentity $root
+        if ($stillCurrent.dirty -or $stillCurrent.commit -ne $sourceIdentity.commit -or $stillCurrent.treeDigest -ne $sourceIdentity.treeDigest) {
+            throw 'Source changed while release contracts were running. Rebuild and rerun the release check.'
+        }
+    }
     $temporaryArchive = Join-Path $stage $archiveName
     Compress-Archive -LiteralPath $package -DestinationPath $temporaryArchive -CompressionLevel Optimal
     Move-Item -LiteralPath $temporaryArchive -Destination $archive -Force
