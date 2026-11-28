@@ -240,7 +240,7 @@ bool isStillBgra8(const ImageView &source, const MutableImageView &destination, 
 #ifdef SPEKTRAFILM_STILL_RENDERER
   return source.components == 4 && source.bytesPerComponent == sizeof(float) &&
          destination.components == 4 && destination.bytesPerComponent == 1 &&
-         params.outputColorSpace == ColorSpace::Srgb;
+         (params.outputColorSpace == ColorSpace::Srgb || params.viewerColorConversion);
 #else
   (void)source;
   (void)destination;
@@ -1962,7 +1962,7 @@ private:
     VkPushConstantRange pushRange{};
     pushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     pushRange.offset = 0;
-    pushRange.size = sizeof(uint32_t) * 7u;
+    pushRange.size = sizeof(uint32_t) * 9u;
 
     VkPipelineLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -7049,17 +7049,25 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       nullptr
     );
 
-    const bool blendViewer = destinationIsBgra8 && params.viewerLookStrength < 1.0f;
+    const bool blendViewer = destinationIsBgra8 && (params.viewerLookStrength < 1.0f || params.viewerColorConversion);
+    // These indices are local to the format shader. Leave the film renderer's
+    // colour space enum and float output untouched.
+    const uint32_t viewerInput = params.inputColorSpace == ColorSpace::AdobeRgb1998 ? 1u
+      : params.inputColorSpace == ColorSpace::ProPhotoRgb ? 2u
+      : params.inputColorSpace == ColorSpace::LinearRec2020 ? 3u : 0u;
+    const uint32_t viewerOutput = params.outputColorSpace == ColorSpace::LinearRec709 ? 1u
+      : params.outputColorSpace == ColorSpace::Rec709Gamma24 ? 2u : 0u;
     const struct {
       uint32_t pixelCount, mode;
       float strength;
-      uint32_t width, sourceWidth, sourceX, sourceY;
+      uint32_t width, sourceWidth, sourceX, sourceY, inputEncoding, outputEncoding;
     } formatPushConstants{
       static_cast<uint32_t>(pixelCount), blendViewer ? 3u : destinationIsBgra8 ? 2u : 1u,
       params.viewerLookStrength, static_cast<uint32_t>(width),
       fullFrameSourcePath ? coordinateWidth : static_cast<uint32_t>(width),
       fullFrameSourcePath ? activeTileContext.tileOriginX : 0u,
       fullFrameSourcePath ? activeTileContext.tileOriginY : 0u,
+      viewerInput, viewerOutput,
     };
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, formatConvertPipeline);
     vkCmdBindDescriptorSets(

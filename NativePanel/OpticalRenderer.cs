@@ -40,6 +40,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
     private bool negotiatedPackedDisplay;
     private bool negotiatedPackedRegion;
     private bool negotiatedPackedSrgbStrength;
+    private bool negotiatedPackedColorStrength;
     private bool negotiatedCancellation;
     private bool negotiatedProgress;
     private bool negotiatedGpuPlan;
@@ -53,6 +54,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
     internal OpticalRenderReceipt? LastRender { get; private set; }
     internal bool SupportsPackedRegion => negotiatedPackedRegion;
     internal bool SupportsPackedSrgbStrength => negotiatedPackedSrgbStrength;
+    internal bool SupportsPackedColorStrength => negotiatedPackedColorStrength;
 
     internal Task<byte[]> RenderAsync(int width, int height, byte[] rgba, string[] arguments, CancellationToken stop,
         bool displayPixels = false) =>
@@ -63,19 +65,20 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         RenderWithPriorityAsync(width, height, rgba, arguments, stop, displayPixels, GpuWorkPriority.Warmup);
 
     internal async Task<byte[]?> RenderRegionAsync(int width, int height, byte[] rgba, string[] arguments,
-        Rectangle region, CancellationToken stop, double? strength = null)
+        Rectangle region, CancellationToken stop, double? strength = null, bool colorConversion = false)
     {
         ValidateRequest(width, height, rgba, arguments, displayPixels: true);
         if (region.X < 0 || region.Y < 0 || region.Width < 1 || region.Height < 1
             || region.Width > width - region.X || region.Height > height - region.Y)
             throw new ArgumentOutOfRangeException(nameof(region));
-        if (strength is double blend && (!double.IsFinite(blend) || blend <= 0 || blend >= 1))
+        if (strength is double blend && (!double.IsFinite(blend) || blend <= 0 || blend > 1))
             throw new ArgumentOutOfRangeException(nameof(strength));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop, lifetime.Token);
         await requests.WaitAsync(linked.Token).ConfigureAwait(false);
         try
         {
-            if (disposed || !negotiatedPackedRegion || strength.HasValue && !negotiatedPackedSrgbStrength
+            if (disposed || !negotiatedPackedRegion
+                || (colorConversion ? !negotiatedPackedColorStrength : strength.HasValue && !negotiatedPackedSrgbStrength)
                 || process is not { HasExited: false } accepted
                 || !HasResidentSource(width, height, rgba))
                 return null;
@@ -547,6 +550,8 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
             && value.TryGetProperty("packedRegion", out var region) && region.ValueKind == JsonValueKind.True;
         negotiatedPackedSrgbStrength = negotiatedPackedRegion
             && value.TryGetProperty("packedSrgbStrength", out var strength) && strength.ValueKind == JsonValueKind.True;
+        negotiatedPackedColorStrength = negotiatedPackedRegion
+            && value.TryGetProperty("packedColorStrength", out var colorStrength) && colorStrength.ValueKind == JsonValueKind.True;
         negotiatedCancellation = value.TryGetProperty("requestCancellation", out var cancellation)
             && cancellation.ValueKind == JsonValueKind.True && requestCancellation is not null;
         negotiatedProgress = negotiatedCancellation && ReportProgress is not null
@@ -739,6 +744,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         negotiated = false;
         negotiatedPackedRegion = false;
         negotiatedPackedSrgbStrength = false;
+        negotiatedPackedColorStrength = false;
         negotiatedCancellation = false;
         negotiatedProgress = false;
         negotiatedGpuPlan = false;

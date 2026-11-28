@@ -1241,7 +1241,7 @@ def check_packed_strength(exe, base):
             b"REQUEST 10 METRICS\n",
             f"REQUEST 11 REUSE8 {width} {height} {options} --viewer-strength NaN\n".encode(),
             f"REQUEST 12 REUSE8 {width} {height} {options} --enlarger-scale 1.2 --viewer-strength 0.50\n".encode(),
-            f"REQUEST 13 REUSE8 {width} {height} {options} --input-color adobe_rgb --viewer-strength 0.50\n".encode(),
+            f"REQUEST 13 REUSE8 {width} {height} {options} --input-color display_p3 --viewer-strength 0.50\n".encode(),
             f"REQUEST 14 REUSE {width} {height} {options}\n".encode(),
         ))
         capabilities, replies = run_numbered_preview(exe, b"".join(requests), env=env if tiled else None, timeout=55)
@@ -1277,6 +1277,65 @@ def check_packed_strength(exe, base):
         assert metrics["readbackBytes"] == 327 * 122 * 4 + 4 * metrics["tileCount"]
         print(f"{'Tiled' if tiled else 'Full'} packed strength: {total_differences} one-code RGB differences across "
               f"{width * height * 3 * len(strengths):,} comparisons, exact alpha, unchanged RGB32F output.")
+
+    # Independently reproduce the managed transfer samples and matrices. Use a
+    # smaller chart for the full matrix of host inputs and film output encodings.
+    chart = frame[::3, ::3].copy()
+    height, width = chart.shape[:2]
+    region = (89, 61, 191, 127)
+    x, y, w, h = region
+    alpha = np.rint(chart[..., 3] * np.float32(255)).astype(np.uint8)
+    source = chart[..., :3].astype(np.float64)
+    matrices = {
+        "adobe_rgb": ((1.39828, -.39828, 0), (0, 1, 0), (0, -.04294, 1.04294)),
+        "prophoto": ((2.034218153, -.727536473, -.306681680), (-.228798056, 1.231730282, -.002932226),
+                     (-.008555533, -.153286575, 1.161842108)),
+        "linear_rec2020": ((1.660491002, -.587641139, -.072849863), (-.124550475, 1.132899897, -.008349423),
+                            (-.018150763, -.100578898, 1.118729661)),
+    }
+    source_tables = {
+        "srgb": decode,
+        "adobe_rgb": grid ** (563 / 256),
+        "prophoto": np.where(grid <= 1 / 32, grid / 16, grid ** 1.8),
+        "linear_rec2020": None,
+    }
+    film_tables = {"srgb": decode, "rec709_gamma24": grid ** 2.4, "linear_rec709": None}
+    for input_space, source_table in source_tables.items():
+        linear_source = source if source_table is None else np.interp(source, grid, source_table)
+        if input_space in matrices:
+            linear_source = linear_source @ np.asarray(matrices[input_space]).T
+        for output_space, film_table in film_tables.items():
+            command = f"--input-color {input_space} --output-color {output_space} --mode scan"
+            requests = [b"REQUEST 1 " + frame_request(chart, command)]
+            for number, strength in enumerate(strengths, 2):
+                requests.append(f"REQUEST {number} REUSE8 {width} {height} {command} --viewer-strength {strength}\n".encode())
+            requests.append(f"REQUEST 9 REGION8 {width} {height} {x} {y} {w} {h} {command} --viewer-strength .5\n".encode())
+            requests.append(f"REQUEST 10 REUSE {width} {height} {command}\n".encode())
+            capabilities, replies = run_numbered_preview(exe, b"".join(requests), env=env, timeout=16)
+            assert capabilities["packedColorStrength"] is True and all(status == 0 for _, status, _ in replies), [
+                (number, payload[:120]) for number, status, payload in replies if status]
+            assert replies[0][2] == replies[-1][2], (input_space, output_space)
+            film = np.clip(np.frombuffer(replies[0][2], dtype="<f4").reshape(chart.shape)[..., :3], 0, 1).astype(np.float64)
+            linear_film = film if film_table is None else np.interp(film, grid, film_table)
+            differences = 0
+            for index, strength in enumerate(strengths, 1):
+                if strength == 1 and output_space == "srgb":
+                    display = film
+                elif strength == 0 and input_space == "srgb":
+                    display = np.clip(source, 0, 1)
+                else:
+                    display = np.interp(linear_source + strength * (linear_film - linear_source), grid, encode)
+                expected = np.rint(display[..., ::-1] * 255).astype(np.uint8)
+                actual = np.frombuffer(replies[index][2], dtype=np.uint8).reshape(chart.shape)
+                np.testing.assert_array_equal(actual[..., 3], alpha)
+                error = np.abs(actual[..., :3].astype(np.int16) - expected)
+                assert error.max() <= 1 and np.count_nonzero(error) <= error.size / 1000, (
+                    input_space, output_space, strength, error.max(), np.count_nonzero(error))
+                differences += np.count_nonzero(error)
+            full = np.frombuffer(replies[4][2], dtype=np.uint8).reshape(chart.shape)
+            assert replies[8][2] == full[y:y+h, x:x+w].tobytes(), (input_space, output_space)
+            print(f"{input_space} to {output_space}: {differences} one-code differences across "
+                  f"{width * height * 3 * len(strengths):,} samples, exact regional crop and alpha.")
 
 
 def main():

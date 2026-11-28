@@ -181,6 +181,20 @@ internal static partial class Program
                     "one regional request stays aligned and leaves the complete input resident");
             }
             {
+                var root = Setup(scratch, "packed-region-srgb-strength");
+                await using var renderer = new OpticalRenderer(nativePreview: true);
+                var pixels = Pixels(24);
+                var region = new System.Drawing.Rectangle(2, 1, 3, 2);
+                await renderer.RenderAsync(6, 4, pixels, [], default);
+                Check(renderer.SupportsPackedSrgbStrength && !renderer.SupportsPackedColorStrength
+                    && await renderer.RenderRegionAsync(6, 4, pixels, [], region, default, .5, colorConversion: true) is null,
+                    "an sRGB-only worker keeps its resident source without receiving a wide-gamut request");
+                Check(await renderer.RenderRegionAsync(6, 4, pixels, [], region, default, .5) is { Length: 24 }
+                    && File.ReadAllLines(Path.Combine(root, "renderer", "trace.txt")).Count(line =>
+                        line.Contains("REGION8", StringComparison.Ordinal) && line.EndsWith("--viewer-strength 0.5", StringComparison.Ordinal)) == 1,
+                    "an sRGB-only worker still accepts a negotiated strength request");
+            }
+            {
                 var root = Setup(scratch, "valid");
                 await using var renderer = new OpticalRenderer(nativePreview: true);
                 var pixels = Pixels(2);
@@ -1095,7 +1109,8 @@ internal static partial class Program
                         maxSide = scenario == "limited-dimensions" ? 1 : 16384,
                         maxPixels = scenario switch { "bad-limits" => 0, "limited-dimensions" => 1, _ => 100_000_000 },
                         packedDisplay = scenario != "no-packed",
-                        packedRegion = scenario == "packed-region",
+                        packedRegion = scenario is "packed-region" or "packed-region-srgb-strength",
+                        packedSrgbStrength = scenario == "packed-region-srgb-strength",
                         requestCancellation = scenario.StartsWith("cooperative", StringComparison.Ordinal),
                         gpuPlanSchema = scenario.StartsWith("gpu-plan", StringComparison.Ordinal) ? 1 : 0,
                         frameProgress = scenario.StartsWith("cooperative-progress", StringComparison.Ordinal)

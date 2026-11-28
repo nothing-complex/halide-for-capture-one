@@ -944,7 +944,8 @@ void writeCapabilities(const FrameLimit &limit, int protocol, bool cancelAvailab
              << (cancelAvailable ? "true" : "false")
              << ",\"frameProgress\":" << (progressAvailable ? "true" : "false") << ",\"gpuPlanSchema\":1"
              << ",\"packedRegion\":" << (&limit == &kNativePreviewLimit ? "true" : "false")
-             << ",\"packedSrgbStrength\":" << (&limit == &kNativePreviewLimit ? "true" : "false");
+             << ",\"packedSrgbStrength\":" << (&limit == &kNativePreviewLimit ? "true" : "false")
+             << ",\"packedColorStrength\":" << (&limit == &kNativePreviewLimit ? "true" : "false");
     json << '}';
     const auto text = json.str();
     writeReply(0, text.data(), static_cast<uint32_t>(text.size()));
@@ -1162,15 +1163,17 @@ void processStream(const FrameLimit &limit) {
                     }
                 }
                 params = readParameters(args);
-                if (packedPreview && params.outputColorSpace != ColorSpace::Srgb)
-                    throw std::invalid_argument("Packed Viewer pixels require sRGB output.");
                 if (blend) {
                     params.viewerLookStrength = number(*blend, 0.0f, 1.0f);
-                    if (params.inputColorSpace != ColorSpace::Srgb || std::abs(params.enlargerScale - 1.0f) > 1.0e-6f
-                        || copyExperimentLength != 0)
-                        throw std::invalid_argument("Packed Viewer strength requires sRGB input and no enlargement.");
+                    if ((params.inputColorSpace != ColorSpace::Srgb && params.inputColorSpace != ColorSpace::AdobeRgb1998
+                         && params.inputColorSpace != ColorSpace::ProPhotoRgb && params.inputColorSpace != ColorSpace::LinearRec2020)
+                        || std::abs(params.enlargerScale - 1.0f) > 1.0e-6f || copyExperimentLength != 0)
+                        throw std::invalid_argument("Packed Viewer strength requires a supported Capture One input and no enlargement.");
+                    params.viewerColorConversion = params.outputColorSpace != ColorSpace::Srgb;
                     args.insert(args.end(), {"--viewer-strength", *blend});
                 }
+                if (packedPreview && params.outputColorSpace != ColorSpace::Srgb && !params.viewerColorConversion)
+                    throw std::invalid_argument("Packed Viewer pixels require sRGB output or explicit Viewer colour conversion.");
                 if (nativePreview || &limit == &kExportLimit)
                     configureLargeFrame(params, replacesInput ? size : input.size, nativePreview);
                 if (outputRegion) {

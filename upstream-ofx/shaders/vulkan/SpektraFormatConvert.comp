@@ -22,6 +22,8 @@ layout(push_constant) uniform FormatConvertParams {
   uint sourceWidth;
   uint sourceX;
   uint sourceY;
+  uint inputEncoding;
+  uint outputEncoding;
 } params;
 
 uint hashUint(uint value) {
@@ -90,11 +92,44 @@ float decodeSrgb(float value) {
   return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4);
 }
 
-uint blendDisplayCode(float baseline, float film) {
-  if (params.strength == 0.0) return displayRgbCode(baseline);
-  const float original = decodeSrgb(baseline);
-  const float blended = clamp(original + params.strength * (decodeSrgb(film) - original), 0.0, 1.0);
-  const float encoded = blended <= 0.0031308 ? 12.92 * blended : 1.055 * pow(blended, 1.0 / 2.4) - 0.055;
+float decodeProPhoto(float value) {
+  return value <= 1.0 / 32.0 ? value / 16.0 : pow(value, 1.8);
+}
+
+vec3 decodeViewerSource(vec3 rgb) {
+  if (params.inputEncoding == 3u) {
+    // Linear Rec.2020 may contain signed or extended-range values. Preserve
+    // them through the matrix and mix, like the managed delivery path.
+    return vec3(dot(rgb, vec3(1.660491002, -0.587641139, -0.072849863)),
+                dot(rgb, vec3(-0.124550475, 1.132899897, -0.008349423)),
+                dot(rgb, vec3(-0.018150763, -0.100578898, 1.118729661)));
+  }
+  if (params.inputEncoding == 1u) {
+    const vec3 linear = pow(clamp(rgb, 0.0, 1.0), vec3(563.0 / 256.0));
+    return vec3(1.39828 * linear.r - 0.39828 * linear.g, linear.g,
+                -0.04294 * linear.g + 1.04294 * linear.b);
+  }
+  if (params.inputEncoding == 2u) {
+    const vec3 encoded = clamp(rgb, 0.0, 1.0);
+    const vec3 linear = vec3(decodeProPhoto(encoded.r), decodeProPhoto(encoded.g), decodeProPhoto(encoded.b));
+    // ProPhoto RGB includes Bradford adaptation from D50 to D65.
+    return vec3(dot(linear, vec3(2.034218153, -0.727536473, -0.306681680)),
+                dot(linear, vec3(-0.228798056, 1.231730282, -0.002932226)),
+                dot(linear, vec3(-0.008555533, -0.153286575, 1.161842108)));
+  }
+  return vec3(decodeSrgb(rgb.r), decodeSrgb(rgb.g), decodeSrgb(rgb.b));
+}
+
+vec3 decodeViewerFilm(vec3 rgb) {
+  const vec3 encoded = clamp(rgb, 0.0, 1.0);
+  if (params.outputEncoding == 1u) return encoded;
+  if (params.outputEncoding == 2u) return pow(encoded, vec3(2.4));
+  return vec3(decodeSrgb(encoded.r), decodeSrgb(encoded.g), decodeSrgb(encoded.b));
+}
+
+uint encodeViewerCode(float linear) {
+  const float clipped = clamp(linear, 0.0, 1.0);
+  const float encoded = clipped <= 0.0031308 ? 12.92 * clipped : 1.055 * pow(clipped, 1.0 / 2.4) - 0.055;
   return displayRgbCode(encoded);
 }
 
@@ -135,8 +170,23 @@ void main() {
         const uint x = pixelIndex % params.width + params.sourceX;
         const vec4 baseline = baselinePixels[y * params.sourceWidth + x];
         const uint alpha = uint(roundEven(clamp(baseline.a, 0.0, 1.0) * 255.0));
-        dstWords[pixelIndex] = blendDisplayCode(baseline.b, rgba.b) | (blendDisplayCode(baseline.g, rgba.g) << 8u) |
-          (blendDisplayCode(baseline.r, rgba.r) << 16u) | (alpha << 24u);
+        if (params.strength == 0.0 && params.inputEncoding == 0u) {
+          dstWords[pixelIndex] = displayRgbCode(baseline.b) | (displayRgbCode(baseline.g) << 8u) |
+            (displayRgbCode(baseline.r) << 16u) | (alpha << 24u);
+          return;
+        }
+        const vec3 film = decodeViewerFilm(rgba.rgb);
+        vec3 blended = film;
+        if (params.strength < 1.0) {
+          const vec3 original = decodeViewerSource(baseline.rgb);
+          blended = original + params.strength * (film - original);
+        }
+        if (any(isnan(blended)) || any(isinf(blended))) {
+          atomicOr(dstWords[params.pixelCount], 1u);
+          return;
+        }
+        dstWords[pixelIndex] = encodeViewerCode(blended.b) | (encodeViewerCode(blended.g) << 8u) |
+          (encodeViewerCode(blended.r) << 16u) | (alpha << 24u);
         return;
       }
       // Alpha follows the CPU display path's float multiply and round-to-even.

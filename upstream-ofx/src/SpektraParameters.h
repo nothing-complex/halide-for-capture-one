@@ -296,6 +296,7 @@ struct RenderParams {
   GpuRenderTilingMode gpuRenderTiling = GpuRenderTilingMode::LegacyFullFrame;
   // Still Viewer display conversion only. Film pixels and float output are unchanged.
   float viewerLookStrength = 1.0f;
+  bool viewerColorConversion = false;
 };
 
 enum ColorAdaptationFlag : uint32_t {

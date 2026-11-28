@@ -225,6 +225,10 @@ public static partial class StartupHook
         var save = (Button)Field(spatial, "savePreview")!;
         var quality = (ComboBox)Field(spatial, "dragPreviewSize")!;
         var beforeQuality = quality.SelectedItem;
+        var inputSpace = (ComboBox)Field(spatial, "inputSpace")!;
+        var outputSpace = (ComboBox)Field(spatial, "outputSpace")!;
+        var beforeInput = inputSpace.SelectedItem;
+        var beforeOutput = outputSpace.SelectedItem;
         var loading = spatial.GetType().GetField("loading", Flags)!;
         var geometry = viewer.GetType().GetMethod("TryGetDragRegion", Flags)!;
         var host = spatial.GetType().Assembly.GetType("HostImageSource", true)!;
@@ -255,7 +259,7 @@ public static partial class StartupHook
                 Prop(Prop(Prop(source, "Description")!, "Source")!, "AdjustmentKey"),
                 readRevision.Invoke(null, new[] { window, (object)variant }));
 
-        async Task RenderCase(string name, bool fractional = false)
+        async Task RenderCase(string name, bool allowOneCode = false)
         {
             await WaitFor(Settled, name + " baseline");
             var input = Field(spatial, "source")!;
@@ -325,13 +329,15 @@ public static partial class StartupHook
                     peak = Math.Max(peak, difference);
                 }
             }
-            Check(alphaExact && (fractional ? peak <= 1 && different <= bounds.Width * bounds.Height * 3 / 1000 : peak == 0),
+            Check(alphaExact && (allowOneCode ? peak <= 1 && different <= bounds.Width * bounds.Height * 3 / 1000 : peak == 0),
                 $"{name}: the regional drawing matches the settled rectangle with {different} differing RGB codes and peak {peak}");
             results.Add(new
             {
                 name, Width = width, Height = height, Region = new { bounds.X, bounds.Y, bounds.Width, bounds.Height },
                 SourceBitDepth = 16, WorkerProcessId = processId, FirstObservedRegionalPaintMs = elapsed, placement.CornerError,
-                FractionalStrength = fractional, DifferentRgbCodes = different, PeakRgbCodeError = peak, AlphaExact = alphaExact,
+                Strength = (double)strengthValue.GetValue(strength)! / 100,
+                InputEncoding = Prop(inputSpace.SelectedItem!, "Id"), OutputEncoding = Prop(outputSpace.SelectedItem!, "Id"),
+                DifferentRgbCodes = different, PeakRgbCodeError = peak, AlphaExact = alphaExact,
             });
             File.WriteAllText(Path.Combine(folder, "regional-drag.json"), JsonSerializer.Serialize(results,
                 new JsonSerializerOptions { WriteIndented = true }));
@@ -348,7 +354,7 @@ public static partial class StartupHook
             if (worker.GetType().GetProperty("SupportsPackedSrgbStrength", Flags)?.GetValue(worker) is true)
             {
                 strengthValue.SetValue(strength, 50d);
-                await RenderCase("half look strength", fractional: true);
+                await RenderCase("half look strength", allowOneCode: true);
                 strengthValue.SetValue(strength, 100d);
                 await WaitFor(Settled, "restoring full strength");
             }
@@ -365,6 +371,25 @@ public static partial class StartupHook
                 && landscape.PixelWidth == portrait.PixelHeight && Math.Abs(landscape.PixelHeight - portrait.PixelWidth) <= 1,
                 "native quarter-turn");
             await RenderCase("rotated crop");
+            if (worker.GetType().GetProperty("SupportsPackedColorStrength", Flags)?.GetValue(worker) is true)
+            {
+                foreach (var (input, output, lookStrength) in new[]
+                {
+                    ("adobe_rgb", "srgb", 50d),
+                    ("prophoto", "linear_rec709", 50d),
+                    ("linear_rec2020", "rec709_gamma24", 100d),
+                })
+                {
+                    inputSpace.SelectedItem = inputSpace.Items.Cast<object>().Single(item => Equals(Prop(item, "Id"), input));
+                    outputSpace.SelectedItem = outputSpace.Items.Cast<object>().Single(item => Equals(Prop(item, "Id"), output));
+                    strengthValue.SetValue(strength, lookStrength);
+                    var previous = Field(spatial, "viewerFrame");
+                    await WaitFor(() => Settled() && !ReferenceEquals(previous, Field(spatial, "viewerFrame"))
+                        && Field(spatial, "renderedArguments") is string[] args
+                        && Option(args, "--input-color") == input && Option(args, "--output-color") == output, input + " developed source");
+                    await RenderCase(input + " to " + output, allowOneCode: true);
+                }
+            }
         }
         finally
         {
@@ -373,12 +398,20 @@ public static partial class StartupHook
             crop.SetValue(nativeVariant, originalCrop);
             exposureValue.SetValue(exposure, baseline);
             strengthValue.SetValue(strength, beforeStrength);
+            inputSpace.SelectedItem = beforeInput;
+            outputSpace.SelectedItem = beforeOutput;
             compare.IsChecked = beforeCompare;
             SelectQuality(beforeQuality);
             zoom.SetValue(model, beforeZoom);
             center.SetValue(model, beforeCenter);
             fit.SetValue(model, beforeFit);
             Call(spatial, "RequestRefresh");
+        }
+
+        static string? Option(string[] arguments, string key)
+        {
+            var index = Array.IndexOf(arguments, key);
+            return index >= 0 && index + 1 < arguments.Length ? arguments[index + 1] : null;
         }
         await WaitFor(Settled, "restoring the original view");
     }
