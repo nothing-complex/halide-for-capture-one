@@ -2747,17 +2747,20 @@ public static partial class StartupHook
         Check(handled, "Capture One opened and handled its real native Export dialog");
     }
 
+    private const string NamingNamespace = "P1.C1.Common.DestinationNaming.";
+    private static Type NativeNameTokenType() => AppDomain.CurrentDomain.GetAssemblies()
+        .Single(a => a.GetName().Name == "P1.C1.ImageCoreWrapper").GetType(NamingNamespace + "NameTokenType", true)!;
+
     private static string NativeNameToken(string id)
     {
-        var core = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "P1.C1.ImageCoreWrapper");
-        const string ns = "P1.C1.Common.DestinationNaming.";
-        var tokenType = core.GetType(ns + "NameTokenType", true)!;
+        var tokenType = NativeNameTokenType();
+        var core = tokenType.Assembly;
         var token = id == "Counter"
-            ? Activator.CreateInstance(core.GetType(ns + "NameTokenCounter", true)!, 3)
-            : Activator.CreateInstance(core.GetType(ns + "NameToken", true)!, Enum.Parse(tokenType, id));
-        var tokens = Array.CreateInstance(core.GetType(ns + "NameTokenBase", true)!, 1);
+            ? Activator.CreateInstance(core.GetType(NamingNamespace + "NameTokenCounter", true)!, 3)
+            : Activator.CreateInstance(core.GetType(NamingNamespace + "NameToken", true)!, Enum.Parse(tokenType, id));
+        var tokens = Array.CreateInstance(core.GetType(NamingNamespace + "NameTokenBase", true)!, 1);
         tokens.SetValue(token, 0);
-        var nativeName = Activator.CreateInstance(core.GetType(ns + "DestinationName", true)!, new object[] { tokens })!;
+        var nativeName = Activator.CreateInstance(core.GetType(NamingNamespace + "DestinationName", true)!, new object[] { tokens })!;
         return (string)Prop(nativeName, "TokenNameRepresentation")!;
     }
 

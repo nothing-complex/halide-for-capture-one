@@ -16,6 +16,8 @@ using System.Windows.Media.Imaging;
 
 public static partial class StartupHook
 {
+    private const int SmokeExportLongEdge = 1024;
+
     private static async Task TestNativeMultiRecipeExport(object bridge, object panel, object spatial, object window, bool recover,
         bool overwriteRecovery, bool mixedCollisions, bool smoke)
     {
@@ -172,6 +174,19 @@ public static partial class StartupHook
             var hostProfile = panel.GetType().Assembly.GetType("HostProfile", true)!;
             var target = hostProfile.GetMethod("CaptureTarget", Flags)!.Invoke(null, new[] { window })!;
             var sourcePath = (string)Prop(target, "SourcePath")!;
+            var firstTemplate = numberedStem;
+            var currentName = Path.GetFileNameWithoutExtension(sourcePath);
+            string? recordedName = null;
+            if (Enum.IsDefined(NativeNameTokenType(), "SourceFilename"))
+            {
+                var selected = hostProfile.GetMethod("ReadSelection", Flags)!.Invoke(null, new[] { window })!;
+                var image = Prop(Prop(selected, "Variant")!, "CoreImage")!;
+                recordedName = Path.GetFileName(Prop(image, "SourceFilename") as string);
+                Check(!string.IsNullOrWhiteSpace(recordedName)
+                    && !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileNameWithoutExtension(recordedName), currentName),
+                    "the Source Filename fixture needs a private RAW imported and renamed in Capture One");
+                firstTemplate = NativeNameToken("SourceFilename") + " " + NativeNameToken("Counter");
+            }
             string rawDigest;
             long rawBytes;
             using (var original = File.OpenRead(sourcePath))
@@ -181,12 +196,24 @@ public static partial class StartupHook
             }
             toggle.IsChecked = false;
             Check(Call(bridge, "RequiresSpektrafilm", true) is false, "the reference uses unmodified native Export");
-            var native = await NativeReference("native-smoke", numberedStem, numberedStem, multiple: false);
+            var native = await NativeReference("native-smoke", firstTemplate, numberedStem, multiple: false);
             Check(native.Counter == 44, "one selected photo consumes one native counter slot across both recipes");
+            Check(native.Files.All(file => Math.Max(file.Width, file.Height) <= SmokeExportLongEdge)
+                && native.Files.Select(file => (file.Width, file.Height)).Distinct().Count() == 2,
+                "the naming fixture uses two distinct delivery sizes with a bounded long edge");
+            if (recordedName is not null)
+            {
+                var importedStem = Path.GetFileNameWithoutExtension(recordedName);
+                var fromSourceToken = StemFrom("first");
+                var fromImageName = StemFrom("second");
+                Check((fromSourceToken == importedStem + " 041" || fromSourceToken == recordedName + " 041")
+                    && fromImageName == currentName + " 041" && fromSourceToken != fromImageName,
+                    "native Source Filename uses the import name and Image Name uses the renamed RAW");
+            }
             toggle.IsChecked = true;
-            var confirmed = await FilmRecipes("film-smoke-confirmed", native, numberedStem, numberedStem, useDialog: true, multiple: false);
+            var confirmed = await FilmRecipes("film-smoke-confirmed", native, firstTemplate, numberedStem, useDialog: true, multiple: false);
             CheckRecipeSourcePlan();
-            var previousSettings = await FilmRecipes("film-smoke-previous", native, numberedStem, numberedStem, useDialog: false, multiple: false);
+            var previousSettings = await FilmRecipes("film-smoke-previous", native, firstTemplate, numberedStem, useDialog: false, multiple: false);
             CheckRecipeSourcePlan();
             var log = File.ReadLines(Path.Combine(folder, "panel.log")).Select(line => JsonDocument.Parse(line))
                 .Select(entry => { using (entry) return entry.RootElement.Clone(); }).ToArray();
@@ -217,10 +244,13 @@ public static partial class StartupHook
             }).ToArray();
             File.WriteAllText(Path.Combine(folder, "native-multi-recipe-smoke.json"), JsonSerializer.Serialize(new
             {
-                enabled, native, confirmed, previousSettings, comparisons, sourceReads,
+                enabled, native, confirmed, previousSettings, comparisons, sourceReads, currentName, recordedName,
                 runtimeReads = runtimeReads.Select(read => new { read.Bytes, read.Files })
             }, new JsonSerializerOptions { WriteIndented = true }));
             File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} short native multi-recipe assertions");
+
+            string StemFrom(string recipeDirectory) => Path.GetFileNameWithoutExtension(native.Files
+                .Single(file => Path.GetDirectoryName(file.Path) == recipeDirectory).Path);
 
             void CheckRecipeSourcePlan()
             {
@@ -260,6 +290,13 @@ public static partial class StartupHook
             Choose("DestinationRootFolder", "CustomPath");
             Set("DestinationCustomRootFolder", output);
             Set("DestinationSubFolder", "");
+            if (smoke)
+            {
+                Choose("ScaleType", "LongEdge");
+                Choose("ScaleUnit", "Pixel");
+                var edge = index == 0 ? SmokeExportLongEdge : 896;
+                Set("ScaleLongEdge", Convert.ChangeType(edge, set["ScaleLongEdge"].Property.PropertyType));
+            }
             Set("DestinationFilename", template);
             Set("ColorProfilePath", deliveryProfiles[index % 2]);
             Choose("FileOverwriteAction", "Rename");

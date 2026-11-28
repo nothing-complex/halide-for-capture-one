@@ -30,7 +30,9 @@ The two compiled panels share 850 native references. The 16.9.1 panel binds a di
 
 Use a licensed 16.9.1 installation with its own Windows QA profile, a disposable catalog upgraded in that version and the existing `16.9.1.3943\user.config`. The runner checks the full host fingerprint and backs up that preferences file before launch. Candidate recipe and workspace backups use `Recipes165` and `Workspaces130`. Both locations can be shared with other versions in the same account.
 
-Build the renderer and test hook as in the 16.7.8 instructions below. Set `$exe`, `$donor`, `$nativeSettings` and `$trial` to this candidate's paths, and `$dotnet10` to the .NET 10 SDK executable. Start with the Viewer tools and one bounded native multi-recipe Export run.
+Build the renderer and test hook as in the 16.7.8 instructions below. Set `$exe`, `$donor`, `$nativeSettings` and `$trial` to this candidate's paths, and `$dotnet10` to the .NET 10 SDK executable. In the 16.9.1 donor, import a private copy of a RAW, rename that copy in Capture One and leave it selected. Use simple names such as `Imported-042.DNG` and `Renamed-042.DNG` so Source Filename and Image Name have distinct expected stems. The fixture checks the recorded name before export and leaves the original media alone. [Capture One naming tokens](https://support.captureone.com/hc/en-us/articles/360002578618-Tokens-and-their-definitions)
+
+Start with the Viewer tools and one native multi-recipe Export run. The two recipes use 1,024 and 896 pixels on the long edge and write six images total. On a host with Source Filename, the first recipe pairs it with the native counter and the second uses Image Name with the same counter. Both effects commands must agree with an unmodified native export on filenames, dimensions, profiles and counter advancement. The smoke check also verifies 16-bit output and measures the changed RGB samples.
 
 ```powershell
 .\qa\Build-HostCompatibilityFixture.ps1 -CaptureOnePath $exe -OutputDirectory "$trial\build" -DotnetPath $dotnet10
