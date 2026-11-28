@@ -4,10 +4,14 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
@@ -16,6 +20,7 @@ public static partial class StartupHook
     private static async Task TestConcurrentNativeCatalogs(Assembly assembly, Type hook, object hosted, object panel,
         object spatial, object firstWindow, object store, Guid variant, string firstPath, string secondPath)
     {
+        var measureInactiveViewer = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_INACTIVE_VIEWER") == "1";
         Check(Path.GetDirectoryName(firstPath) == Path.Combine(folder, "A") && Path.GetDirectoryName(secondPath) == Path.Combine(folder, "B")
             && File.Exists(firstPath) && File.Exists(secondPath), "both concurrent catalogs belong to this dedicated fixture");
         var access = assembly.GetType("HostDocumentAccess", true)!;
@@ -106,6 +111,12 @@ public static partial class StartupHook
                 }
                 Check(ReferenceEquals(hookField.GetValue(null), hosted) && Equals(value.GetValue(exposure), 1.25),
                     "the exact native tool and film state return when the opted-in catalog resumes");
+                if (measureInactiveViewer)
+                {
+                    await VerifyInactiveViewer(catalogB, secondWindow);
+                    File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} inactive native Viewer assertions");
+                    return;
+                }
             }
 
             var worker = Field(spatial, "renderer") is { } renderer ? Field(renderer, "process") as Process : null;
@@ -164,7 +175,7 @@ public static partial class StartupHook
         {
             try
             {
-                if (OpenDocuments().Any(document => Matches(document, secondPath)))
+                if (!measureInactiveViewer && OpenDocuments().Any(document => Matches(document, secondPath)))
                     Call(manager, "CloseDocument", secondPath);
             }
             finally { allowMultiple.SetValue(settings, previous); }
@@ -173,6 +184,75 @@ public static partial class StartupHook
             "Closing the second catalog did not leave the first actual document active.");
         Check(File.ReadAllBytes(lookPath).SequenceEqual(savedA), "closing a different native catalog preserves the approved saved look");
         File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} concurrent native catalog assertions");
+
+        async Task VerifyInactiveViewer(object catalogB, Forms.Form secondWindow)
+        {
+            var original = MainForm(catalogA) ?? throw new InvalidOperationException("The approved Viewer form is missing.");
+            var session = Field(spatial, "renderSession")!;
+            var budget = assembly.GetType("ViewerCacheBudget", true)!.GetProperty("Shared", Flags)!.GetValue(null)!;
+            long OptionalBytes() => (long)Prop(budget, "RetainedBytes")!;
+            bool PaintedSettled() => ReferenceEquals(Active(), catalogA) && Prop(viewer, "HasPainted") is true
+                && Field(spatial, "frameCurrent") is true && Prop(session, "Pending") is null;
+            void Activate(object document, Forms.Form mainForm)
+            {
+                if (!mainForm.Visible) mainForm.Show();
+                mainForm.BringToFront();
+                mainForm.Activate();
+                _ = Call(manager, "SetActiveDocument", document);
+            }
+
+            picker.SelectedItem = picker.ItemsSource.Cast<object>().Single(item => Prop(item, "Id") is "native");
+            await WaitFor(() => PaintedSettled() && Prop(session, "SourceSize") is "native",
+                "The first catalog did not settle its native-resolution frame.");
+            var sample = CaptureViewerBuffers(spatial, session);
+            var optionalBefore = OptionalBytes();
+            using var originalWorker = Process.GetProcessById(sample.Worker);
+            Check(sample.InputBytes >= 24_000_000L * 16 && sample.DisplayBytes >= 24_000_000L * 4,
+                "the inactive retention probe starts with a 24 MP or larger native high-depth frame");
+
+            Activate(catalogB, secondWindow);
+            await WaitFor(() => ReferenceEquals(Active(), catalogB) && Field(spatial, "selectionUnavailable") is true,
+                "The Viewer did not observe the inactive catalog.");
+            Check(Prop(viewer, "HasPainted") is false && MatchesViewerBuffers(spatial, session, sample)
+                && !originalWorker.HasExited, "a brief transition hides the overlay and keeps the settled frame and worker warm");
+            Activate(catalogA, original);
+            await WaitFor(PaintedSettled, "A quick catalog switch did not restore the Viewer.");
+            Check(MatchesViewerBuffers(spatial, session, sample) && !originalWorker.HasExited,
+                "a quick return reattaches the same bitmap and developed source without restarting the worker");
+
+            Activate(catalogB, secondWindow);
+            await WaitFor(() => ReferenceEquals(Active(), catalogB) && Field(spatial, "viewerFrame") is null
+                && Prop(session, "Source") is null && Prop(session, "Pending") is null && Prop(session, "PendingDraft") is null
+                && Prop(session, "Renderer") is null && Prop(session, "DraftRenderer") is null && originalWorker.HasExited,
+                "A sustained inactive period retained a native frame or worker.");
+            Check(Prop(viewer, "HasPainted") is false && OptionalBytes() == 0,
+                "inactive cleanup drains both renderer slots and all optional pixels with no inactive paint");
+            await Task.Yield();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Check(!sample.Input.IsAlive && !sample.Display.IsAlive,
+                "the retired native float buffer and display bitmap are collectible while both catalogs are still open");
+
+            var log = Path.Combine(folder, "panel.log");
+            string? LatestPaint() => File.ReadLines(log).LastOrDefault(line => line.Contains("viewer.performance.v1", StringComparison.Ordinal));
+            var activePaint = LatestPaint();
+            Activate(catalogA, original);
+            await WaitFor(() => ReferenceEquals(Active(), catalogA) && Field(spatial, "viewerFrame") is BitmapSource
+                && Prop(session, "Pending") is null && LatestPaint() is { } repaint && repaint != activePaint,
+                "A cold catalog return did not develop and paint a fresh frame.");
+            var restored = CaptureViewerBuffers(spatial, session);
+            File.WriteAllText(Path.Combine(folder, "inactive-viewer-residency.json"), JsonSerializer.Serialize(new
+            {
+                sample.InputBytes, sample.DisplayBytes, optionalBefore, beforeDigest = sample.Digest, afterDigest = restored.Digest,
+                beforeSource = sample.SourceDigest, afterSource = restored.SourceDigest,
+                retiredWorker = sample.Worker, restartedWorker = restored.Worker,
+            }));
+            Check(restored.Worker != sample.Worker && restored.Variant == sample.Variant
+                && restored.InputBytes == sample.InputBytes && restored.DisplayBytes == sample.DisplayBytes
+                && File.ReadAllBytes(lookPath).SequenceEqual(savedA),
+                "a cold return restarts the worker and repaints the original variant with its saved look");
+        }
 
         async Task CloseFirstForm(object catalogB, Forms.Form secondWindow)
         {
@@ -262,4 +342,41 @@ public static partial class StartupHook
                 "the late source from the inactive catalog never enters or paints the current window");
         }
     }
+
+    private sealed record InactiveViewerBuffers(WeakReference Input, WeakReference Display, long InputBytes, long DisplayBytes,
+        int Worker, Guid Variant, string SourceDigest, string Digest);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static InactiveViewerBuffers CaptureViewerBuffers(object spatial, object session)
+    {
+        var source = Prop(session, "Source")!;
+        var input = (byte[])Prop(source, "FloatBytes")!;
+        var bitmap = (BitmapSource)Field(spatial, "viewerFrame")!;
+        var renderer = Prop(session, "Renderer")!;
+        var process = (Process)Field(renderer, "process")!;
+        var identity = Prop(Prop(source, "Description")!, "Source")!;
+        var inputWidth = (int)Prop(source, "Width")!;
+        var inputHeight = (int)Prop(source, "Height")!;
+        const int size = 32;
+        var bytes = new byte[3 * size * size * 4];
+        using var sourceDigest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        for (var index = 0; index < 3; index++)
+        {
+            var x = (bitmap.PixelWidth - size) * (index + 1) / 4;
+            var y = (bitmap.PixelHeight - size) * (3 - index) / 4;
+            bitmap.CopyPixels(new Int32Rect(x, y, size, size), bytes, size * 4, index * size * size * 4);
+            var inputX = (inputWidth - size) * (index + 1) / 4;
+            var inputY = (inputHeight - size) * (3 - index) / 4;
+            for (var row = 0; row < size; row++)
+                sourceDigest.AppendData(input.AsSpan(((inputY + row) * inputWidth + inputX) * 16, size * 16));
+        }
+        return new(new WeakReference(input), new WeakReference(bitmap), input.LongLength,
+            (long)bitmap.PixelWidth * bitmap.PixelHeight * 4, process.Id, (Guid)Prop(identity, "VariantId")!,
+            Convert.ToHexString(sourceDigest.GetHashAndReset()), Convert.ToHexString(SHA256.HashData(bytes)));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool MatchesViewerBuffers(object spatial, object session, InactiveViewerBuffers expected) =>
+        Prop(session, "Source") is { } source && ReferenceEquals(expected.Input.Target, Prop(source, "FloatBytes"))
+        && ReferenceEquals(expected.Display.Target, Field(spatial, "viewerFrame"));
 }

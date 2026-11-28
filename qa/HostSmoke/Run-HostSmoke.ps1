@@ -13,6 +13,7 @@ param(
     [ValidateRange(-6,6)][double] $LatestLocalLookExposure,
     [switch] $CatalogIsolation,
     [switch] $ConcurrentCatalogs,
+    [switch] $ViewerInactiveRetention,
     [switch] $SessionIsolation,
     [switch] $ViewerLayouts,
     [switch] $FloatingWorkspaceLayout,
@@ -368,6 +369,10 @@ if (($JournalLookSaves -or $LooseLookSaves -or $ViewerDuringDurableEdits) -and (
 if ($ViewerDuringDurableEdits) { $ShowTool=$true }
 if ($DurableSliderEdits -and ($CatalogIsolation -or $ViewerLayouts -or $SkipRestart -or $ColorMatrix -or $CheckOrdinaryLaunch)) {
     throw 'The durable slider fixture requires its own first launch and restart.'
+}
+if ($ViewerInactiveRetention) {
+    if ($SessionIsolation -or $DevelopmentLeaseFixtureDirectory) { throw 'Run inactive Viewer retention as its own concurrent catalog fixture.' }
+    $ConcurrentCatalogs=$true
 }
 if ($ConcurrentCatalogs) {
     if (!$NativeSettingsConfig -or $CatalogIsolation -or $ViewerLayouts -or $DurableSliderEdits -or $ColorMatrix -or $ViewerChurn -or $MetadataFixtureRoot -or $CheckOrdinaryLaunch) {
@@ -967,6 +972,7 @@ try {
     $env:SPEKTRAFILM_HOST_NATIVE_LIFETIME=if($NativeLifetimeCycles){[string]$NativeLifetimeCycles}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_VIEWER_BASELINE=if($ViewerNativeBaseline){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_OTHER_CATALOG=if($ConcurrentCatalogs){$fixtureCatalogs[1]}else{$null}
+    $env:SPEKTRAFILM_HOST_INACTIVE_VIEWER=if($ViewerInactiveRetention){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_SESSION=$sessionDatabase
     $env:SPEKTRAFILM_HOST_CALIBRATION=$fixtureChart
     $env:SPEKTRAFILM_HOST_ORIGINAL_AVAILABILITY_PROBE=if($OriginalAvailabilityProbe){'1'}else{$null}

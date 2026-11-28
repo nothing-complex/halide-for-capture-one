@@ -29,6 +29,7 @@ internal sealed partial class SpatialPreview : IDisposable
 {
     private const int InitialPreviewLongEdge = 1200;
     private const int DragSettleDelay = 220;
+    private const int UnavailablePreviewRetentionMs = 1500;
     private const string ExportFailureTitleSuffix = " · Export failed";
     private static readonly Choice[] PreviewSizes =
     {
@@ -134,6 +135,7 @@ internal sealed partial class SpatialPreview : IDisposable
     private ExportBatchPlan? interruptedBatch;
     private bool disposed;
     private bool selectionUnavailable;
+    private long? releaseUnavailablePreviewAt;
     private bool originalUnavailable;
     private string? previewDetail;
 
@@ -1942,6 +1944,7 @@ internal sealed partial class SpatialPreview : IDisposable
         dragging = false;
         viewer.Clear();
         activeVariant = null;
+        releaseUnavailablePreviewAt = null;
         originalUnavailable = false;
         ResetSource();
         viewerFrame = null;
@@ -2014,6 +2017,41 @@ internal sealed partial class SpatialPreview : IDisposable
         RequestRefresh();
     }
 
+    private void SuspendUnavailableSelection(string reason)
+    {
+        selectionUnavailable = true;
+        var now = Environment.TickCount64;
+        if (releaseUnavailablePreviewAt is null)
+        {
+            // Keep a settled frame warm for a quick catalog switch. In-flight
+            // work belongs to the old selection and may finish only to retire.
+            releaseUnavailablePreviewAt = now + UnavailablePreviewRetentionMs;
+            if (renderSession.Pending is not null)
+            {
+                inputRevision++;
+                queued = true;
+                renderSession.Pending.Cancel();
+            }
+            renderSession.PendingDraft?.Cancel();
+            viewer.Suspend(reason);
+        }
+        else if (releaseUnavailablePreviewAt <= now)
+        {
+            releaseUnavailablePreviewAt = long.MaxValue;
+            ResetSource();
+            renderSession.ReleaseRenderer();
+            renderSession.ReleaseRenderer(draft: true);
+            viewerFrame = null;
+            previewDetail = null;
+            showSource.IsEnabled = false;
+            InvalidateSettledFrame();
+            queued = true;
+        }
+        if (viewer.UnavailableReason != reason)
+            viewer.Suspend(reason);
+        UpdateViewerStatus();
+    }
+
     private async Task RefreshAsync()
     {
         if (!enabled)
@@ -2037,13 +2075,11 @@ internal sealed partial class SpatialPreview : IDisposable
         }
         catch (InvalidOperationException error)
         {
-            renderSession.PendingDraft?.Cancel();
-            selectionUnavailable = true;
-            viewer.Suspend(error.Message);
-            UpdateViewerStatus();
+            SuspendUnavailableSelection(error.Message);
             return;
         }
         selectionUnavailable = false;
+        releaseUnavailablePreviewAt = null;
         if (!useSelectedLook(selectedVariant))
             return;
         var newSelection = activeVariant != selectedVariant;
