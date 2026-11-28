@@ -4,7 +4,10 @@ using System.Globalization;
 using System.IO;
 using System.Text.Json.Serialization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 
 internal sealed record FloatingPlacement(double Left, double Top, double Width, double Height)
 {
@@ -135,11 +138,14 @@ internal sealed class PanelPreferenceStore
 
     internal Expander CreateSection(string key, string title, UIElement content, double topMargin)
     {
-        var expander = new Expander
+        var expander = new KeyboardSection
         {
             Header = title, Content = content, Margin = new Thickness(0, topMargin, 0, 0),
             IsExpanded = Current.Sections?.GetValueOrDefault(key) ?? false,
         };
+        expander.SetResourceReference(FrameworkElement.StyleProperty, typeof(Expander));
+        AutomationProperties.SetAutomationId(expander, key);
+        AutomationProperties.SetName(expander, title);
         expander.Expanded += OnExpansionChanged;
         expander.Collapsed += OnExpansionChanged;
         return expander;
@@ -155,6 +161,29 @@ internal sealed class PanelPreferenceStore
                 sections[key] = expander.IsExpanded;
                 return current with { Sections = sections };
             });
+        }
+    }
+
+    private sealed class KeyboardSection : Expander
+    {
+        public override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            var header = GetTemplateChild("HeaderSite") as ToggleButton ?? FindTemplateToggle(this);
+            if (header is null) return;
+            header.Focusable = true;
+            header.IsTabStop = true;
+        }
+
+        private ToggleButton? FindTemplateToggle(DependencyObject parent)
+        {
+            for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, index);
+                if (child is ToggleButton button && ReferenceEquals(button.TemplatedParent, this)) return button;
+                if (FindTemplateToggle(child) is { } nested) return nested;
+            }
+            return null;
         }
     }
 }

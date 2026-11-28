@@ -13,10 +13,11 @@ internal sealed class NativeSlider : Grid
     private readonly ToolSliderWPF control;
     private readonly decimal displayScale;
     private readonly double defaultValue;
+    private TextBox? editor;
     private double publishedValue;
     private bool requiresInteger;
 
-    internal NativeSlider(string title, double minimum, double maximum, double initial, double step,
+    internal NativeSlider(string automationId, string title, double minimum, double maximum, double initial, double step,
         string unit = "", double displayScale = 1, int? decimalPlaces = null)
     {
         this.displayScale = (decimal)displayScale;
@@ -40,17 +41,22 @@ internal sealed class NativeSlider : Grid
         // The standard box is 40 DIPs. Very small optical settings need more space.
         if (places > 4)
             control.UpDownWidth += (places - 4) * 8;
+        AutomationProperties.SetAutomationId(control, automationId);
         AutomationProperties.SetName(control, title);
         var displayUnit = string.IsNullOrEmpty(unit) ? "" : " " + unit;
         var help = $"Default {ToDisplay(initial)}{displayUnit}. Type a value or use the arrow keys to adjust. Double-click the label or slider to reset.";
         AutomationProperties.SetHelpText(control, help);
         control.Loaded += (_, _) =>
         {
+            editor = null;
             if (control.Template?.FindName("PART_Input", control) is not Control input) return;
             input.ApplyTemplate();
-            if (FindNumericEditor(input) is not { } editor) return;
-            AutomationProperties.SetName(editor, title);
-            AutomationProperties.SetHelpText(editor, help);
+            if (FindNumericEditor(input) is not { } numericEditor) return;
+            editor = numericEditor;
+            AutomationProperties.SetAutomationId(numericEditor, automationId + "-value");
+            AutomationProperties.SetName(numericEditor, title);
+            AutomationProperties.SetHelpText(numericEditor, help);
+            AutomationProperties.SetItemStatus(numericEditor, AutomationProperties.GetItemStatus(control));
         };
         ToolTip = title;
         Children.Add(control);
@@ -91,6 +97,14 @@ internal sealed class NativeSlider : Grid
     }
 
     internal void ResetToDefault() => Value = defaultValue;
+
+    internal void SetAvailabilityHint(string? reason)
+    {
+        var status = reason ?? string.Empty;
+        AutomationProperties.SetItemStatus(control, status);
+        if (editor is not null)
+            AutomationProperties.SetItemStatus(editor, status);
+    }
 
     private double Normalize(double value) => requiresInteger ? Math.Round(value, MidpointRounding.AwayFromZero) : value;
 

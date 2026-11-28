@@ -462,11 +462,14 @@ internal static class SpektraFilmTool
         private readonly PanelChoices panelChoices = new(Path.Combine(PanelPreferences.UserDataDirectory(), "Stock favourites and recent presets.json"), StartupHook.Log);
         private readonly ComboBox spectralMethod = new() { DisplayMemberPath = nameof(Stock.Label) };
         private readonly ComboBox filmPushPullMode = new() { DisplayMemberPath = nameof(Stock.Label) };
-        private readonly CheckBox scanInvert = new() { Content = "Invert negative scan", Margin = new Thickness(0, 5, 0, 2) };
+        private readonly CheckBox scanInvert = new() { Content = "Invert negative scan", Margin = new Thickness(0, 5, 0, 2),
+            Focusable = true, IsTabStop = true };
         private readonly CheckBox enableSpektraFilm = new()
         {
             Content = "Enable " + StartupHook.BrandName,
             IsChecked = true,
+            Focusable = true,
+            IsTabStop = true,
             Margin = new Thickness(0, 0, 0, 6),
         };
         private readonly TextBlock status = new() { Margin = new Thickness(0, 5, 0, 0), TextWrapping = TextWrapping.Wrap };
@@ -481,8 +484,8 @@ internal static class SpektraFilmTool
             ItemsSource = new[] { "Fine Grain", "Silver Rich", "Soft", "Cubic Grain", "Tabular Grain", "Harsh" },
             SelectedIndex = 2,
         };
-        private readonly NativeSlider grainImpact = new("Grain impact", 0, 100, 25, 1);
-        private readonly NativeSlider grainSize = new("Grain granularity", 0, 100, 50, 1);
+        private readonly NativeSlider grainImpact = new("native-grain-impact", "Grain impact", 0, 100, 25, 1);
+        private readonly NativeSlider grainSize = new("native-grain-granularity", "Grain granularity", 0, 100, 50, 1);
         private readonly TextBlock nativeGrainText = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 5) };
         private readonly Expander nativeGrainSection;
         private readonly Button applyGrain;
@@ -558,14 +561,14 @@ internal static class SpektraFilmTool
             cancelBatch.Click += (_, _) => batchWork?.Cancel();
             layout.Children.Add(controls);
             Content = layout;
-            AddStock(controls, "Processing mode", mode, () =>
+            AddStock(controls, "processing-mode", "Processing mode", mode, () =>
             {
                 if (settingValues)
                     return;
                 SetModeControls();
                 RefreshLook();
             });
-            AddStock(controls, "Film stock", film, () =>
+            AddStock(controls, "film-stock", "Film stock", film, () =>
             {
                 SetScanOptions();
                 RefreshLook();
@@ -573,7 +576,7 @@ internal static class SpektraFilmTool
             scanInvert.Checked += (_, _) => RefreshLook();
             scanInvert.Unchecked += (_, _) => RefreshLook();
             controls.Children.Add(scanInvert);
-            AddStock(controls, "Print stock", paper);
+            AddStock(controls, "print-stock", "Print stock", paper);
             exposure = AddSlider(controls, FilmControls.Exposure);
             printExposure = AddSlider(controls, FilmControls.PrintExposure);
             printExposure.ToolTip = "More light on the print stock makes the result darker.";
@@ -789,7 +792,7 @@ internal static class SpektraFilmTool
             AddDevelopment(section, FilmControls.Negative[0]);
             filmPushPullMode.ItemsSource = new[] { new Stock("standard", "Standard"), new Stock("experimental", "Experimental") };
             filmPushPullMode.SelectedIndex = 0;
-            AddStock(section, "Push / pull model", filmPushPullMode);
+            AddStock(section, "film-push-pull-mode", "Push / pull model", filmPushPullMode);
             foreach (var definition in FilmControls.Negative.Skip(1))
                 AddDevelopment(section, definition);
             return Section("film-development", "Film development", section);
@@ -803,7 +806,9 @@ internal static class SpektraFilmTool
                 if (definition.StateKey != "print_exhaustion")
                     continue;
                 slider.IsEnabled = false;
-                slider.ToolTip = "Developer exhaustion is not supported by the image renderer. Existing preset values are preserved until you explicitly clear them.";
+                const string hint = "Developer exhaustion is not supported by the image renderer. Existing preset values are preserved until you explicitly clear them.";
+                slider.ToolTip = hint;
+                slider.SetAvailabilityHint(hint);
                 var clear = Button("Clear unsupported developer exhaustion", () =>
                 {
                     slider.ResetToDefault();
@@ -819,7 +824,7 @@ internal static class SpektraFilmTool
         private FrameworkElement MakeAdvancedControls()
         {
             var section = new StackPanel();
-            AddStock(section, "Spectral reconstruction", spectralMethod);
+            AddStock(section, "spectral-method", "Spectral reconstruction", spectralMethod);
             foreach (var definition in FilmControls.Couplers)
                 AddDevelopment(section, definition);
             return Section("spectral-dir", "Spectral reconstruction and DIR", section);
@@ -925,7 +930,8 @@ internal static class SpektraFilmTool
 
             CheckBox AddChoice(string title)
             {
-                var choice = new CheckBox { Content = title, IsChecked = true, Margin = new Thickness(0, 2, 0, 0) };
+                var choice = new CheckBox { Content = title, IsChecked = true, Focusable = true, IsTabStop = true,
+                    Margin = new Thickness(0, 2, 0, 0) };
                 controls.Children.Add(choice);
                 return choice;
             }
@@ -1731,6 +1737,7 @@ internal static class SpektraFilmTool
             section.Children.Add(nativeGrainText);
             section.Children.Add(new TextBlock { Text = "Stage values here, then apply them to Capture One.",
                 TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 3) });
+            AutomationProperties.SetAutomationId(grainType, "native-grain-type");
             AutomationProperties.SetName(grainType, "Staged grain type");
             section.Children.Add(grainType);
             section.Children.Add(grainImpact);
@@ -1830,9 +1837,12 @@ internal static class SpektraFilmTool
             }
         }
 
-        private void AddStock(StackPanel section, string label, ComboBox chooser, Action? changed = null)
+        private void AddStock(StackPanel section, string automationId, string label, ComboBox chooser, Action? changed = null)
         {
-            section.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 4, 0, 2) });
+            var caption = new TextBlock { Text = label, Margin = new Thickness(0, 4, 0, 2) };
+            section.Children.Add(caption);
+            AutomationProperties.SetAutomationId(chooser, automationId);
+            AutomationProperties.SetLabeledBy(chooser, caption);
             AutomationProperties.SetName(chooser, label);
             if (ReferenceEquals(chooser, film) || ReferenceEquals(chooser, paper))
             {
@@ -1878,7 +1888,7 @@ internal static class SpektraFilmTool
 
         private NativeSlider AddSlider(StackPanel section, FilmSlider definition)
         {
-            var slider = new NativeSlider(definition.Label, definition.Minimum, definition.Maximum,
+            var slider = new NativeSlider(definition.WorkerKey ?? definition.StateKey, definition.Label, definition.Minimum, definition.Maximum,
                 definition.Initial, definition.Increment, definition.Unit, definition.DisplayScale);
             slider.ValueChanged += (_, _) => RefreshLook();
             if (opticalPreview is not null)

@@ -1271,7 +1271,8 @@
         "Pass 728 state and recovery assertions, 12,507 Viewer contracts and 222 licensed four-RAW native effects-export assertions. Both native commands retain the 16-bit effect and exact recipe ICC. The ordinary panel build completes with the compiled gate enabled and its renderer matches the licensed fixture worker bytes.",
         "The optical definition supplies nested prerequisites and disabled-control hints as well as worker argument admission. Metering, both diffusion filters, scanner corrections and color adaptation use the same definition for live controls and frozen native batch arguments. The state suite passes 772 assertions.",
         "The same declarations now cover the four grain models and both layer switches. Conditions preserve the grain-synthesis dependence on shared particle blur and microstructure, and keep film format available independently. The managed suite passes 865 assertions, including the 16 model and switch combinations.",
-        "Use the film development definitions to omit all 12 print-only arguments in Scan Negative while retaining every persisted control value. A legacy Developer exhaustion value only blocks the print path, where the panel still explains how to clear it. The state suite passes 965 checks, the 112-control compiled contract passes, and the updated licensed control fixture builds."
+        "Use the film development definitions to omit all 12 print-only arguments in Scan Negative while retaining every persisted control value. A legacy Developer exhaustion value only blocks the print path, where the panel still explains how to clear it. The state suite passes 965 checks, the 112-control compiled contract passes, and the updated licensed control fixture builds.",
+        "Use the same film and optical control definitions for stable Windows UI Automation IDs, labels and defaults. Expose disabled prerequisites through UI Automation while retaining staged values and default help. The licensed focus fixture verifies the Metering default and its automatic-exposure requirement independently."
       ],
       "evidence_paths": [
         "NativePanel/LookStateValidation.cs",
@@ -1300,7 +1301,8 @@
         ".test-results/host-grain-prerequisites-20261120/host-smoke.log",
         ".test-results/print-stage-20261121/state.log",
         ".test-results/print-stage-20261121/compiled-controls.log",
-        ".test-results/print-stage-20261121/host-smoke-build.log"
+        ".test-results/print-stage-20261121/host-smoke-build.log",
+        ".test-results/host-panel-keyboard-controls-20261128/host-smoke.log"
       ],
       "remaining_work": [
         "Finish versioned look migration and extend availability checks to remaining backend conditions. Host-independent CI covers numeric look mutations and checks the tracked native inventory. The Windows panel build validates the actual compiled description; the public Windows CI jobs still need the actual compiled renderer matrix."
@@ -3553,7 +3555,8 @@
         "The real native label and track each restored and durably saved the film exposure default through WPF double-click routing. The live numeric editor committed Danish 1,4 and U.S. English -0.8 through Enter and the fixture restored the prior look. All 207 host assertions passed.",
         "The real visible native numeric control exposes an editable Windows UI Automation Value pattern and carries accessible full label/reset instructions. Licensed editor accepted both ±8 EV limits, canceled an uncommitted 2.4 EV with Escape and rejected NaN, Infinity and malformed text without changing the committed bytes. First and restart passed 282/286 checks.",
         "The real numeric editor routes Up and Down at the 0.1 EV increment. Keyboard focus moves to the actual Defaults button and commits the pending number. Its Defaults action persists and restores the complete look through Capture One's native Undo and Redo. The first and restart general checks total 336 and 340.",
-        "Give the actual focusable numeric editor its accessible name and displayed default, beyond the containing slider. The 58-check licensed fixture covers the editable Windows UI Automation peer, the three exposure/strength Tab stops with a durable focus-loss commit, narrow floating layout, both native wheel settings, Shift larger increments, Alt bypass, native wheel Undo/Redo and exact clamping. The test restored the changed preference and verified the source catalog was unchanged. Both reference builds match all 643 managed host references."
+        "Give the actual focusable numeric editor its accessible name and displayed default, beyond the containing slider. The 58-check licensed fixture covers the editable Windows UI Automation peer, the three exposure/strength Tab stops with a durable focus-loss commit, narrow floating layout, both native wheel settings, Shift larger increments, Alt bypass, native wheel Undo/Redo and exact clamping. The test restored the changed preference and verified the source catalog was unchanged. Both reference builds match all 643 managed host references.",
+        "Restore keyboard focus for Capture One-styled checkboxes and section-header toggles. The licensed 16.4 fixture passes 146 checks, including exact Tab ordering for all 96 active controls in both docked and narrow floating Print Simulation layouts. Verify stable accessible identifiers, editable numeric values, default descriptions, a disabled prerequisite and native toggle/expand patterns. Windows Viewer and export contracts pass 12,651 checks. The source catalog hash verifies."
       ],
       "evidence_paths": [
         "NativePanel/NativeSlider.cs",
@@ -3568,10 +3571,14 @@
         ".test-results/host-adaptive-watchdog-accessibility-20261120/host-smoke.log",
         ".test-results/host-native-slider-defaults-20261120/host-smoke.log",
         ".test-results/sf-native-slider-interaction/host-smoke.log",
-        ".test-results/native-slider-16.7-reference/compared-host-signatures.json"
+        ".test-results/native-slider-16.7-reference/compared-host-signatures.json",
+        ".test-results/host-panel-visible-tab-order-20261128/tab-order-docked.json",
+        ".test-results/host-panel-keyboard-controls-20261128/tab-order-docked.json",
+        ".test-results/host-panel-keyboard-controls-20261128/tab-order-floating.json",
+        ".test-results/host-panel-keyboard-controls-20261128/host-smoke.log"
       ],
       "remaining_work": [
-        "Verify complete tool focus order beyond the three primary numeric controls, physical mixed-DPI hardware and a real screen-reader session. Extend canonical per-control manifest annotations under HS-11."
+        "Extend the full focus trace to Scan and alternate optical prerequisites, verify actual screen-reader announcements and physical mixed-DPI behavior, and cover additional bounded manifest annotations under HS-11."
       ],
       "original_acceptance_tests": [
         "Keyboard and pointer edit/reset/cancel sequences produce identical persisted values and one intended undo gesture.",

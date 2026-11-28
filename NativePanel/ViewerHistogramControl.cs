@@ -12,7 +12,8 @@ internal sealed class ViewerHistogramControl : IDisposable
 {
     private readonly TextBlock detail = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
     private readonly TextBlock sample = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
-    private readonly CheckBox markHighlights = new() { Content = "Mark clipped channels", Margin = new Thickness(0, 4, 0, 0) };
+    private readonly CheckBox markHighlights = new() { Content = "Mark clipped channels", Margin = new Thickness(0, 4, 0, 0),
+        Focusable = true, IsTabStop = true };
     private readonly HistogramGraph graph = new() { Height = 82, SnapsToDevicePixels = true };
     private BitmapSource? frame;
     private bool source;

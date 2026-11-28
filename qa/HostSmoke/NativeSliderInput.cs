@@ -211,24 +211,34 @@ public static partial class StartupHook
                         "Tab reaches Print exposure and Look strength in visual order: " + string.Join(", ", visited));
                     Confirm(.7, "Tab traversal commits Film exposure before moving to the next slider");
 
+                    var sections = PanelElements((FrameworkElement)panel).OfType<Expander>()
+                        .Select(section => (Section: section, WasExpanded: section.IsExpanded)).ToArray();
                     var owner = hook.GetField("hostedTool", Flags)!.GetValue(null)!;
-                    Call(owner, "ShowFloating");
-                    var floating = (Window)Field(owner, "floating")!;
                     try
                     {
-                        floating.Width = Math.Max(floating.MinWidth, 320);
-                        await floating.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-                        var scroll = (ScrollViewer)Field(owner, "floatingScroll")!;
-                        var position = editor.TranslatePoint(new Point(0, 0), scroll);
-                        Check(floating.IsVisible && editor.IsVisible && editor.ActualWidth > 0
-                            && position.X >= -1 && position.X + editor.ActualWidth <= scroll.ActualWidth + 1,
-                            "the native numeric editor stays horizontally visible at the narrow floating width");
-                        Check(UIElementAutomationPeer.CreatePeerForElement(editor)?.GetName() == "Film exposure",
-                            "the native editor keeps its accessible name when floated");
+                        foreach (var (section, _) in sections) section.IsExpanded = true;
+                        await editor.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                        TestPanelTabOrder((FrameworkElement)panel, "docked");
+                        Call(owner, "ShowFloating");
+                        var floating = (Window)Field(owner, "floating")!;
+                        try
+                        {
+                            floating.Width = Math.Max(floating.MinWidth, 320);
+                            await floating.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                            var scroll = (ScrollViewer)Field(owner, "floatingScroll")!;
+                            var position = editor.TranslatePoint(new Point(0, 0), scroll);
+                            Check(floating.IsVisible && editor.IsVisible && editor.ActualWidth > 0
+                                && position.X >= -1 && position.X + editor.ActualWidth <= scroll.ActualWidth + 1,
+                                "the native numeric editor stays horizontally visible at the narrow floating width");
+                            Check(UIElementAutomationPeer.CreatePeerForElement(editor)?.GetName() == "Film exposure",
+                                "the native editor keeps its accessible name when floated");
+                            TestPanelTabOrder((FrameworkElement)panel, "floating");
+                        }
+                        finally { floating.Close(); }
                     }
                     finally
                     {
-                        floating.Close();
+                        foreach (var (section, wasExpanded) in sections) section.IsExpanded = wasExpanded;
                         await editor.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                     }
 

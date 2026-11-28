@@ -100,7 +100,8 @@ internal sealed class SpatialPreview : IDisposable
         SelectedItem = DefaultDragSize,
         ToolTip = "Long edge of the temporary frame while dragging when the selected Viewer resolution is higher.",
     };
-    private readonly CheckBox showSource = new() { Content = "Show source", Margin = new Thickness(0, 4, 0, 1), IsEnabled = false };
+    private readonly CheckBox showSource = new() { Content = "Show source", Margin = new Thickness(0, 4, 0, 1),
+        IsEnabled = false, Focusable = true, IsTabStop = true };
     private readonly Button holdCompare = new() { Content = "Hold to compare", Margin = new Thickness(8, 4, 0, 1) };
     private static readonly DependencyPropertyDescriptor ComparePress = DependencyPropertyDescriptor.FromProperty(Button.IsPressedProperty, typeof(Button));
     private readonly Button savePreview = new() { Content = "Save preview PNG…", Margin = new Thickness(0, 4, 0, 1), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = false };
@@ -114,6 +115,8 @@ internal sealed class SpatialPreview : IDisposable
     };
     private readonly CheckBox fastSynthesis = new()
     {
+        Focusable = true,
+        IsTabStop = true,
         Content = "Draft synthesis preview",
         ToolTip = "Uses up to two samples. Draft grain can look substantially noisier. Uncheck to see your selected sampling quality.",
         Margin = new Thickness(0, 4, 0, 1),
@@ -400,11 +403,8 @@ internal sealed class SpatialPreview : IDisposable
         });
 
         var color = new StackPanel();
-        color.Children.Add(new TextBlock { Text = "Input color space", Margin = new Thickness(0, 4, 0, 1) });
-        AutomationProperties.SetName(inputSpace, "Input color space");
-        inputSpace.SelectionChanged += (_, _) => OnSettingsChanged();
-        color.Children.Add(inputSpace);
-        AddPreviewChoice(color, outputSpace, "Render output encoding");
+        AddPreviewChoice(color, inputSpace, "input-color", "Input color space", OpticalControls.Inputs[0].Label);
+        AddPreviewChoice(color, outputSpace, "output-color", "Render output encoding", OpticalControls.Outputs[0].Label);
         body.Children.Add(Section("optics-color-management", "Color management", color));
 
         foreach (var group in OpticalControls.Sections)
@@ -457,7 +457,11 @@ internal sealed class SpatialPreview : IDisposable
 
     private void AddToggle(Panel panel, OpticalToggle definition)
     {
-        var item = new CheckBox { Content = definition.Label, IsChecked = definition.Initial, Margin = new Thickness(0, 3, 0, 2) };
+        var item = new CheckBox { Content = definition.Label, IsChecked = definition.Initial, Focusable = true, IsTabStop = true,
+            Margin = new Thickness(0, 3, 0, 2) };
+        AutomationProperties.SetAutomationId(item, definition.Key);
+        AutomationProperties.SetName(item, definition.Label);
+        AutomationProperties.SetHelpText(item, definition.Initial ? "On by default." : "Off by default.");
         item.Checked += (_, _) => OnOpticalSelectorChanged();
         item.Unchecked += (_, _) => OnOpticalSelectorChanged();
         toggles.Add(definition.Key, item);
@@ -476,7 +480,7 @@ internal sealed class SpatialPreview : IDisposable
 
     private void AddSlider(Panel panel, OpticalSlider definition)
     {
-        var control = new NativeSlider(definition.Label, definition.Minimum, definition.Maximum, definition.Initial, definition.Increment);
+        var control = new NativeSlider(definition.Key, definition.Label, definition.Minimum, definition.Maximum, definition.Initial, definition.Increment);
         TrackSliderDrag(control);
         control.ValueChanged += (_, _) => OnSettingsChanged();
         values.Add(definition.Key, control);
@@ -491,18 +495,25 @@ internal sealed class SpatialPreview : IDisposable
             ItemsSource = definition.Options,
             SelectedItem = definition.Options.Single(option => option.Id == definition.Default),
         };
-        AutomationProperties.SetName(chooser, definition.Label);
+        AddLabeledChoice(panel, chooser, definition.Key, definition.Label, ((OpticalOption)chooser.SelectedItem).Label);
         chooser.SelectionChanged += (_, _) => OnOpticalSelectorChanged();
         choices.Add(definition.Key, chooser);
-        panel.Children.Add(new TextBlock { Text = definition.Label, Margin = new Thickness(0, 4, 0, 1) });
-        panel.Children.Add(chooser);
     }
 
-    private void AddPreviewChoice(Panel panel, ComboBox chooser, string title)
+    private void AddPreviewChoice(Panel panel, ComboBox chooser, string key, string title, string defaultLabel)
     {
-        panel.Children.Add(new TextBlock { Text = title, Margin = new Thickness(0, 4, 0, 1) });
-        AutomationProperties.SetName(chooser, title);
+        AddLabeledChoice(panel, chooser, key, title, defaultLabel);
         chooser.SelectionChanged += (_, _) => OnSettingsChanged();
+    }
+
+    private static void AddLabeledChoice(Panel panel, ComboBox chooser, string key, string title, string defaultLabel)
+    {
+        var caption = new TextBlock { Text = title, Margin = new Thickness(0, 4, 0, 1) };
+        AutomationProperties.SetAutomationId(chooser, key);
+        AutomationProperties.SetLabeledBy(chooser, caption);
+        AutomationProperties.SetName(chooser, title);
+        AutomationProperties.SetHelpText(chooser, $"Default {defaultLabel}.");
+        panel.Children.Add(caption);
         panel.Children.Add(chooser);
     }
 
@@ -511,8 +522,8 @@ internal sealed class SpatialPreview : IDisposable
         var resolutions = new Grid { Margin = new Thickness(0, 2, 0, 0) };
         resolutions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         resolutions.ColumnDefinitions.Add(new ColumnDefinition());
-        AddRow(0, "Viewer resolution", previewSize);
-        AddRow(1, "Drag preview resolution", dragPreviewSize);
+        AddRow(0, "viewer-resolution", "Viewer resolution", previewSize);
+        AddRow(1, "drag-preview-resolution", "Drag preview resolution", dragPreviewSize);
         previewSize.SelectionChanged += (_, _) =>
         {
             if (previewSize.SelectedItem is Choice { Id: "auto" })
@@ -528,10 +539,11 @@ internal sealed class SpatialPreview : IDisposable
         };
         panel.Children.Add(resolutions);
 
-        void AddRow(int row, string title, ComboBox chooser)
+        void AddRow(int row, string key, string title, ComboBox chooser)
         {
             resolutions.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var label = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+            AutomationProperties.SetAutomationId(chooser, key);
             AutomationProperties.SetLabeledBy(chooser, label);
             AutomationProperties.SetName(chooser, title);
             chooser.Margin = new Thickness(0, 2, 0, 2);
@@ -572,6 +584,10 @@ internal sealed class SpatialPreview : IDisposable
             };
             var hint = binding.UnavailableReason(printing, OpticalToggleEnabled, SelectedOpticalChoice);
             control.IsEnabled = hint is null;
+            if (control is NativeSlider slider)
+                slider.SetAvailabilityHint(hint);
+            else
+                AutomationProperties.SetItemStatus(control, hint ?? string.Empty);
             control.ToolTip = hint ?? (binding.Parameter is OpticalSlider ? binding.Parameter.Label : null);
             ToolTipService.SetShowOnDisabled(control, true);
         }
