@@ -509,8 +509,7 @@ internal static class SpektraFilmTool
         private bool lutExporting;
         private readonly IUndoManager? nativeUndo;
         private readonly Action<Guid, Exception?> historyChanged;
-        private VariantLook? displayedLook;
-        private (Guid Variant, VariantLook Before)? historyGesture;
+        private readonly VariantLookEditSession lookEdits;
         private Guid? displayedVariant;
         private Guid? displayedImageForIdentity;
         private readonly Guid documentIdentity;
@@ -545,6 +544,7 @@ internal static class SpektraFilmTool
             var journalFixture = ApprovedCatalog.IsJournalSaveFixture(
                 Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_JOURNAL_SAVES"), catalog, dataRoot);
             looks = new VariantLookStore(root, catalog, useGenerationWriter: journalFixture);
+            lookEdits = new VariantLookEditSession(looks);
             Foreground = Brushes.Gainsboro;
             enableSpektraFilm.IsEnabled = false;
             var layout = new StackPanel { Margin = new Thickness(8, 5, 8, 9) };
@@ -1116,7 +1116,7 @@ internal static class SpektraFilmTool
 
         internal bool WouldLoseSavedLook(Guid variant)
         {
-            if (displayedVariant == variant && displayedLook is { Enabled: false } && !looks.IsBlocked(variant))
+            if (displayedVariant == variant && lookEdits.IsDisabled(variant) && !looks.IsBlocked(variant))
                 return false;
             var outcome = looks.ReadOutcome(variant);
             return outcome.ReadOnly || outcome.Look?.Enabled == true;
@@ -1360,7 +1360,7 @@ internal static class SpektraFilmTool
             {
                 UpdateHistoryGesture(false);
                 displayedVariant = null;
-                displayedLook = null;
+                lookEdits.Clear();
                 retryLookReadAt = null;
                 previousSavedLook = null;
                 UpdateEnabledState();
@@ -1375,7 +1375,7 @@ internal static class SpektraFilmTool
             if (displayedVariant != variant || retryLookReadAt is long retryAt && Environment.TickCount64 >= retryAt)
             {
                 UpdateHistoryGesture(false);
-                displayedLook = null;
+                lookEdits.Clear();
                 previousSavedLook = null;
                 retryLookReadAt = null;
                 status.Text = string.Empty;
@@ -1390,7 +1390,7 @@ internal static class SpektraFilmTool
                     var saved = outcome.Look;
                     ApplyControls(saved?.Look, saved?.Optics, saved?.Enabled ?? !outcome.ReadOnly, saved?.Grain ?? DefaultGrain);
                     if (!outcome.ReadOnly)
-                        displayedLook = CaptureLook();
+                        lookEdits.Bind(variant, CaptureLook());
                     else if (saved is not null)
                     {
                         previousSavedLook = saved;
@@ -1460,15 +1460,12 @@ internal static class SpektraFilmTool
                 || displayedVariant is not { } variant || looks.IsBlocked(variant) || CaptureLook() is not { } look)
                 return;
             // The key belongs to the displayed controls, even if the host selection has just changed.
-            var before = displayedLook;
             try
             {
                 RememberDisplayedVariantIdentity(variant);
-                looks.Queue(variant, look);
-                displayedLook = look;
+                var edit = lookEdits.Queue(variant, look, entryName);
                 FlushLooksFor(variant);
-                if (historyGesture is null)
-                    RecordLookEdit(variant, before, look, entryName);
+                RecordLookEdit(edit);
             }
             catch (Exception error)
             {
@@ -1482,22 +1479,16 @@ internal static class SpektraFilmTool
             if (nativeUndo is null)
                 return;
             if (active)
-            {
-                if (historyGesture is null && displayedVariant is { } variant && displayedLook is { } before)
-                    historyGesture = (variant, before);
-                return;
-            }
-            var finished = historyGesture;
-            historyGesture = null;
-            if (finished is { } edit && displayedVariant == edit.Variant && displayedLook is { } after)
-                RecordLookEdit(edit.Variant, edit.Before, after, "Spektrafilm slider");
+                lookEdits.StartGesture(displayedVariant);
+            else
+                RecordLookEdit(lookEdits.FinishGesture(displayedVariant));
         }
 
-        private void RecordLookEdit(Guid variant, VariantLook? before, VariantLook after, string name)
+        private void RecordLookEdit(SavedLookEdit? edit)
         {
-            if (nativeUndo is null || before is null || VariantLookStore.Equivalent(before, after))
+            if (nativeUndo is null || edit is null)
                 return;
-            try { nativeUndo.Do(new NativeLookUndoAction(looks, variant, before, after, name, historyChanged)); }
+            try { nativeUndo.Do(new NativeLookUndoAction(looks, edit.Variant, edit.Before, edit.After, edit.Name, historyChanged)); }
             catch (Exception error)
             {
                 status.Text = "Look saved. Capture One Undo could not record this edit.";

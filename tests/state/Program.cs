@@ -137,6 +137,7 @@ void Throws<T>(string name, Action action) where T : Exception
 DurableLookJournalProbe.CheckRecovery(scratch, Check, StartChild);
 LookGenerationContracts.CheckRecovery(scratch, Check, StartChild);
 LookGenerationContracts.CheckStore(scratch, Check, StartChild, Sample);
+CheckLookEditSession();
 string StateFile(string root, Guid id) => Directory.GetFiles(root, id.ToString("N") + ".json", SearchOption.AllDirectories).Single();
 var root = Path.Combine(scratch, "Variant looks");
 var catalog = Path.Combine(scratch, "test.cocatalogdb");
@@ -997,6 +998,55 @@ using (var closeClipboard = new CancellationTokenSource())
 Directory.Delete(scratch, recursive: true);
 Console.WriteLine($"PASS: {assertions} state/recovery assertions, including separate-process recovery.");
 return 0;
+
+void CheckLookEditSession()
+{
+    var store = new VariantLookStore(Path.Combine(scratch, "session-looks"), Path.Combine(scratch, "session.cocatalogdb"));
+    var session = new VariantLookEditSession(store);
+    var first = Guid.NewGuid();
+    var other = Guid.NewGuid();
+    var initial = Sample(.2);
+    var disabled = Sample(-.4) with { Enabled = false };
+    store.Queue(first, initial);
+    store.Queue(other, disabled);
+    store.Flush();
+    session.Bind(first, store.Read(first));
+    session.StartGesture(first);
+    Check("a slider move is queued immediately without recording individual Undo", session.Queue(first, Sample(.5), "individual") is null
+        && store.HasPending);
+    store.FlushVariant(first);
+    Check("the first slider movement can be durably written before gesture end", VariantLookStore.Equivalent(store.Read(first), Sample(.5)));
+    session.StartGesture(first);
+    Check("repeated begin preserves the original gesture start", session.Queue(first, Sample(.8), "individual") is null);
+    store.FlushVariant(first);
+    var gesture = session.FinishGesture(first);
+    Check("the completed gesture records one ordered before and after pair",
+        gesture is { Name: "Spektrafilm slider" } && gesture.Variant == first
+        && VariantLookStore.Equivalent(gesture.Before, initial) && VariantLookStore.Equivalent(gesture.After, Sample(.8))
+        && session.FinishGesture(first) is null);
+    store.ReplaceIfCurrent(first, gesture!.After, gesture.Before);
+    session.Bind(first, store.Read(first));
+    Check("reloading a native Undo result makes identical values a no-op", session.Queue(first, Sample(.2), "unchanged") is null
+        && !store.HasPending);
+    session.StartGesture(first);
+    session.Bind(other, store.Read(other));
+    Check("switching variants clears the prior gesture and adopts the current master switch",
+        session.FinishGesture(first) is null && session.IsDisabled(other) && !session.IsDisabled(first));
+    Throws<InvalidOperationException>("a stale control cannot queue into the previously bound image",
+        () => session.Queue(first, Sample(1.7), "stale"));
+    var enabled = disabled with { Enabled = true };
+    var changed = session.Queue(other, enabled, "Enable look");
+    store.FlushVariant(other);
+    Check("a discrete edit records its label and changes only the bound image",
+        changed is { Name: "Enable look" } && changed.Variant == other && VariantLookStore.Equivalent(changed.Before, disabled)
+        && VariantLookStore.Equivalent(store.Read(other), enabled) && VariantLookStore.Equivalent(store.Read(first), initial));
+    session.Clear();
+    Throws<InvalidOperationException>("an unbound or blocked look cannot accept edits",
+        () => session.Queue(other, disabled, "unbound"));
+    session.Bind(other, store.Read(other));
+    Check("only a reloaded binding can accept edits again", session.Queue(other, disabled, "Disable look") is { Variant: var id }
+        && id == other);
+}
 
 static VariantLook Sample(double exposure) => new(new("kodak_portra_400", "kodak_portra_endura", exposure, .2, 1,
     "print", "hanatos2025", false, new() { ["film_gamma"] = 1 }),

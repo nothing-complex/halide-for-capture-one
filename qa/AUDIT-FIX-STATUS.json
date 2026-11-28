@@ -1009,7 +1009,8 @@
       "status": "partial",
       "implemented": [
         "Some contracts are extracted into LookSettings, validation, preferences, cancellation, colour transfer, and native LUT helpers.",
-        "Captured editable look snapshots now have a separate native undo action and atomic expected-state replacement. The state-only suite checks durability and conflicts without WPF or Capture One."
+        "Captured editable look snapshots now have a separate native undo action and atomic expected-state replacement. The state-only suite checks durability and conflicts without WPF or Capture One.",
+        "Extract per-variant edit baselines, pending edit queueing and gesture grouping into a WPF-independent edit session. The real-store suite passes 999 checks including binding lifetime, stale-edit refusal and per-movement flushing. The licensed 16.4 fixture passes 245 checks including native grouped Undo/Redo and the same session instance across floating and redocking. The source catalog hash verifies."
       ],
       "evidence_paths": [
         "NativePanel/LookSettings.cs",
@@ -1017,10 +1018,12 @@
         "NativePanel/ExportOperation.cs",
         "NativePanel/RenderCoordination.cs",
         "NativePanel/NativeLookUndoAction.cs",
-        "tests/state/Program.cs"
+        "tests/state/Program.cs",
+        "NativePanel/VariantLookEditSession.cs",
+        ".test-results/host-look-edit-session-20261128/host-smoke.log"
       ],
       "remaining_work": [
-        "The imperative WPF panel still owns model/control/scheduler concerns; complete incremental controller/host-adapter separation with headless session tests."
+        "Extend the edit-session extraction to selection, preset and recovery workflows, separate native host adaptation from render scheduling, and verify exact old-look pixel parity across the full refactor."
       ],
       "original_acceptance_tests": [
         "headless selection/edit/undo/preset/recovery tests",
@@ -2027,7 +2030,7 @@
         ".test-results/host-support-clipboard-busy-20261121/host-smoke.log"
       ],
       "remaining_work": [
-        "Verify a successful Windows clipboard round trip from the native support menu on an empty or plain-text clipboard. The licensed busy-path fixture protects richer data; Windows refused the named private-station probe. Ten-minute native interaction telemetry is tracked under VE-17."
+        "Shelved successful Windows clipboard verification until an empty or plain-text clipboard is available. The licensed native menu test previously protected rich data and skipped copying. The isolated Windows station probe failed. A November 28 Win32 format-only check still found rich data and made no writes. Ten-minute native interaction telemetry is tracked under VE-17."
       ],
       "original_acceptance_tests": [
         "fault injection by capability, user can identify degraded feature without opening logs, export visibly reports whether it will contain Spektrafilm, persisted-save error remains prominent."

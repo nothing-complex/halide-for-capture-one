@@ -211,9 +211,24 @@ public static partial class StartupHook
                         "Tab reaches Print exposure and Look strength in visual order: " + string.Join(", ", visited));
                     Confirm(.7, "Tab traversal commits Film exposure before moving to the next slider");
 
+                    Call(panel, "UpdateHistoryGesture", true);
+                    SetValue(.9);
+                    Confirm(.9, "the first movement in a grouped edit is saved immediately");
+                    SetValue(1.3);
+                    Confirm(1.3, "the second movement in a grouped edit is saved immediately");
+                    Call(panel, "UpdateHistoryGesture", false);
+                    Check(contract.GetProperty("TryGetUndoActionName")!.GetValue(undo) is "Spektrafilm slider",
+                        "the finished gesture contributes one native history action");
+                    revert.Invoke(undo, new object[] { true });
+                    Confirm(.7, "one native Undo restores the starting value of the entire gesture");
+                    contract.GetMethod("Redo")!.Invoke(undo, null);
+                    Confirm(1.3, "one native Redo restores the ending value of the entire gesture");
+                    revert.Invoke(undo, new object[] { false });
+
                     var sections = PanelElements((FrameworkElement)panel).OfType<Expander>()
                         .Select(section => (Section: section, WasExpanded: section.IsExpanded)).ToArray();
                     var owner = hook.GetField("hostedTool", Flags)!.GetValue(null)!;
+                    var editSession = Field(panel, "lookEdits") ?? throw new InvalidOperationException("The panel has no look edit session.");
                     try
                     {
                         foreach (var (section, _) in sections) section.IsExpanded = true;
@@ -232,10 +247,14 @@ public static partial class StartupHook
                                 "the native numeric editor stays horizontally visible at the narrow floating width");
                             Check(UIElementAutomationPeer.CreatePeerForElement(editor)?.GetName() == "Film exposure",
                                 "the native editor keeps its accessible name when floated");
+                            Check(ReferenceEquals(Field(Field(owner, "panel")!, "lookEdits"), editSession),
+                                "floating the tool retains the same variant editing session");
                             TestPanelTabOrder((FrameworkElement)panel, "floating");
                         }
                         finally { floating.Close(); }
                         await editor.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                        Check(ReferenceEquals(Field(Field(owner, "panel")!, "lookEdits"), editSession),
+                            "redocking retains the same variant editing session");
                         await TestScanTabOrder((FrameworkElement)panel);
                     }
                     finally
