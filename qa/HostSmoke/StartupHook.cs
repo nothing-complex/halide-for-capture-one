@@ -314,8 +314,13 @@ public static partial class StartupHook
                 await TestNativeExportSelection(hookField, hosted, panel, spatial, window);
                 return;
             }
-            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_EXPORT_INTERRUPTION") is { } interruption
-                && interruption is "DevelopingSource" or "RenderingFilm" or "Encoding")
+            var interruption = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_EXPORT_INTERRUPTION");
+            if (interruption == "Published")
+            {
+                await TestPublishedNativeExport(exportHook!, panel, spatial, window);
+                return;
+            }
+            if (interruption is "DevelopingSource" or "RenderingFilm" or "Encoding")
             {
                 await TestNativeExportInterruption(panel, spatial, interruption);
                 return;

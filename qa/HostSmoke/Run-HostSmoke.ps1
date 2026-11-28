@@ -71,7 +71,7 @@ param(
     [switch] $NativeEffectMaskedSource,
     [switch] $NativeEffectProfileSidecars,
     [switch] $NativeEffectClone,
-    [ValidateSet('DevelopingSource','RenderingFilm','Encoding')][string] $NativeExportInterruption,
+    [ValidateSet('DevelopingSource','RenderingFilm','Encoding','Published')][string] $NativeExportInterruption,
     [switch] $OriginalAvailabilityProbe,
     [switch] $NativeOriginalReplacement,
     [switch] $NativeDeliveryProfileApproval,
@@ -665,7 +665,7 @@ function Get-ScopedNativeFolder([string] $name) {
     }
     return $directory
 }
-if ($NativeBatchExport -or $NativeExportSelection -or $NativeOriginalReplacement -or $NativeDeliveryProfileApproval -or $NativeRetrySourceApproval -or $NativeEffectCompression -or $NativeEffectOutputProfiles -or $NativeEffectFolders -or $NativeEffectSourceRevision -or $NativeEffectMaskedSource -or $NativeEffectProfileSidecars -or $NativeEffectRecipeRestart -or $NativeEffectRecipeDestination -or $NativeMultiRecipeExport -or $NativeEffectInputSharpening -or $NativeEffectWatermark) {
+if ($NativeBatchExport -or $NativeExportInterruption -eq 'Published' -or $NativeExportSelection -or $NativeOriginalReplacement -or $NativeDeliveryProfileApproval -or $NativeRetrySourceApproval -or $NativeEffectCompression -or $NativeEffectOutputProfiles -or $NativeEffectFolders -or $NativeEffectSourceRevision -or $NativeEffectMaskedSource -or $NativeEffectProfileSidecars -or $NativeEffectRecipeRestart -or $NativeEffectRecipeDestination -or $NativeMultiRecipeExport -or $NativeEffectInputSharpening -or $NativeEffectWatermark) {
     # Capture One 16.7.8 ApplicationSettings uses Recipes165 and migrates Recipes143.
     $recipeRoot=Get-ScopedNativeFolder $(if ($hostVersion -ceq '16.7.8.3529') { 'Recipes165' } else { 'Recipes143' })
     $nativeRecipes=$recipeRoot.FullName

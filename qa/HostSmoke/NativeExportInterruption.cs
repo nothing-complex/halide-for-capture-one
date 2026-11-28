@@ -4,9 +4,11 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
@@ -15,6 +17,219 @@ public static partial class StartupHook
 {
     private sealed record InterruptedExport(Guid Job, Guid Variant, string Stage, string PreviousSha256,
         double Exposure, long StagedBytes, int InterruptedProcess);
+
+    private sealed record PublishedExport(Guid Job, Guid Variant, long Length, string Sha256, string Icc,
+        int Width, int Height, double FilmDelta, int ProcessId);
+
+    private static async Task TestPublishedNativeExport(object bridge, object panel, object spatial, object window)
+    {
+        var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
+        var receiptPath = Path.Combine(folder, "published-native-export.json");
+        var path = Path.Combine(folder, "Reconciled film.tif");
+        var journal = Field(spatial, "exportJobs")!;
+        var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
+        var variant = (Guid)Prop(panel, "DisplayedVariant")!;
+        object? Latest() => Call(journal, "ReadLatest");
+        static string Digest(string file)
+        {
+            using var stream = File.OpenRead(file);
+            return Convert.ToHexString(SHA256.HashData(stream));
+        }
+        static BitmapFrame ReadTiff(string file)
+        {
+            using var stream = File.OpenRead(file);
+            return BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
+                BitmapCacheOption.OnLoad).Frames.Single();
+        }
+        static string Profile(BitmapFrame frame)
+        {
+            using var stream = frame.ColorContexts!.Single().OpenProfileStream();
+            return Convert.ToHexString(SHA256.HashData(stream));
+        }
+
+        if (phase == "first")
+        {
+            var control = Path.Combine(folder, "Native recovery control.tif");
+            Check(!File.Exists(path) && !File.Exists(control) && !File.Exists(receiptPath),
+                "the native publication fixture starts with an empty private destination");
+            var recipe = ReadSelectedRecipeForTest(bridge, out var notifications);
+            var saved = new[] { "FileType", "TiffBits", "DestinationRootFolder", "DestinationCustomRootFolder",
+                "DestinationSubFolder", "DestinationFilename", "FileOverwriteAction", "CropExportMethod",
+                "WatermarkType", "SharpeningOutputControl", "IncludeAnnotations", "IncludeOverlay", "IncludeGuides" }
+                .Select(name => recipe.GetType().GetProperty(name, Flags)!)
+                .ToDictionary(property => property.Name, property => (Property: property, Value: property.GetValue(recipe)));
+            void Set(string name, object value) => saved[name].Property.SetValue(recipe, value);
+            void Choose(string name, string value) => Set(name, Enum.Parse(saved[name].Property.PropertyType, value));
+            var strength = Field(panel, "strength")!;
+            var strengthValue = strength.GetType().GetProperty("Value", Flags)!;
+            var exposure = Field(panel, "exposure")!;
+            notifications.SetValue(recipe, true);
+            try
+            {
+                Choose("FileType", "Tiff");
+                Set("TiffBits", 16);
+                Choose("DestinationRootFolder", "CustomPath");
+                Set("DestinationCustomRootFolder", folder);
+                Set("DestinationSubFolder", "");
+                Set("DestinationFilename", "Native recovery control");
+                Choose("FileOverwriteAction", "Rename");
+                Choose("CropExportMethod", "Default");
+                Choose("WatermarkType", "None");
+                Choose("SharpeningOutputControl", "LensAndSharpening");
+                Set("IncludeAnnotations", false);
+                Set("IncludeOverlay", false);
+                Set("IncludeGuides", false);
+                toggle.IsChecked = true;
+                strengthValue.SetValue(strength, 0d);
+                var normal = Field(Field(bridge, "normal")!, "command")!;
+                ShowNativeExportDialog(bridge, window, normal, () =>
+                {
+                    if (Prop(bridge, "Dialog") is not Window { IsVisible: true, DataContext: { } model }
+                        || Prop(model, "ExportCommand") is not ICommand confirm || !confirm.CanExecute(null))
+                        return false;
+                    confirm.Execute(null);
+                    return true;
+                });
+                var baseline = Latest();
+                Check(baseline is not null && Equals(Prop(baseline, "Destination"), control)
+                    && Prop(baseline, "Stage")?.ToString() == "Completed" && File.Exists(control),
+                    "the real native Export dialog writes a no-film control using the selected recipe");
+                Set("DestinationFilename", "Reconciled film");
+                var source = panel.GetType().Assembly.GetType("HostImageSource", true)!;
+                var settings = source.GetMethod("ActiveRecipe", Flags)!.Invoke(null, new[] { window })!;
+                var icc = Digest((string)Prop(settings, "ColorProfilePath")!);
+                strengthValue.SetValue(strength, 100d);
+                exposure.GetType().GetProperty("Value", Flags)!.SetValue(exposure, 1.37);
+                var previous = Field(Field(bridge, "previous")!, "command")!;
+                ExecuteNativeExportCommand(previous);
+                var start = Stopwatch.GetTimestamp();
+                while (Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(35))
+                {
+                    if (Latest() is { } record && Equals(Prop(record, "Destination"), path)
+                        && Prop(record, "Stage")?.ToString() == "Encoding")
+                    {
+                        // Pause the UI continuation while the existing worker finishes its atomic publication.
+                        // No production hook or fabricated journal entry is needed.
+                        var encodingStarted = Stopwatch.GetTimestamp();
+                        while (Stopwatch.GetElapsedTime(encodingStarted) < TimeSpan.FromSeconds(15))
+                        {
+                            if (File.Exists(path) && Latest() is { } encoding && Equals(Prop(encoding, "Destination"), path)
+                                && Prop(encoding, "Stage")?.ToString() == "Encoding"
+                                && Prop(encoding, "Publication") is { } proof)
+                            {
+                                var hash = Digest(path);
+                                var length = new FileInfo(path).Length;
+                                Check(Equals(Prop(proof, "Length"), length) && Equals(Prop(proof, "Sha256"), hash),
+                                    "the atomically published TIFF matches the durable Encoding proof");
+                                var film = ReadTiff(path);
+                                var reference = ReadTiff(control);
+                                Check(film.Format == PixelFormats.Rgb48 && reference.Format == PixelFormats.Rgb48
+                                    && film.PixelWidth == reference.PixelWidth && film.PixelHeight == reference.PixelHeight
+                                    && Profile(film) == icc && Profile(reference) == icc,
+                                    "both native exports reopen as RGB48 with the exact recipe ICC and matching dimensions");
+                                var delta = Difference(reference, film);
+                                Check(delta.Mean > 100d / ushort.MaxValue && delta.ChangedFraction > .25,
+                                    "the published native Previous Settings TIFF contains the applied film look");
+                                Check(Equals(Prop(encoding, "VariantId"), variant) && Prop(encoding, "Finished") is false
+                                    && Prop(bridge, "Busy") is true && Prop(encoding, "BatchId") is null,
+                                    "the original one-photo job is still in Encoding after publication");
+                                using var process = Process.GetCurrentProcess();
+                                File.WriteAllText(receiptPath, JsonSerializer.Serialize(new PublishedExport(
+                                    (Guid)Prop(encoding, "JobId")!, variant, length, hash, icc,
+                                    film.PixelWidth, film.PixelHeight, delta.Mean, process.Id)));
+                                File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} checks before stopping after native export publication");
+                                process.Kill();
+                                return;
+                            }
+                            Thread.Sleep(10);
+                        }
+                        throw new TimeoutException("The encoder did not publish the verified TIFF while the UI continuation was held.");
+                    }
+                    if (Prop(bridge, "Busy") is false) break;
+                    await Task.Delay(12);
+                }
+                throw new InvalidOperationException("The native export did not reach Encoding. " + ((TextBlock)Field(spatial, "exportStatus")!).Text);
+            }
+            finally
+            {
+                try { foreach (var (property, value) in saved.Values) property.SetValue(recipe, value); }
+                finally { notifications.SetValue(recipe, false); }
+            }
+        }
+
+        var expected = JsonSerializer.Deserialize<PublishedExport>(File.ReadAllText(receiptPath))!;
+        var pending = Latest()!;
+        var action = (Button)Field(spatial, "retryExport")!;
+        var activity = Field(spatial, "exportActivity")!;
+        var status = (TextBlock)Field(spatial, "exportStatus")!;
+        Check(expected.ProcessId != Environment.ProcessId
+            && expected.ProcessId.ToString() == File.ReadAllText(Path.Combine(folder, "first.pid")),
+            "recovery runs in a fresh native process after the recorded interruption");
+        Check(Equals(Prop(pending, "JobId"), expected.Job) && Equals(Prop(pending, "VariantId"), expected.Variant)
+            && Equals(Prop(pending, "Destination"), path) && Prop(pending, "Stage")?.ToString() == "Encoding"
+            && Prop(pending, "Publication") is not null && Prop(pending, "Finished") is false
+            && new FileInfo(path).Length == expected.Length && Digest(path) == expected.Sha256,
+            "restart finds the original unfinished receipt and the byte-exact published file");
+        var selection = new FixtureSelection(panel);
+        var other = selection.Variants.First(id => id != expected.Variant);
+        selection.Select(other, other);
+        toggle.IsChecked = false;
+        Check(action.Visibility == Visibility.Visible && action.IsEnabled
+            && Equals(action.Content, "Check interrupted export…"),
+            "the real check control is available with a different photo selected and its film effect disabled");
+        var catalogKey = (string)Prop(Field(panel, "looks")!, "CatalogIdentity")!;
+        var journalFolder = Path.Combine(folder, "Export jobs", catalogKey);
+        var rowsBefore = Directory.GetFiles(journalFolder, "*.json").Length;
+        Check(rowsBefore == 2, "the journal contains only the native control and interrupted film job");
+        var published = File.ReadAllBytes(path);
+        try
+        {
+            published[^1] ^= 1;
+            File.WriteAllBytes(path, published);
+            var changed = Digest(path);
+            await CheckOutput();
+            Check(changed != expected.Sha256 && Digest(path) == changed && Equals(Latest(), pending)
+                && action.IsEnabled && action.Visibility == Visibility.Visible,
+                "a same-length file edit is preserved and leaves the original check available");
+        }
+        finally
+        {
+            published[^1] ^= 1;
+            File.WriteAllBytes(path, published);
+        }
+        var modified = File.GetLastWriteTimeUtc(path);
+        await CheckOutput();
+        var completed = Latest()!;
+        Check(Equals(Prop(completed, "JobId"), expected.Job) && Equals(Prop(completed, "VariantId"), expected.Variant)
+            && Equals(Prop(completed, "Destination"), path) && Prop(completed, "Stage")?.ToString() == "Completed"
+            && Equals(Prop(completed, "Width"), expected.Width) && Equals(Prop(completed, "Height"), expected.Height)
+            && Prop(completed, "Publication") is null && Prop(completed, "RetryOf") is null,
+            "the real recovery control completes the original job at its approved path and size");
+        Check(Digest(path) == expected.Sha256 && File.GetLastWriteTimeUtc(path) == modified
+            && Directory.GetFiles(journalFolder, "*.json").Length == rowsBefore
+            && Field(spatial, "interruptedExport") is null && action.Visibility == Visibility.Collapsed
+            && status.Text.Contains("Last Spektrafilm export", StringComparison.Ordinal),
+            "confirmation leaves the TIFF untouched, creates no job and clears the interrupted state");
+        var verified = ReadTiff(path);
+        Check(verified.Format == PixelFormats.Rgb48 && Profile(verified) == expected.Icc,
+            "the recovered export retains all 16-bit samples and the unchanged recipe ICC");
+        File.WriteAllText(Path.Combine(folder, "published-native-export-restart.json"), JsonSerializer.Serialize(new
+        {
+            OriginalJob = expected.Job, RecoveredPath = path, FileUnchanged = true, NoNewJob = true, expected.Sha256,
+            expected.Icc, expected.Width, expected.Height, expected.FilmDelta, checkedWithVariant = other,
+        }));
+        File.WriteAllText(Path.Combine(folder, "restart.passed"), $"PASS {checks} native single-photo publication recovery checks");
+
+        async Task CheckOutput()
+        {
+            action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, action));
+            Check(Prop(activity, "Active") is not null, "the native tool started checking the approved output");
+            var start = Stopwatch.GetTimestamp();
+            while (Prop(activity, "Active") is not null && Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(15))
+                await Task.Delay(20);
+            Check(Prop(activity, "Active") is null, "the output check returned control to the host");
+        }
+    }
 
     private static async Task TestNativeExportInterruption(object panel, object spatial, string stage)
     {
