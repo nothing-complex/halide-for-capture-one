@@ -25,6 +25,41 @@ internal sealed partial class SpatialPreview
         internal RecipeRender? Saved { get; set; }
     }
 
+    private sealed class RecipeSourceFingerprint : IDisposable
+    {
+        private OutputPathGuard.OriginalFile? original;
+        private FileStream? lease;
+        private string? digest;
+
+        internal void ReleaseIfDifferent(OutputPathGuard.OriginalFile source)
+        {
+            if (!ReferenceEquals(original, source)) Dispose();
+        }
+
+        internal async Task<string> ReadAsync(OutputPathGuard.OriginalFile source, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (ReferenceEquals(original, source) && digest is not null) return digest;
+            ReleaseIfDifferent(source);
+            // OpenRead revalidates the captured path, identity and change time.
+            // Keep the handle until all consecutive recipes for this source
+            // have been approved so the bytes cannot change between recipes.
+            lease = await Task.Run(source.OpenRead, token).ConfigureAwait(false);
+            digest = Convert.ToHexString(await SHA256.HashDataAsync(lease, token).ConfigureAwait(false));
+            original = source;
+            StartupHook.Log("export.recipe-source-fingerprint.v1", new { Bytes = lease.Length });
+            return digest;
+        }
+
+        public void Dispose()
+        {
+            lease?.Dispose();
+            lease = null;
+            original = null;
+            digest = null;
+        }
+    }
+
     // OriginalFile and the argument array are shared by recipe snapshots of one
     // captured photo. Reference equality keeps separate captures independent.
     private sealed record RecipeRenderKey(double Strength, string[] Arguments, OutputPathGuard.OriginalFile Original,
@@ -143,23 +178,36 @@ internal sealed partial class SpatialPreview
                 ? BatchOriginals(jobs.Select(job => job.Source)) : null;
             var entries = new ExportBatchEntry[total];
             var destinations = new OutputPathGuard.ApprovedDestination[total];
-            for (var index = 0; index < total; index++)
+            using (var sourceFingerprint = new RecipeSourceFingerprint())
             {
-                token.ThrowIfCancellationRequested();
-                var (source, name) = jobs[index];
-                var recipe = source.Snapshot.Recipe!;
-                var root = roots[recipe.Location.Root!];
-                var approved = await Task.Run(() => ApproveRecipeSetOutput(source, name, root, paths, token), token).WaitAsync(token);
-                var skip = recipe.SkipExistingOutput && approved.AlreadyExists;
-                var skipApprovedEmpty = recipe.SkipExistingOutput && !skip && paths.Contains(approved.Path);
-                var overwrite = recipe.OverwriteExistingOutput || skipApprovedEmpty ? approved.CaptureOverwrite(protectedOriginals) : null;
-                if (!skip) paths.Add(approved.Path);
-                var descriptor = skip ? null : await CaptureBatchDescriptorAsync(source, token).WaitAsync(token)
-                    ?? throw new InvalidOperationException("A recipe output could not be verified. Start Export again.");
-                destinations[index] = approved;
-                entries[index] = new(Guid.NewGuid(), source.Target.ImageId, source.Target.VariantId, source.Target.SourcePath,
-                    approved.Path, descriptor, SkipExisting: skip, RecipeRoot: root, RecipeName: recipe.Name,
-                    Overwrite: overwrite, SkipApprovedEmpty: skipApprovedEmpty);
+                for (var index = 0; index < total; index++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var (source, name) = jobs[index];
+                    sourceFingerprint.ReleaseIfDifferent(source.Original);
+                    var recipe = source.Snapshot.Recipe!;
+                    var root = roots[recipe.Location.Root!];
+                    var approved = await Task.Run(() => ApproveRecipeSetOutput(source, name, root, paths, token), token).WaitAsync(token);
+                    var skip = recipe.SkipExistingOutput && approved.AlreadyExists;
+                    var skipApprovedEmpty = recipe.SkipExistingOutput && !skip && paths.Contains(approved.Path);
+                    var overwrite = recipe.OverwriteExistingOutput || skipApprovedEmpty ? approved.CaptureOverwrite(protectedOriginals) : null;
+                    ExportRetryDescriptor? descriptor = null;
+                    if (!skip)
+                    {
+                        paths.Add(approved.Path);
+                        if (source.RetryModel is not null)
+                        {
+                            var originalSha256 = await sourceFingerprint.ReadAsync(source.Original, token);
+                            descriptor = await CaptureBatchDescriptorAsync(source, token, originalSha256: originalSha256).WaitAsync(token);
+                        }
+                        if (descriptor is null)
+                            throw new InvalidOperationException("A recipe output could not be verified. Start Export again.");
+                    }
+                    destinations[index] = approved;
+                    entries[index] = new(Guid.NewGuid(), source.Target.ImageId, source.Target.VariantId, source.Target.SourcePath,
+                        approved.Path, descriptor, SkipExisting: skip, RecipeRoot: root, RecipeName: recipe.Name,
+                        Overwrite: overwrite, SkipApprovedEmpty: skipApprovedEmpty);
+                }
             }
             token.ThrowIfCancellationRequested();
             if (disposed || owner is { IsVisible: false } || exportActivity.BatchStopped) return 0;

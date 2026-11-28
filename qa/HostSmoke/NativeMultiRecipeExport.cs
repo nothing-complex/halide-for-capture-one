@@ -168,13 +168,31 @@ public static partial class StartupHook
         async Task RunSmoke(string[] enabled)
         {
             selection.Select(variants[0], variants[0]);
+            var hostProfile = panel.GetType().Assembly.GetType("HostProfile", true)!;
+            var target = hostProfile.GetMethod("CaptureTarget", Flags)!.Invoke(null, new[] { window })!;
+            var sourcePath = (string)Prop(target, "SourcePath")!;
+            string rawDigest;
+            long rawBytes;
+            using (var original = File.OpenRead(sourcePath))
+            {
+                rawBytes = original.Length;
+                rawDigest = Convert.ToHexString(SHA256.HashData(original));
+            }
             toggle.IsChecked = false;
             Check(Call(bridge, "RequiresSpektrafilm", true) is false, "the reference uses unmodified native Export");
             var native = await NativeReference("native-smoke", numberedStem, numberedStem, multiple: false);
             Check(native.Counter == 44, "one selected photo consumes one native counter slot across both recipes");
             toggle.IsChecked = true;
             var confirmed = await FilmRecipes("film-smoke-confirmed", native, numberedStem, numberedStem, useDialog: true, multiple: false);
+            CheckRecipeSourcePlan();
             var previousSettings = await FilmRecipes("film-smoke-previous", native, numberedStem, numberedStem, useDialog: false, multiple: false);
+            CheckRecipeSourcePlan();
+            var sourceReads = File.ReadLines(Path.Combine(folder, "panel.log")).Select(line => JsonDocument.Parse(line))
+                .Select(entry => { using (entry) return entry.RootElement.Clone(); })
+                .Where(entry => entry.GetProperty("Message").GetString() == "export.recipe-source-fingerprint.v1")
+                .Select(entry => entry.GetProperty("Details").GetProperty("Bytes").GetInt64()).ToArray();
+            Check(sourceReads.SequenceEqual(new[] { rawBytes, rawBytes }),
+                "both native commands hash the RAW once per approval across two independent delivery recipes");
             var comparisons = native.Files.Select(file =>
             {
                 var baseline = ReadSamples(Path.Combine(folder, native.Label, file.Path));
@@ -187,9 +205,19 @@ public static partial class StartupHook
             }).ToArray();
             File.WriteAllText(Path.Combine(folder, "native-multi-recipe-smoke.json"), JsonSerializer.Serialize(new
             {
-                enabled, native, confirmed, previousSettings, comparisons
+                enabled, native, confirmed, previousSettings, comparisons, sourceReads
             }, new JsonSerializerOptions { WriteIndented = true }));
             File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} short native multi-recipe assertions");
+
+            void CheckRecipeSourcePlan()
+            {
+                var pending = Directory.GetFiles(Path.Combine(folder, "Export jobs"), "pending.json", SearchOption.AllDirectories).Single();
+                using var saved = JsonDocument.Parse(File.ReadAllBytes(pending));
+                var retries = saved.RootElement.GetProperty("Entries").EnumerateArray().Select(entry => entry.GetProperty("Retry")).ToArray();
+                Check(retries.Length == 2 && retries.All(retry => retry.GetProperty("Original").GetString() == rawDigest)
+                    && retries.Select(retry => retry.GetProperty("Delivery").GetString()).Distinct(StringComparer.Ordinal).Count() == 2,
+                    "both jobs retain the exact original hash and each keeps its own delivery fingerprint");
+            }
         }
 
         double MeasureChangedSamples(string label, RecipeFile file, ushort[] baseline)

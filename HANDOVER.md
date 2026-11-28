@@ -12,6 +12,8 @@ Updated 2026-11-28. PR 1 was merged into `main` and the Windows `v0.2.0` package
 
 The short native Export check passed 42 licensed assertions on Windows 16.4.6. One RAW through both native Export commands plus a native reference produces six images (151 MiB, down 82% from the 38-image full fixture). The check reads back both 16-bit formats, matches each recipe profile and compares RGB samples against unmodified native export. See `.test-results/host-multi-recipe-smoke-rgb-20261128/native-multi-recipe-smoke.json`.
 
+The multi-recipe planner now reads the original once per photo while its verified file handle is held. The updated short native fixture passes 45 checks. Both native Export commands each read the 33,374,940-byte original once across two recipes, and the saved job receipts match an independent original digest and retain distinct delivery fingerprints. All nine recipe backups and the donor catalog verify. See `.test-results/host-recipe-source-fingerprint-20261128/native-multi-recipe-smoke.json`.
+
 Inside the standalone audit archive, use `CURRENT-IMPLEMENTATION.json`; repository-only `AGENTS.md` and `qa/` paths refer to the linked source checkout. The archive contains a copy of this handover, not the product or local test artifacts.
 
 ## Locations and revision identities

@@ -1000,10 +1000,11 @@ internal sealed partial class SpatialPreview : IDisposable
         StartupHook.Log("export.recipe-skip.v1", new { JobId = receipt.JobId });
     }
 
-    private Task<ExportRetryDescriptor?> CaptureBatchDescriptorAsync(BatchExport item, CancellationToken token, FileStream? held = null)
+    private Task<ExportRetryDescriptor?> CaptureBatchDescriptorAsync(BatchExport item, CancellationToken token,
+        FileStream? held = null, string? originalSha256 = null)
     {
         return CaptureRetryDescriptorAsync(item.Snapshot, item.RetryModel, item.Original, item.Arguments, item.Strength, item.Encoding,
-            item.DeliveryProfile, followRecipe: true, token, held);
+            item.DeliveryProfile, followRecipe: true, token, held, originalSha256);
     }
 
     private bool CloseBatchPlan(ExportBatchPlan plan)
@@ -1809,7 +1810,7 @@ internal sealed partial class SpatialPreview : IDisposable
 
     private static async Task<ExportRetryDescriptor?> CaptureRetryDescriptorAsync(HostImageSource.Snapshot snapshot, string? model, OutputPathGuard.OriginalFile original,
         string[] filmArguments, double strength, string encoding, ExportColorProfile profile, bool followRecipe, CancellationToken token,
-        FileStream? heldSource = null)
+        FileStream? heldSource = null, string? originalSha256 = null)
     {
         try
         {
@@ -1843,10 +1844,14 @@ internal sealed partial class SpatialPreview : IDisposable
                     foreach (var relative in RuntimeAssets.RequiredFiles)
                         delivery.AppendData(await HashFile(Path.Combine(root, relative), token).ConfigureAwait(false));
                 }
-                await using var openedSource = heldSource is null ? original.OpenRead() : null;
-                var sourceHash = await SHA256.HashDataAsync(heldSource ?? openedSource!, token).ConfigureAwait(false);
+                var sourceHash = originalSha256;
+                if (sourceHash is null)
+                {
+                    await using var openedSource = heldSource is null ? original.OpenRead() : null;
+                    sourceHash = Convert.ToHexString(await SHA256.HashDataAsync(heldSource ?? openedSource!, token).ConfigureAwait(false));
+                }
                 return new ExportRetryDescriptor(followRecipe, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(model))),
-                    Convert.ToHexString(sourceHash),
+                    sourceHash,
                     Convert.ToHexString(delivery.GetHashAndReset()));
             }, token);
         }
