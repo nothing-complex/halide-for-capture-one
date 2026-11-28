@@ -1012,7 +1012,8 @@
         "Captured editable look snapshots now have a separate native undo action and atomic expected-state replacement. The state-only suite checks durability and conflicts without WPF or Capture One.",
         "Extract per-variant edit baselines, pending edit queueing and gesture grouping into a WPF-independent edit session. The real-store suite passes 999 checks including binding lifetime, stale-edit refusal and per-movement flushing. The licensed 16.4 fixture passes 245 checks including native grouped Undo/Redo and the same session instance across floating and redocking. The source catalog hash verifies.",
         "Move selected-variant state, saved-look retry timing, preset mapping and explicit recovery to the edit session. Pass 1,008 state and recovery checks and 109 launch plus 17 restart checks on disposable Capture One 16.4. Verify native variant switching and Undo, full and selective presets, locked and corrupt look handling, exact default recovery, archival of rejected input, and a restart that restores the same variant and saved bytes. The source catalog hash verifies.",
-        "Compile native preview and export arguments from captured film and optics, with initial and settled Viewer commands resolved before native development. Refuse stale display cache updates after async conversion. Pass 1,012 state checks, 66 licensed optical checks on each of the released and current panels, and 59 licensed Viewer stress checks. Compare nine exact argument vectors, three serialized looks and 14 renderer resources. Independent Vulkan outputs are byte-identical at 64 by 48 in RGBA float32 for all nine mode and purpose pairs."
+        "Compile native preview and export arguments from captured film and optics, with initial and settled Viewer commands resolved before native development. Refuse stale display cache updates after async conversion. Pass 1,012 state checks, 66 licensed optical checks on each of the released and current panels, and 59 licensed Viewer stress checks. Compare nine exact argument vectors, three serialized looks and 14 renderer resources. Independent Vulkan outputs are byte-identical at 64 by 48 in RGBA float32 for all nine mode and purpose pairs.",
+        "Extract initial and settled image development scheduling into the host-independent RenderCoordination helper. Pass 12,656 Windows Viewer and export checks including the initial deadline, cancellation and the final result while preview presentation is blocked. The licensed 16.4 stress fixture passes 59 checks and observes real RGB16 initial development, provisional cancellation, and 100 edits coalesced into one final render. The source catalog hash verifies."
       ],
       "evidence_paths": [
         "NativePanel/LookSettings.cs",
@@ -1029,10 +1030,12 @@
         "NativePanel/LookRendererOptions.cs",
         ".test-results/host-option-parity-release-20261128/renderer-option-vectors.json",
         ".test-results/host-option-parity-current-20261128/independent-renderer-parity.json",
-        ".test-results/host-frozen-preview-stress-20261128/host-smoke.log"
+        ".test-results/host-frozen-preview-stress-20261128/host-smoke.log",
+        ".test-results/host-preview-development-coordinator-20261128/host-smoke.log",
+        ".test-results/host-preview-development-coordinator-20261128/panel.log"
       ],
       "remaining_work": [
-        "Separate native host adaptation from render scheduling. Extend old-look pixel parity from captured render inputs and a fixed GPU frame to additional saved looks and full-resolution native development. The separate broad smoke fixture still has a legacy synchronous Save callback expectation."
+        "Separate view-owned render admission and publication from native host adaptation. Extend old-look pixel parity from captured render inputs and a fixed GPU frame to additional saved looks and full-resolution native development. The separate broad smoke fixture still has a legacy synchronous Save callback expectation."
       ],
       "original_acceptance_tests": [
         "headless selection/edit/undo/preset/recovery tests",

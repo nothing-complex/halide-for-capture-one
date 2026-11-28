@@ -2003,30 +2003,16 @@ internal sealed class SpatialPreview : IDisposable
                 var target = HostProfile.CaptureTarget(window);
                 var snapshot = HostImageSource.Capture(window, target, space);
                 var cropIdentity = snapshot.ReadPreviewCropIdentity();
-                var initialStarted = Stopwatch.GetTimestamp();
-                HostImageSource.Frame? initial = null;
-                if (initialOptions is not null)
-                {
-                    try
-                    {
-                        using var brief = CancellationTokenSource.CreateLinkedTokenSource(job.Token);
-                        brief.CancelAfter(TimeSpan.FromSeconds(2));
-                        initial = await Task.Run(() => snapshot.RenderDraft(Math.Min(dragEdge, InitialPreviewLongEdge), brief.Token), brief.Token);
-                    }
-                    catch (Exception error) when (!job.IsCancellationRequested)
-                    {
-                        StartupHook.Log("Spektrafilm initial source: " + error.GetBaseException().Message);
-                    }
-                }
-                var initialSourceMs = initial is not null ? Stopwatch.GetElapsedTime(initialStarted).TotalMilliseconds : 0;
-                var development = Task.Run(() => nativeSize
-                    ? snapshot.RenderNativePreview(job.Token)
-                    : snapshot.RenderScaledPreview(longEdge, job.Token), job.Token);
-                var developed = initial is not null && initialOptions is not null
-                    ? await RenderCoordination.PreferFinalAsync(development, token => TryShowInitialPreviewAsync(initial,
-                        started, initialSourceMs, snapshot.AdjustmentKey, selectedVariant, selectedSpace, encoding, strength,
-                        initialOptions, dragEdge, settingsVersion, token), job.Token)
-                    : await development;
+                InitialPreviewDevelopment<HostImageSource.Frame>? initial = initialOptions is null ? null : new(
+                    token => snapshot.RenderDraft(Math.Min(dragEdge, InitialPreviewLongEdge), token),
+                    TimeSpan.FromSeconds(2),
+                    (frame, developmentMs, token) => TryShowInitialPreviewAsync(frame, started, developmentMs,
+                        snapshot.AdjustmentKey, selectedVariant, selectedSpace, encoding, strength, initialOptions,
+                        dragEdge, settingsVersion, token),
+                    error => StartupHook.Log("Spektrafilm initial source: " + error.GetBaseException().Message));
+                var developed = await RenderCoordination.DevelopPreviewAsync(token => nativeSize
+                    ? snapshot.RenderNativePreview(token)
+                    : snapshot.RenderScaledPreview(longEdge, token), initial, job.Token);
                 job.Token.ThrowIfCancellationRequested();
                 if (!HostImageSource.IsCurrentAvailableSource(window, selectedVariant, snapshot.AdjustmentKey))
                 {

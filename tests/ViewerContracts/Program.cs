@@ -1255,6 +1255,64 @@ internal static partial class Program
         var caught=false;
         try { await RenderCoordination.PreferFinalAsync(failed,_=>Task.CompletedTask,CancellationToken.None); } catch(IOException) {caught=true;}
         Check(caught,"Final source error was hidden");
+
+        using var finishNative = new ManualResetEventSlim();
+        var presenting = new TaskCompletionSource<(string Frame, CancellationToken Stop)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishPresentation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var developed = RenderCoordination.DevelopPreviewAsync(token =>
+        {
+            finishNative.Wait(token);
+            return "settled RGB16";
+        }, new InitialPreviewDevelopment<string>(_ => "initial RGB16", TimeSpan.FromSeconds(5),
+            (frame, _, stop) =>
+            {
+                presenting.SetResult((frame, stop));
+                return finishPresentation.Task;
+            }, error => throw new InvalidOperationException("Unexpected initial development failure.", error)), CancellationToken.None);
+        var presented = await presenting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(presented.Frame == "initial RGB16" && !developed.IsCompleted,
+            "captured initial source can present while native final development runs");
+        finishNative.Set();
+        Check(await developed.WaitAsync(TimeSpan.FromSeconds(5)) == "settled RGB16" && presented.Stop.IsCancellationRequested,
+            "native final source returns without a blocked initial presentation");
+        finishPresentation.SetResult();
+
+        Exception? initialFailure = null;
+        var fallback = await RenderCoordination.DevelopPreviewAsync(_ => "final", new InitialPreviewDevelopment<string>(
+            token =>
+            {
+                token.WaitHandle.WaitOne(TimeSpan.FromSeconds(4));
+                token.ThrowIfCancellationRequested();
+                throw new InvalidOperationException("Initial development exceeded its time budget.");
+            }, TimeSpan.FromMilliseconds(25), (_, _, _) => throw new InvalidOperationException("Timed-out draft was offered."),
+            error => initialFailure = error), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+        Check(fallback == "final" && initialFailure is OperationCanceledException,
+            "exhausting the initial budget still develops the requested final source");
+        Check(await RenderCoordination.DevelopPreviewAsync(_ => "final only", null, CancellationToken.None) == "final only",
+            "a request without an initial preview only develops the final source");
+
+        using var cancelPreview = new CancellationTokenSource();
+        var initialStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool startedAfterCancel = false;
+        bool reportedCancellation = false;
+        var cancelled = RenderCoordination.DevelopPreviewAsync(_ =>
+        {
+            startedAfterCancel = true;
+            return "unexpected final";
+        }, new InitialPreviewDevelopment<string>(token =>
+        {
+            initialStarted.SetResult();
+            token.WaitHandle.WaitOne(TimeSpan.FromSeconds(4));
+            token.ThrowIfCancellationRequested();
+            return "unexpected draft";
+        }, TimeSpan.FromSeconds(5), (_, _, _) => Task.CompletedTask, _ => reportedCancellation = true), cancelPreview.Token);
+        await initialStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancelPreview.Cancel();
+        caught = false;
+        try { await cancelled.WaitAsync(TimeSpan.FromSeconds(5)); } catch (OperationCanceledException) { caught = true; }
+        Check(caught && !startedAfterCancel && !reportedCancellation,
+            "cancel during native initial development stops before final work and has no failure notice");
+
         var retry = new PreviewRendererRetry<(Guid, int, int)>();
         var identityKey = (Guid.NewGuid(), 1, 7);
         var laterEdit = (identityKey.Item1, 2, 7);

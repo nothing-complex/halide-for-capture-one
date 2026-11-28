@@ -1,9 +1,40 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
+internal sealed record InitialPreviewDevelopment<T>(Func<CancellationToken, T> Develop, TimeSpan Budget,
+    Func<T, double, CancellationToken, Task> Present, Action<Exception> ReportFailure) where T : class;
+
 internal static class RenderCoordination
 {
+    internal static async Task<T> DevelopPreviewAsync<T>(Func<CancellationToken, T> developFinal,
+        InitialPreviewDevelopment<T>? initial, CancellationToken stop) where T : class
+    {
+        T? first = null;
+        var started = Stopwatch.GetTimestamp();
+        if (initial is not null)
+        {
+            try
+            {
+                using var previewBudget = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                previewBudget.CancelAfter(initial.Budget);
+                var previewToken = previewBudget.Token;
+                first = await Task.Run(() => initial.Develop(previewToken), previewToken);
+            }
+            catch (Exception error) when (!stop.IsCancellationRequested)
+            {
+                initial.ReportFailure(error);
+            }
+        }
+        stop.ThrowIfCancellationRequested();
+        var initialMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var final = Task.Run(() => developFinal(stop), stop);
+        return first is not null && initial is not null
+            ? await PreferFinalAsync(final, token => initial.Present(first, initialMs, token), stop)
+            : await final;
+    }
+
     // A provisional frame is never a prerequisite for the ready final source.
     internal static async Task<T> PreferFinalAsync<T>(Task<T> final, Func<CancellationToken, Task> preview, CancellationToken stop)
     {
