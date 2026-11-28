@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -30,6 +31,8 @@ internal static class OutputPathGuard
     }
 
     internal sealed record DirectoryIdentity(string FinalName, FileIdentity? FileId);
+    internal sealed record FileStamp(FileIdentity Identity, ulong Length, ulong LastWrite, long ChangeTime);
+    internal sealed record OverwriteApproval(DirectoryIdentity Folder, FileStamp? Prior);
 
     internal static bool IsDirectDirectory(string path, DirectoryIdentity identity)
     {
@@ -128,6 +131,7 @@ internal static class OutputPathGuard
         }
 
         internal string Path { get; }
+        internal FileIdentity? Identity => captured.Identity;
         internal ApprovedDestination Approve(string destination) => new(destination, this);
         internal ApprovedDestination ApproveInBatch(string destination, string root, DirectoryIdentity identity) =>
             new(destination, this, (root, identity));
@@ -190,6 +194,37 @@ internal static class OutputPathGuard
         internal bool IsDirectExistingFile => existing?.Identity is not null
             && IsDirectDirectory(selectedDirectory, new(directory.FinalName, directory.Identity))
             && SamePath(existing.FinalName, resolvedDestination);
+
+        internal OverwriteApproval CaptureOverwrite(IReadOnlySet<FileIdentity>? originals = null)
+        {
+            var parent = new DirectoryIdentity(directory.FinalName, directory.Identity);
+            if (parent.FileId is null || !IsDirectDirectory(selectedDirectory, parent))
+                throw new IOException("Choose a directly accessible folder for recipe Overwrite.");
+            if (existing is null) return new(parent, null);
+            if (!IsDirectExistingFile || existing.Identity is not { } id || existing.ChangeTime is not { } change)
+                throw new IOException("The existing recipe output cannot be verified for Overwrite.");
+            if (originals?.Contains(id) == true)
+                throw new IOException(OriginalMessage);
+            return new(parent, new(id, existing.Length, existing.LastWrite, change));
+        }
+
+        internal void VerifyOverwrite(OverwriteApproval approval, ExportPublication? predecessor, CancellationToken stop)
+        {
+            var observed = CaptureOverwrite();
+            if (!SamePath(observed.Folder.FinalName, approval.Folder.FinalName) || observed.Folder.FileId != approval.Folder.FileId)
+                throw new IOException("The approved Overwrite folder changed.");
+            if (predecessor is null ? observed.Prior == approval.Prior : MatchesPredecessor(predecessor, observed.Prior, stop))
+                return;
+            throw new IOException("The approved Overwrite output changed. Its current file was preserved.");
+        }
+
+        private bool MatchesPredecessor(ExportPublication publication, FileStamp? observed, CancellationToken stop)
+        {
+            if (observed is null || observed.Identity != publication.OutputIdentity)
+                return false;
+            using var file = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
+            return publication.Matches(file, stop);
+        }
 
         internal void Write(Action<Stream> write, CancellationToken stop = default)
         {
@@ -268,20 +303,27 @@ internal static class OutputPathGuard
             throw new IOException("Could not resolve the original and output paths.", new Win32Exception(Marshal.GetLastWin32Error()));
         if (!GetFileInformationByHandle(handle, out var info))
             throw new IOException("Could not verify the output file information.", new Win32Exception(Marshal.GetLastWin32Error()));
-        FileIdentity identity;
-        if (!GetFileInformationByHandleEx(handle, FileIdInfo, out identity, (uint)Marshal.SizeOf<FileIdentity>()))
-        {
-            var error = Marshal.GetLastWin32Error();
-            if (error is not (1 or 50 or 87))
-                throw new IOException("Could not verify the output file identity.", new Win32Exception(error));
-            identity = new(info.VolumeSerial, Join(info.IndexHigh, info.IndexLow), 0);
-            if (identity.Low == 0)
-                throw new IOException("This folder does not expose a usable file identity. Choose another output folder.");
-        }
+        var identity = ReadIdentity(handle, info);
         var changeTime = readChangeTime && GetFileInformationByHandleEx(handle, FileBasicInfo,
             out BasicFileInfo basic, (uint)Marshal.SizeOf<BasicFileInfo>()) ? (long?)basic.ChangeTime : null;
         return new(name.ToString(), identity, (info.Attributes & FileAttributes.Directory) != 0,
             Join(info.SizeHigh, info.SizeLow), Join(info.LastWriteHigh, info.LastWriteLow), changeTime);
+    }
+
+    internal static FileIdentity ReadIdentity(FileStream stream) => ReadIdentity(stream.SafeFileHandle);
+
+    private static FileIdentity ReadIdentity(SafeFileHandle handle, FileInfoByHandle? info = null)
+    {
+        if (GetFileInformationByHandleEx(handle, FileIdInfo, out FileIdentity identity, (uint)Marshal.SizeOf<FileIdentity>()))
+            return identity;
+        var error = Marshal.GetLastWin32Error();
+        if (error is 1 or 50 or 87)
+        {
+            if (info is null && GetFileInformationByHandle(handle, out var fallback)) info = fallback;
+            if (info is { } file && Join(file.IndexHigh, file.IndexLow) != 0)
+                return new(file.VolumeSerial, Join(file.IndexHigh, file.IndexLow), 0);
+        }
+        throw new IOException("Could not verify the output file identity.", new Win32Exception(error));
     }
 
     private static ulong Join(uint high, uint low) => ((ulong)high << 32) | low;

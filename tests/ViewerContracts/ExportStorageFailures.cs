@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -300,6 +301,89 @@ internal static partial class Program
             File.WriteAllText(Path.Combine(directory, point + ".ready"), point);
             Thread.Sleep(TimeSpan.FromSeconds(25));
             throw new TimeoutException("The test did not stop batch approval.");
+        }
+    }
+
+    private static void TestOrderedBatchOverwrite(string folder)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(folder, "batch-overwrite")).FullName;
+        var originalPath = Path.Combine(root, "source.raw");
+        var destination = Path.Combine(root, "proof.tif");
+        File.WriteAllText(originalPath, "untouched RAW");
+        File.WriteAllText(destination, "prior export");
+        var directory = OutputPathGuard.CaptureDirectory(root);
+        var original = new OutputPathGuard.OriginalFile(originalPath);
+        var stop = CancellationToken.None;
+        OutputPathGuard.ApprovedDestination Approve() => original.ApproveInBatch(destination, root, directory);
+        var approval = Approve().CaptureOverwrite();
+        Check(approval.Prior is not null, "the approved batch captures the existing file stamp");
+        ExpectRefused(() => Approve().CaptureOverwrite(new HashSet<OutputPathGuard.FileIdentity> { approval.Prior!.Identity }),
+            "a batch must protect every selected original, including other variants' hardlink identities");
+        var descriptor = new ExportRetryDescriptor(true, new string('A', 64), new string('B', 64), new string('C', 64));
+        var first = new ExportBatchEntry(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), originalPath, destination, descriptor, Overwrite: approval);
+        var last = first with { JobId = Guid.NewGuid(), VariantId = Guid.NewGuid() };
+        var plan = ExportBatchPlan.Create(root, [first, last], directory);
+        var journals = Path.Combine(root, "journal");
+        var writer = new ExportJobJournal(journals, _ => { });
+        writer.SaveBatch(plan);
+        var reopened = new ExportJobJournal(journals, _ => { });
+        Check(reopened.ReadPendingBatch() is { Version: 6 } saved && saved.Entries.SequenceEqual(plan.Entries),
+            "the restarted journal retains both identical destinations and their initial approvals");
+        ExpectRefused(() => reopened.ReadPreviousOutput(plan, last), "a later overwrite cannot pass an unfinished predecessor");
+        foreach (var invalid in new[]
+        {
+            plan with { Version = 2 },
+            plan with { Entries = [first, last with { Overwrite = null }] },
+            plan with { Entries = [first, last with { Overwrite = approval with { Prior = null } }] },
+            plan with { Entries = [first, last with { OriginalPath = destination }] },
+        })
+        {
+            var refused = false;
+            try { writer.SaveBatch(invalid); }
+            catch (InvalidDataException) { refused = true; }
+            Check(refused && reopened.ReadPendingBatch()?.Id == plan.Id, "invalid overwrite data cannot replace the approved queue");
+        }
+        Approve().VerifyOverwrite(approval, null, stop);
+        var written = Publish(first, "first film output");
+        var parked = Path.Combine(root, "approved.tif");
+        File.Move(destination, parked);
+        File.Copy(parked, destination);
+        Check(reopened.CompletePublished(written, stop) is null,
+            "publication recovery refuses identical bytes at a different file identity");
+        File.Delete(destination);
+        File.Move(parked, destination);
+        var reconciled = reopened.CompletePublished(written, stop);
+        Check(reconciled is { Stage: ExportStage.Completed } && reconciled.Publication == written.Publication
+            && reopened.ReadPreviousOutput(plan, last) == written.Publication,
+            "reconciling the committed output retains its identity and digest for the next variant");
+        var priorOutput = reopened.ReadPreviousOutput(plan, last);
+        File.WriteAllText(destination, "external change");
+        ExpectRefused(() => Approve().VerifyOverwrite(approval, priorOutput, stop), "a changed predecessor was approved for overwrite");
+        Check(File.ReadAllText(destination) == "external change", "the unrelated output remains untouched");
+        File.WriteAllText(destination, "first film output");
+        Approve().VerifyOverwrite(approval, priorOutput, stop);
+        var final = Publish(last, "last film output");
+        _ = reopened.CompletePublished(final, stop);
+        Check(File.ReadAllText(destination) == "last film output" && File.ReadAllText(originalPath) == "untouched RAW"
+            && reopened.ReadPendingBatch() is null, "the last variant publishes at the same path and the original is untouched");
+
+        ExportReceipt Publish(ExportBatchEntry entry, string content)
+        {
+            var receipt = writer.Report(writer.BeginBatchItem(plan, entry), ExportStage.Encoding, 2, 2);
+            Approve().Write(stream =>
+            {
+                stream.Write(System.Text.Encoding.UTF8.GetBytes(content));
+                receipt = writer.RecordPublication(receipt, ExportPublication.Read(stream, stop, identifyFile: true));
+            });
+            return receipt;
+        }
+
+        static void ExpectRefused(Action action, string requirement)
+        {
+            var refused = false;
+            try { action(); }
+            catch (IOException) { refused = true; }
+            Check(refused, requirement);
         }
     }
 

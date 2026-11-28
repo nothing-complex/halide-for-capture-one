@@ -149,6 +149,7 @@ internal static partial class Program
         TestExportStorageFailures(folder);
         TestCrashOwnedExportStage(folder);
         TestInterruptedPublication(folder);
+        TestOrderedBatchOverwrite(folder);
         TestInterruptedBatchApproval(folder);
         TestSectionPreferences(folder);
         TestScheduling().GetAwaiter().GetResult();

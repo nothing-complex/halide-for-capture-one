@@ -64,6 +64,7 @@ param(
     [switch] $NativeEffectRecipeDestination,
     [switch] $NativeMultiRecipeExport,
     [switch] $NativeMultiRecipeCrash,
+    [switch] $NativeBatchOverwriteCrash,
     [switch] $NativeEffectInputSharpening,
     [switch] $NativeEffectWatermark,
     [switch] $NativeEffectPanelModes,
@@ -189,6 +190,7 @@ if ($SavedLooksBackup -and (!$NativeSettingsConfig -or $UpgradeFromPackage -or $
     throw 'Moved-catalog look verification requires a single disposable catalog and a native preferences backup.'
 }
 if ($NativeEffectClone) { $NativeEffectGrain=$true; $SkipRestart=$true }
+if ($NativeBatchOverwriteCrash) { $NativeMultiRecipeCrash=$true }
 if ($NativeMultiRecipeCrash) {
     if ($SkipRestart) { throw 'Multi-recipe recovery needs a second host process.' }
     $NativeMultiRecipeExport=$true
@@ -927,7 +929,7 @@ try {
     $env:SPEKTRAFILM_HOST_PANEL_INVENTORY=if($PanelInventory){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeRetrySourceApproval){'retry-source-approval'}elseif($NativeDeliveryProfileApproval){'delivery-approval'}elseif($NativeExportSelection){'selection'}elseif($NativeEffectExportMatrix){'matrix'}elseif($NativeEffectClone){'clone'}elseif($NativeEffectGrain){'grain'}elseif($NativeEffectCompression){'compression'}elseif($NativeEffectOutputProfiles){'profiles'}elseif($NativeEffectFolders){'folders'}elseif($NativeEffectPanelModes){'panel-modes'}elseif($NativeEffectSourceRevision){'source-revision'}elseif($NativeEffectMaskedSource){'masked-source'}elseif($NativeEffectProfileSidecars){'profile-sidecars'}elseif($NativeEffectRecipeRestart){'recipe-restart'}elseif($NativeEffectRecipeDestination){'recipe-destination'}elseif($NativeEffectInputSharpening){'input-sharpening'}elseif($NativeEffectWatermark){'watermark'}elseif($NativeEffectExport){'1'}else{$null}
     if ($NativeMultiRecipeExport) {
-        $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeMultiRecipeCrash){'multi-recipe-crash'}else{'multi-recipe'}
+        $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeBatchOverwriteCrash){'batch-overwrite-crash'}elseif($NativeMultiRecipeCrash){'multi-recipe-crash'}else{'multi-recipe'}
     }
     $env:SPEKTRAFILM_HOST_MOVED_LOOK_BACKUP=$SavedLooksBackup
     $env:SPEKTRAFILM_EXPECTED_CONTROL_INVENTORY=Join-Path $root 'qa\panel-controls.json'

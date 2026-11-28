@@ -321,6 +321,58 @@ public static partial class StartupHook
                     && File.ReadAllBytes(reserved).SequenceEqual(fixture),
                     "an all-skipped native batch closes the dialog and preserves the exact existing file");
 
+                Choose("FileOverwriteAction", "Overwrite");
+                var replaced = new System.Collections.Generic.List<object>();
+                foreach (var fromPrevious in new[] { false, true })
+                {
+                    var stemOverride = fromPrevious ? "Overwrite batch previous" : "Overwrite batch confirmed";
+                    Set("DestinationFilename", stemOverride);
+                    var destination = Path.Combine(proof, stemOverride + ".tif");
+                    File.WriteAllBytes(destination, fixture);
+                    if (fromPrevious)
+                    {
+                        ExecuteNativeExportCommand(previous, multiple: true);
+                        var pending = Stopwatch.StartNew();
+                        while (Prop(bridge, "Busy") is true && pending.Elapsed < TimeSpan.FromSeconds(30)) await Task.Delay(40);
+                    }
+                    else ConfirmBatch();
+                    var planPath = Directory.GetFiles(Path.Combine(folder, "Export jobs"), "pending.json", SearchOption.AllDirectories).Single();
+                    using var data = JsonDocument.Parse(File.ReadAllBytes(planPath));
+                    var plan = data.RootElement;
+                    var entries = plan.GetProperty("Entries").EnumerateArray().ToArray();
+                    var ids = entries.Select(entry => entry.GetProperty("JobId").GetGuid()).ToArray();
+                    var history = Receipts().Where(row => ids.Contains(row.Job)).ToArray();
+                    Check(plan.GetProperty("Version").GetInt32() == 6 && plan.GetProperty("Closed").GetBoolean()
+                        && entries.Length == 2 && entries.All(entry => entry.GetProperty("Destination").GetString() == destination
+                            && entry.GetProperty("Overwrite").GetProperty("Prior").ValueKind == JsonValueKind.Object)
+                        && history.Length == 2 && history.All(row => row.Stage == "Completed"),
+                        "both selected variants write the same approved Overwrite path in a durable batch");
+                    var publications = ids.Select(id =>
+                    {
+                        var receipt = Directory.GetFiles(Path.Combine(folder, "Export jobs"), "*-" + id.ToString("N") + ".json",
+                            SearchOption.AllDirectories).Single();
+                        using var current = JsonDocument.Parse(File.ReadAllBytes(receipt));
+                        var completed = current.RootElement.GetProperty("Publication");
+                        Check(completed.GetProperty("OutputIdentity").ValueKind == JsonValueKind.Object,
+                            "each completed overwrite retains a physical file identity");
+                        return (Hash: completed.GetProperty("Sha256").GetString(),
+                            Width: current.RootElement.GetProperty("Width").GetInt32(),
+                            Height: current.RootElement.GetProperty("Height").GetInt32());
+                    }).ToArray();
+                    var hashes = publications.Select(publication => publication.Hash).ToArray();
+                    var final = publications[^1];
+                    Check(hashes.Distinct().Count() == 2 && hashes[^1] == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(destination)))
+                        && VerifyDepth(destination, PixelFormats.Rgb48, icc) == (final.Width, final.Height)
+                        && history.Count(row => row.Variant == primary) == 1,
+                        "the last native variant owns the only occupied TIFF at the approved path");
+                    Check(history.Where(row => row.Variant == primary).Any(row =>
+                        File.ReadLines(Path.Combine(folder, "panel.log")).Any(line =>
+                            line.Contains("export.performance.v2", StringComparison.Ordinal)
+                            && line.Contains(row.Job.ToString(), StringComparison.OrdinalIgnoreCase) && RenderedFilm(line))),
+                        "the film-enabled variant passed through Spektrafilm before ordered replacement");
+                    replaced.Add(new { destination, ids, hashes });
+                }
+
                 Choose("FileOverwriteAction", "Rename");
                 var token = NativeNameToken("OriginalName");
                 Set("DestinationFilename", token);
@@ -345,7 +397,7 @@ public static partial class StartupHook
                 var createdBatchRoot = VerifyPair(nested[0], nested[1], newRoot);
                 var nativeCounters = await ObserveNativeCounters();
                 var filmCounters = await VerifyFilmCounters();
-                return new { native, previousSettings = previousPair, skipped = skipped.Length, tokenFolders, createdBatchRoot, nativeCounters, filmCounters };
+                return new { native, previousSettings = previousPair, skipped = skipped.Length, replaced, tokenFolders, createdBatchRoot, nativeCounters, filmCounters };
             }
             finally
             {

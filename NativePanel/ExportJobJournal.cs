@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -26,12 +27,17 @@ internal sealed record ExportSingleCounter(Guid Document, int First, int Increme
 }
 
 internal sealed record ExportPublication(long Length, string Sha256, string? DeliveryNote = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExportSingleCounter? Counter = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExportSingleCounter? Counter = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OutputPathGuard.FileIdentity? OutputIdentity = null)
 {
     internal bool Valid => Length > 0 && ExportRetryDescriptor.IsDigest(Sha256) && DeliveryNote is not { Length: > 2048 }
         && Counter is not { Valid: false };
 
-    internal static ExportPublication Read(Stream stream, CancellationToken stop)
+    internal bool Matches(FileStream stream, CancellationToken stop) => stream.Length == Length
+        && (OutputIdentity is null || OutputPathGuard.ReadIdentity(stream) == OutputIdentity)
+        && StringComparer.OrdinalIgnoreCase.Equals(Read(stream, stop).Sha256, Sha256);
+
+    internal static ExportPublication Read(Stream stream, CancellationToken stop, bool identifyFile = false)
     {
         var length = stream.Length;
         stream.Position = 0;
@@ -49,7 +55,8 @@ internal sealed record ExportPublication(long Length, string Sha256, string? Del
                 remaining -= count;
             }
             stop.ThrowIfCancellationRequested();
-            return new ExportPublication(length, Convert.ToHexString(hash.GetHashAndReset()));
+            return new ExportPublication(length, Convert.ToHexString(hash.GetHashAndReset()),
+                OutputIdentity: identifyFile ? OutputPathGuard.ReadIdentity((FileStream)stream) : null);
         }
         finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
@@ -61,7 +68,8 @@ internal sealed record ExportBatchEntry(Guid JobId, Guid ImageId, Guid VariantId
     ExportRetryDescriptor? Retry,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SkipExisting = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExportBatchRoot? RecipeRoot = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RecipeName = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RecipeName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OutputPathGuard.OverwriteApproval? Overwrite = null);
 
 internal enum ExportCounterAction { Reject, Reserve, Keep }
 
@@ -93,11 +101,12 @@ internal sealed record ExportBatchPlan(int Version, Guid Id, DateTime AcceptedUt
 {
     internal static ExportBatchPlan Create(string folder, ExportBatchEntry[] entries, OutputPathGuard.DirectoryIdentity? rootIdentity = null,
         ExportBatchCounter? counter = null) =>
-        new(entries.Any(item => item.RecipeName is not null) ? 5
+        new(entries.Any(item => item.Overwrite is not null) ? 6 : entries.Any(item => item.RecipeName is not null) ? 5
             : counter is not null ? 4 : entries.Any(item => item.RecipeRoot is not null) ? 3 : rootIdentity is null ? 1 : 2,
             Guid.NewGuid(), DateTime.UtcNow, folder, entries, RootIdentity: rootIdentity, Counter: counter);
 
-    internal int CounterSlots => Version == 5 ? Entries.DistinctBy(entry => entry.VariantId).Count() : Entries.Length;
+    internal bool IsRecipeSet => Version == 5 || Version == 6 && Entries is { Length: > 0 } && Entries[0]?.RecipeName is not null;
+    internal int CounterSlots => IsRecipeSet ? Entries.DistinctBy(entry => entry.VariantId).Count() : Entries.Length;
 
     internal ExportBatchRoot? RootFor(ExportBatchEntry entry) =>
         entry.RecipeRoot ?? (RootIdentity is { } identity ? new ExportBatchRoot(Folder, identity) : null);
@@ -192,10 +201,25 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
             if (!File.Exists(path)) return null;
             var saved = PanelFiles.ReadPreset<ExportReceipt>(path);
             if (!ValidReceipt(saved, path) || saved.BatchId != plan.Id || saved.VariantId != item.VariantId
-                || !StringComparer.OrdinalIgnoreCase.Equals(saved.Destination, item.Destination))
+                || !StringComparer.OrdinalIgnoreCase.Equals(saved.Destination, item.Destination)
+                || plan.Version == 6 && saved.Stage == ExportStage.Completed && saved.Publication?.OutputIdentity is null)
                 throw new InvalidDataException("An export receipt does not match its queued image.");
             return saved;
         }
+    }
+
+    internal ExportPublication? ReadPreviousOutput(ExportBatchPlan plan, ExportBatchEntry item)
+    {
+        foreach (var prior in plan.Entries.TakeWhile(entry => entry.JobId != item.JobId)
+            .Where(entry => StringComparer.OrdinalIgnoreCase.Equals(entry.Destination, item.Destination)).Reverse())
+        {
+            var receipt = ReadBatchItem(plan, prior);
+            if (receipt is not { Finished: true })
+                throw new IOException("An earlier export to this filename is still pending.");
+            if (receipt.Stage == ExportStage.Completed)
+                return receipt.Publication;
+        }
+        return null;
     }
 
     internal ExportReceipt BeginBatchItem(ExportBatchPlan plan, ExportBatchEntry item)
@@ -222,18 +246,23 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
     private static void ValidateBatch(ExportBatchPlan plan)
     {
         var sharedRoot = plan.RootIdentity;
-        var recipeSet = plan.Version == 5;
-        var individualRoots = plan.Version is 3 or 5 || plan.Version == 4 && sharedRoot is null;
-        if (plan.Version is not (1 or 2 or 3 or 4 or 5) || plan.Id == Guid.Empty || !Path.IsPathFullyQualified(plan.Folder)
-            || plan.Version is (1 or 3 or 5) && sharedRoot is not null || plan.Version == 2 && sharedRoot is null
+        var recipeSet = plan.IsRecipeSet;
+        var overwritePlan = plan.Version == 6;
+        var individualRoots = plan.Version is 3 or 5 || plan.Version is 4 or 6 && sharedRoot is null;
+        if (plan.Version is not (1 or 2 or 3 or 4 or 5 or 6) || plan.Id == Guid.Empty || !Path.IsPathFullyQualified(plan.Folder)
+            || (plan.Version is 1 or 3 || recipeSet) && sharedRoot is not null || plan.Version == 2 && sharedRoot is null
             || sharedRoot is not null && !Path.IsPathFullyQualified(sharedRoot.FinalName)
             || plan.AcceptedUtc.Ticks > DateTime.MaxValue.Ticks - MaxBatchEntries
             || plan.Entries is not { Length: > 0 and <= MaxBatchEntries }
-            || !recipeSet && (plan.Version == 4) != (plan.Counter is not null))
+            || !recipeSet && !overwritePlan && (plan.Version == 4) != (plan.Counter is not null))
             throw new InvalidDataException("The saved export batch is invalid.");
-        var ids = new System.Collections.Generic.HashSet<Guid>();
-        var variants = new System.Collections.Generic.HashSet<(Guid Variant, string? Recipe)>();
-        var paths = new System.Collections.Generic.Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var ids = new HashSet<Guid>();
+        var variants = new HashSet<(Guid Variant, string? Recipe)>();
+        var paths = new Dictionary<string, ExportBatchEntry>(StringComparer.OrdinalIgnoreCase);
+        if (overwritePlan != plan.Entries.Any(item => item?.Overwrite is not null))
+            throw new InvalidDataException("The saved export batch Overwrite policy is invalid.");
+        var originals = overwritePlan ? plan.Entries.Where(item => item is not null && Path.IsPathFullyQualified(item.OriginalPath))
+            .Select(item => Path.GetFullPath(item.OriginalPath)).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
         foreach (var item in plan.Entries)
         {
             if (item is null || item.JobId == Guid.Empty || !ids.Add(item.JobId) || item.VariantId == Guid.Empty
@@ -242,7 +271,7 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
                 || item.Retry is { Valid: false } || item.SkipExisting && item.Retry is not null
                 || individualRoots != (item.RecipeRoot is not null)
                 || recipeSet != (item.RecipeName is not null) || recipeSet && (string.IsNullOrWhiteSpace(item.RecipeName) || item.RecipeName.Length > 4096)
-                || (plan.Counter is not null || recipeSet) && !item.SkipExisting && item.Retry is null
+                || (plan.Counter is not null || recipeSet || overwritePlan) && !item.SkipExisting && item.Retry is null
                 || item.RecipeRoot is { } approved && (!Path.IsPathFullyQualified(approved.Folder)
                     || approved.Identity is null || !Path.IsPathFullyQualified(approved.Identity.FinalName)))
                 throw new InvalidDataException("A saved export batch item is invalid.");
@@ -252,7 +281,12 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
             if (parent is null || (root is null ? !StringComparer.OrdinalIgnoreCase.Equals(parent, plan.Folder)
                 : !OutputPathGuard.AtOrBelow(parent, Path.GetFullPath(root.Folder))))
                 throw new InvalidDataException("A saved export batch item is outside the approved folder.");
-            if (!paths.TryAdd(destination, item.SkipExisting) && (!item.SkipExisting || !paths[destination]))
+            if (item.Overwrite is { } overwrite && (item.SkipExisting || overwrite.Folder is not { FileId: not null } parentFolder
+                || string.IsNullOrEmpty(parentFolder.FinalName) || !OutputPathGuard.IsDirectDirectory(parent, parentFolder)))
+                throw new InvalidDataException("A saved Overwrite output has an invalid directory or policy.");
+            if (!item.SkipExisting && originals?.Contains(destination) == true)
+                throw new InvalidDataException("A saved export output conflicts with a selected original.");
+            if (!paths.TryAdd(destination, item) && !CanShare(paths[destination], item))
                 throw new InvalidDataException("Two batch items would write to the same destination.");
         }
         if (recipeSet)
@@ -266,6 +300,11 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         }
         if (plan.Counter is { } counter && !counter.Valid(plan.CounterSlots))
             throw new InvalidDataException("The saved Output Counter range is invalid.");
+
+        static bool CanShare(ExportBatchEntry first, ExportBatchEntry item) =>
+            first.SkipExisting ? item.SkipExisting : item.Overwrite is { } overwrite && !item.SkipExisting
+                && overwrite.Prior == first.Overwrite?.Prior
+                && (first.Overwrite is null || overwrite.Folder == first.Overwrite.Folder);
     }
 
     private static bool ValidReceipt(ExportReceipt receipt, string path) =>
@@ -273,8 +312,10 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         && receipt.Destination is { Length: > 0 } && Path.IsPathFullyQualified(receipt.Destination) && Enum.IsDefined(receipt.Stage)
         && receipt.AcceptedUtc <= receipt.UpdatedUtc && Path.GetFileName(path) == Name(receipt)
         && (receipt.Retry is null || receipt.Retry.Valid)
-        && (receipt.Publication is null || receipt is { Stage: ExportStage.Encoding, Width: > 0, Height: > 0, Publication.Valid: true })
+        && (receipt.Publication is null || receipt is { Width: > 0, Height: > 0, Publication.Valid: true }
+            && (receipt.Stage == ExportStage.Encoding || receipt is { Stage: ExportStage.Completed, Publication.OutputIdentity: not null }))
         && (receipt.Publication?.Counter is null || receipt.BatchId is null)
+        && (receipt.Publication?.OutputIdentity is null || receipt.BatchId is not null)
         && (receipt.RetryOf is null || receipt.RetryOf != Guid.Empty && receipt.RetryOf != receipt.JobId)
         && receipt.BatchId != Guid.Empty;
 
@@ -329,10 +370,11 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
     internal ExportReceipt RecordPublication(ExportReceipt receipt, ExportPublication publication)
     {
         if (receipt is not { Stage: ExportStage.Encoding, Width: > 0, Height: > 0, Publication: null } || !publication.Valid
-            || receipt.BatchId is not null && publication.Counter is not null)
+            || receipt.BatchId is not null && publication.Counter is not null
+            || receipt.BatchId is null && publication.OutputIdentity is not null)
             throw new InvalidOperationException("A verified publication belongs to an export that is encoding.");
         var next = receipt with { Publication = publication };
-        if (publication.Counter is null) Save(next);
+        if (publication.Counter is null && publication.OutputIdentity is null) Save(next);
         else
         {
             // If saving the counter intent fails, leave the previous file in place.
@@ -356,8 +398,7 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return null; }
         using (file)
         {
-            if (file.Length != publication.Length ||
-                !StringComparer.OrdinalIgnoreCase.Equals(ExportPublication.Read(file, stop).Sha256, publication.Sha256))
+            if (!publication.Matches(file, stop))
                 return null;
             if (publication.Counter is { } counter)
             {
@@ -393,7 +434,11 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         string? error = null, string? deliveryNote = null)
     {
         var next = AdvanceReceipt(current, stage, width, height, error, deliveryNote);
-        Save(next);
+        if (stage == ExportStage.Completed && next.Publication?.OutputIdentity is not null)
+        {
+            lock (FileGate) WriteReceipt(next);
+        }
+        else Save(next);
         return next;
     }
 
@@ -407,7 +452,7 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
             Height = height == 0 ? current.Height : height, Error = error is { Length: > 1000 } ? error[..1000] : error,
             DeliveryNote = stage == ExportStage.Completed ? deliveryNote : null,
             Retry = stage is ExportStage.Completed or ExportStage.Canceled or ExportStage.Failed or ExportStage.Skipped ? null : current.Retry,
-            Publication = null };
+            Publication = stage == ExportStage.Completed && current.Publication?.OutputIdentity is not null ? current.Publication : null };
     }
 
     private void Save(ExportReceipt receipt)

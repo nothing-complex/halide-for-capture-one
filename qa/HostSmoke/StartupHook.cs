@@ -290,9 +290,10 @@ public static partial class StartupHook
                 return;
             }
             var exportFixture = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT");
-            if (exportFixture is "multi-recipe" or "multi-recipe-crash")
+            if (exportFixture is "multi-recipe" or "multi-recipe-crash" or "batch-overwrite-crash")
             {
-                await TestNativeMultiRecipeExport(exportHook!, panel, spatial, window, exportFixture == "multi-recipe-crash");
+                await TestNativeMultiRecipeExport(exportHook!, panel, spatial, window, exportFixture != "multi-recipe",
+                    exportFixture == "batch-overwrite-crash");
                 return;
             }
             if (exportFixture == "recipe-destination")

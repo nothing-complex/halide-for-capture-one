@@ -15,7 +15,8 @@ using System.Windows.Media.Imaging;
 
 public static partial class StartupHook
 {
-    private static async Task TestNativeMultiRecipeExport(object bridge, object panel, object spatial, object window, bool recover)
+    private static async Task TestNativeMultiRecipeExport(object bridge, object panel, object spatial, object window, bool recover,
+        bool overwriteRecovery)
     {
         var first = ReadSelectedRecipeForTest(bridge, out var suppress);
         var firstName = (string)Prop(first, "Name")!;
@@ -60,7 +61,8 @@ public static partial class StartupHook
                 "the native manager returns both enabled recipes");
             if (recover)
             {
-                await RunRecovery();
+                if (overwriteRecovery) await RunOverwriteRecovery();
+                else await RunRecovery();
                 return;
             }
             foreach (var id in variants)
@@ -495,6 +497,104 @@ public static partial class StartupHook
                 interrupted = opened.Paths[1], delivered = files,
             }, new JsonSerializerOptions { WriteIndented = true }));
             File.WriteAllText(Path.Combine(folder, "restart.passed"), $"PASS {checks} licensed multi-recipe recovery assertions");
+        }
+
+        async Task RunOverwriteRecovery()
+        {
+            var root = Path.Combine(folder, "overwrite-recovery");
+            var evidence = Path.Combine(folder, "interrupted-overwrite.json");
+            var journal = Field(spatial, "exportJobs")!;
+            var activity = Field(spatial, "exportActivity")!;
+            object? OpenPlan() => Call(journal, "ReadPendingBatch");
+            static object[] Entries(object plan) => ((IEnumerable)Prop(plan, "Entries")!).Cast<object>().ToArray();
+            object? Receipt(object plan, object entry) => Call(journal, "ReadBatchItem", plan, entry);
+            string? Stage(object plan, object entry) => Receipt(plan, entry) is { } receipt ? Prop(receipt, "Stage")?.ToString() : null;
+            Prepare(root, "Shared", "Shared");
+            foreach (var (item, fields) in originalValues)
+            {
+                var policy = fields["FileOverwriteAction"].Property;
+                policy.SetValue(item, Enum.Parse(policy.PropertyType, "Overwrite"));
+            }
+            if (File.ReadAllText(Path.Combine(folder, "phase.txt")) == "first")
+            {
+                File.WriteAllBytes(Path.Combine(root, "first", "Shared.tif"), [3, 8, 5]);
+                foreach (var id in variants)
+                {
+                    selection.Select(id, id);
+                    toggle.IsChecked = true;
+                }
+                selection.Select(variants[0], variants);
+                var changed = activity.GetType().GetEvent("Changed", Flags)!;
+                Exception? failure = null;
+                Action interrupt = () =>
+                {
+                    try
+                    {
+                        if (!Equals(Prop(activity, "Message"), "Developing export pixels in Capture One…")
+                            || OpenPlan() is not { } plan) return;
+                        var entries = Entries(plan);
+                        if (Stage(plan, entries[2]) != "DevelopingSource") return;
+                        var paths = entries.Select(item => (string)Prop(item, "Destination")!).ToArray();
+                        Check(Prop(plan, "Version") is 6 && Prop(plan, "IsRecipeSet") is true
+                            && entries.Length == 4 && paths[0] == paths[2] && paths[1] == paths[3]
+                            && entries.Take(2).All(item => Stage(plan, item) == "Completed"
+                                && Prop(Prop(Receipt(plan, item)!, "Publication")!, "OutputIdentity") is not null),
+                            "both first-variant recipe files were published with identities before the next variant started");
+                        var interrupted = new InterruptedRecipeSet((Guid)Prop(plan, "Id")!,
+                            entries.Select(item => (Guid)Prop(item, "JobId")!).ToArray(), paths,
+                            entries.Select(item => (string)Prop(item, "RecipeName")!).ToArray(), Digest(paths[2]), Environment.ProcessId);
+                        File.WriteAllText(evidence, JsonSerializer.Serialize(interrupted));
+                        File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native overwrite interruption assertions");
+                        using var process = Process.GetCurrentProcess();
+                        process.Kill();
+                    }
+                    catch (Exception error) { failure = error; }
+                };
+                changed.GetAddMethod(true)!.Invoke(activity, new object[] { interrupt });
+                try
+                {
+                    ExecuteNativeExportCommand(previous, multiple: true);
+                    var watch = Stopwatch.StartNew();
+                    while (Prop(bridge, "Busy") is true && watch.Elapsed < TimeSpan.FromSeconds(65)) await Task.Delay(40);
+                }
+                finally { changed.GetRemoveMethod(true)!.Invoke(activity, new object[] { interrupt }); }
+                throw failure ?? new InvalidOperationException("The native Overwrite batch did not reach its interruption.");
+            }
+            var opened = JsonSerializer.Deserialize<InterruptedRecipeSet>(File.ReadAllText(evidence))!;
+            var saved = OpenPlan() ?? throw new InvalidOperationException("The Overwrite queue did not reopen.");
+            var pending = Entries(saved);
+            var destination = opened.Paths[2];
+            Check(opened.Process != Environment.ProcessId && Equals(Prop(saved, "Id"), opened.Id)
+                && pending.Select(item => (Guid)Prop(item, "JobId")!).SequenceEqual(opened.Jobs)
+                && Stage(saved, pending[2]) == "DevelopingSource" && Digest(destination) == opened.FirstSha256,
+                "the restarted catalog keeps pending job IDs and the first variant's delivered file");
+            var parked = destination + ".verified-predecessor";
+            File.Move(destination, parked);
+            File.Copy(parked, destination);
+            Task<int> Resume(bool approve) => (Task<int>)Call(spatial, "ResumeExportBatchAsync", (Func<string, bool>)(message =>
+            {
+                Check(message.Contains("Overwrite", StringComparison.Ordinal), "restart confirmation discloses the Overwrite policy");
+                return approve;
+            }))!;
+            Check(await Resume(false) == 0 && Digest(destination) == opened.FirstSha256,
+                "declining recovery preserves the replacement file");
+            Check(await Resume(true).WaitAsync(TimeSpan.FromSeconds(80)) == 1
+                && Stage(saved, pending[2]) == "DevelopingSource" && Stage(saved, pending[3]) == "Completed"
+                && Digest(destination) == opened.FirstSha256,
+                "copying identical bytes to the occupied path blocks only that recipe's replacement");
+            File.Delete(destination);
+            File.Move(parked, destination);
+            Check(await Resume(true).WaitAsync(TimeSpan.FromSeconds(80)) == 1 && OpenPlan() is null
+                && pending.All(item => Stage(saved, item) == "Completed") && Digest(destination) != opened.FirstSha256,
+                "restoring the verified file lets the last variant finish under the original job IDs");
+            var (files, _) = await WaitForOutputs(root, 1);
+            Check(files.All(file => file.Icc == Digest(deliveryProfiles[Path.GetDirectoryName(file.Path) == "first" ? 0 : 1])),
+                "the final two recipe files reopen at high depth with their exact ICC profiles");
+            File.WriteAllText(Path.Combine(folder, "recovered-overwrite.json"), JsonSerializer.Serialize(new
+            {
+                opened.Id, opened.Jobs, opened.Paths, opened.FirstSha256, finalSha256 = Digest(destination), files,
+            }));
+            File.WriteAllText(Path.Combine(folder, "restart.passed"), $"PASS {checks} native overwrite restart assertions");
         }
 
         static string Digest(string path)

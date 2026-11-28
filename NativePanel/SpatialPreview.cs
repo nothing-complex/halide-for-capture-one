@@ -703,6 +703,19 @@ internal sealed partial class SpatialPreview : IDisposable
         OutputPathGuard.ApprovedDestination? Destination = null,
         ExportBatchPlan? Plan = null, ExportBatchEntry? Entry = null);
 
+    private static HashSet<OutputPathGuard.FileIdentity> BatchOriginals(IEnumerable<BatchExport> sources) =>
+        sources.Select(source => source.Original.Identity).OfType<OutputPathGuard.FileIdentity>().ToHashSet();
+
+    private OutputPathGuard.ApprovedDestination CheckQueuedOverwrite(BatchExport batch, ExportBatchPlan plan,
+        ExportBatchEntry entry, OutputPathGuard.OverwriteApproval approval, CancellationToken stop)
+    {
+        var root = plan.RootFor(entry) ?? throw new InvalidDataException("The saved Overwrite output has no approved recipe folder.");
+        var predecessor = exportJobs.ReadPreviousOutput(plan, entry);
+        var destination = batch.Original.ApproveInBatch(entry.Destination, root.Folder, root.Identity);
+        destination.VerifyOverwrite(approval, predecessor, stop);
+        return destination;
+    }
+
     private async Task<BatchExport> CaptureBatchSourceAsync(HostProfile.Selection item, CancellationToken token,
         IDestinationProcessingSettings? destination = null)
     {
@@ -817,6 +830,10 @@ internal sealed partial class SpatialPreview : IDisposable
                 return saved;
             }
             var destination = recipeRoots is null ? null : recipeRoots[batchRecipe.Location.Root!].Folder;
+            var overwriteRecipe = recipeRoots is not null && batchRecipe.OverwriteExistingOutput;
+            if (overwriteRecipe && sources.Count != selection.Length)
+                throw new InvalidOperationException("Every selected original must be available before applying recipe Overwrite.");
+            var protectedOriginals = overwriteRecipe ? BatchOriginals(sources) : null;
             if (destination is null)
             {
                 var skipExisting = policy.CanSkipRecipeOutput && recipes.Any(recipe => recipe.SkipExistingOutput && recipe.SuggestedFilename is not null);
@@ -853,6 +870,7 @@ internal sealed partial class SpatialPreview : IDisposable
                     var requestedPath = Path.Combine(output, name);
                     var allowSkip = policy.CanSkipRecipeOutput && recipe.SkipExistingOutput && stem is not null
                         && !reserved.Contains(requestedPath);
+                    var allowOverwrite = recipeRoot is not null && recipe.OverwriteExistingOutput;
                     OutputPathGuard.ApprovedDestination Approve(string path) => recipeRoot is null ? item.Original.Approve(path)
                         : item.Original.ApproveInBatch(path, recipeRoot.Folder, recipeRoot.Identity);
                     var approved = await Task.Run(() =>
@@ -867,19 +885,21 @@ internal sealed partial class SpatialPreview : IDisposable
                             return ApproveNewBatchDestination(output, name, Approve, reserved, token,
                                 nativeSuffix: recipeRoot is not null);
                         var exact = Approve(requestedPath);
-                        if (exact.AlreadyExists && allowSkip)
+                        if (allowOverwrite || exact.AlreadyExists && allowSkip)
                             return exact;
                         if (exact.AlreadyExists || reserved.Contains(exact.Path))
                             throw new IOException("A file now occupies a recipe output name. Start Export again to choose how to proceed.");
                         return exact;
                     }, token).WaitAsync(token);
-                    if (!approved.AlreadyExists) reserved.Add(approved.Path);
-                    var descriptor = approved.AlreadyExists ? null : await CaptureBatchDescriptorAsync(item, token).WaitAsync(token);
-                    if (counter is not null && !approved.AlreadyExists && descriptor is null)
-                        throw new InvalidOperationException("A numbered batch image could not be verified before approving the counter range.");
+                    var overwrite = allowOverwrite ? approved.CaptureOverwrite(protectedOriginals) : null;
+                    var skip = approved.AlreadyExists && allowSkip;
+                    var descriptor = skip ? null : await CaptureBatchDescriptorAsync(item, token).WaitAsync(token);
+                    if ((counter is not null || allowOverwrite) && !skip && descriptor is null)
+                        throw new InvalidOperationException("A batch image could not be verified before approving its recipe output.");
+                    if (!skip) reserved.Add(approved.Path);
                     queue.Add(item with { Destination = approved });
                     entries.Add(new(Guid.NewGuid(), item.Target.ImageId, item.Target.VariantId, item.Target.SourcePath,
-                        approved.Path, descriptor, SkipExisting: approved.AlreadyExists, RecipeRoot: hasMultipleRoots ? recipeRoot : null));
+                        approved.Path, descriptor, SkipExisting: skip, RecipeRoot: hasMultipleRoots ? recipeRoot : null, Overwrite: overwrite));
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
                 {
@@ -891,6 +911,8 @@ internal sealed partial class SpatialPreview : IDisposable
                 return saved;
             if (counter is not null && queue.Count != sources.Count)
                 throw new InvalidOperationException("The Output Counter batch could not approve every filename. " + firstError);
+            if (overwriteRecipe && queue.Count != sources.Count)
+                throw new InvalidOperationException("The Overwrite batch could not approve every filename. " + firstError);
             token.ThrowIfCancellationRequested();
             if (disposed || owner is { IsVisible: false } || exportActivity.BatchStopped)
             {
@@ -1007,8 +1029,11 @@ internal sealed partial class SpatialPreview : IDisposable
         try
         {
             var message = plan.Entries.Any(entry => entry.RecipeRoot is not null)
-                ? "Resume pending exports in their original recipe folders? Existing files are preserved."
-                : $"Resume pending exports in {plan.Folder}? Existing files are preserved.";
+                ? "Resume pending exports in their original recipe folders?"
+                : $"Resume pending exports in {plan.Folder}?";
+            message += plan.Version == 6
+                ? " Overwrite can replace an approved file or an earlier output from this batch. Files that changed independently are preserved."
+                : " Existing files are preserved.";
             (int Value, int Increment)? approvedCounter = null;
             if (plan.Counter is { } counter)
             {
@@ -1057,11 +1082,13 @@ internal sealed partial class SpatialPreview : IDisposable
                     var recipe = entry.RecipeName is { } name ? HostImageSource.FindEnabledRecipe(window, name)
                         ?? throw new InvalidOperationException($"Enable the saved Export Recipe '{name}' to resume this file.") : null;
                     var source = await CaptureBatchSourceAsync(HostProfile.RecoverSelection(window, document, entry), token, recipe);
+                    if (entry.Overwrite is not null && source.Snapshot.Recipe is not { OverwriteExistingOutput: true })
+                        throw new InvalidOperationException("Restore the recipe’s Overwrite setting before resuming this file.");
                     var approved = await Task.Run(() => approvedRoot is not null
                         ? source.Original.ApproveInBatch(entry.Destination, approvedRoot.Folder, approvedRoot.Identity)
                         : source.Original.Approve(entry.Destination), token).WaitAsync(token);
                     token.ThrowIfCancellationRequested();
-                    if (approved.AlreadyExists)
+                    if (approved.AlreadyExists && entry.Overwrite is null)
                     {
                         RecordBatchSkip(plan, entry);
                         occupied++;
@@ -1131,7 +1158,7 @@ internal sealed partial class SpatialPreview : IDisposable
             case ExportCounterAction.Reject:
                 throw new InvalidOperationException("Capture One's Output Counter changed after approval. Resume again to review the current counter.");
             case ExportCounterAction.Reserve:
-                var recipeMatches = plan.Version == 5
+                var recipeMatches = plan.IsRecipeSet
                     ? HostImageSource.FindEnabledRecipe(window, counter.Recipe)?.DestinationFilename == counter.Template
                     : HostImageSource.ActiveRecipe(window) is { } recipe && recipe.Name == counter.Recipe && recipe.Filename == counter.Template;
                 if (!recipeMatches
@@ -1167,7 +1194,7 @@ internal sealed partial class SpatialPreview : IDisposable
                 || RequiresLargeDocument(recipe)) || names.Any(string.IsNullOrWhiteSpace))
             return null;
 
-        if (!recipes[0].AddSuffixToExistingFileName)
+        if (!recipes[0].AddSuffixToExistingFileName && !recipes[0].OverwriteExistingOutput)
         {
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (var index = 0; index < recipes.Length; index++)
@@ -1362,6 +1389,7 @@ internal sealed partial class SpatialPreview : IDisposable
             return false;
         }
         ExportReceipt? receipt = null;
+        var outputPublished = false;
         var form = (System.Windows.Forms.Form)window;
         System.Windows.Forms.FormClosedEventHandler? closed = null;
         try
@@ -1466,7 +1494,9 @@ internal sealed partial class SpatialPreview : IDisposable
                 if (skipPath is not null && ExistingRecipeOutput(skipPath, ApproveRecipePath) is { } existing)
                     return Skip(existing);
 
-                var approved = batch?.Destination;
+                var approved = batch is { Plan: { } queuedPlan, Entry: { Overwrite: { } overwrite } queuedEntry }
+                    ? await Task.Run(() => CheckQueuedOverwrite(batch, queuedPlan, queuedEntry, overwrite, work.Token), work.Token).WaitAsync(work.Token)
+                    : batch?.Destination;
                 if (writeRecipeDestination && recipeDirectory is not null)
                 {
                     var proposed = ApproveRecipePath(Path.Combine(recipeDirectory, suggestedName));
@@ -1642,7 +1672,9 @@ internal sealed partial class SpatialPreview : IDisposable
                             DeliveryNote = deliveryNote,
                             Counter = numbered?.RecoveryCounter,
                         }),
-                        cropPath: recipe?.CropPath, guides: guides, layers: layers is { Count: > 1 } ? layers : null);
+                        cropPath: recipe?.CropPath, guides: guides, layers: layers is { Count: > 1 } ? layers : null,
+                        identifyPublication: batch?.Plan?.Version == 6);
+                    outputPublished = true;
                     StartupHook.Log("export.performance.v2", new
                     {
                         JobId = jobId,
@@ -1712,6 +1744,11 @@ internal sealed partial class SpatialPreview : IDisposable
             ReportStagingCleanup(error);
             StartupHook.Log("Spektrafilm export failed: " + error);
             var message = error.GetBaseException().Message;
+            if (outputPublished && receipt?.Publication?.OutputIdentity is not null)
+            {
+                exportActivity.Report(exportWork, "The output was saved. Resume the batch to verify its receipt. " + message);
+                return false;
+            }
             Advance(ExportStage.Failed, $"Spektrafilm export failed. {message}", error: message);
             if (disposed || batch is not null) return false;
             if (interrupted is not null && receipt is null) return false;

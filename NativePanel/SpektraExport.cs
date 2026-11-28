@@ -210,13 +210,14 @@ internal static class SpektraExport
     internal static void SaveApproved(OutputPathGuard.ApprovedDestination destination, BitmapSource image, CancellationToken stop,
         ExportMetadata? metadata = null, ExportColorProfile? outputProfile = null, TiffCompressOption tiffCompression = TiffCompressOption.Zip,
         Action<int>? reportWrite = null, Action<ExportPublication>? verified = null, PsdCropPath? cropPath = null,
-        IReadOnlyList<PsdGuide>? guides = null, IReadOnlyList<PsdLayer>? layers = null) =>
-        SaveImage(destination.Path, image, stop, destination, metadata, outputProfile, tiffCompression, reportWrite, verified, cropPath, guides, layers);
+        IReadOnlyList<PsdGuide>? guides = null, IReadOnlyList<PsdLayer>? layers = null, bool identifyPublication = false) =>
+        SaveImage(destination.Path, image, stop, destination, metadata, outputProfile, tiffCompression, reportWrite, verified,
+            cropPath, guides, layers, identifyPublication);
 
     private static void SaveImage(string path, BitmapSource image, CancellationToken stop, OutputPathGuard.ApprovedDestination? destination,
         ExportMetadata? metadata = null, ExportColorProfile? outputProfile = null, TiffCompressOption tiffCompression = TiffCompressOption.Zip,
         Action<int>? reportWrite = null, Action<ExportPublication>? verified = null, PsdCropPath? cropPath = null,
-        IReadOnlyList<PsdGuide>? guides = null, IReadOnlyList<PsdLayer>? layers = null)
+        IReadOnlyList<PsdGuide>? guides = null, IReadOnlyList<PsdLayer>? layers = null, bool identifyPublication = false)
     {
         stop.ThrowIfCancellationRequested();
         var output = FormatFor(path);
@@ -235,7 +236,7 @@ internal static class SpektraExport
             else
                 EncodeWic(stream, monitored);
             if (verified is not null)
-                verified(ExportPublication.Read(stream, stop));
+                verified(ExportPublication.Read(stream, stop, identifyPublication));
         }
 
         void EncodeWic(Stream stream, Stream monitored)
