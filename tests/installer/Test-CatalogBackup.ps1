@@ -79,7 +79,7 @@ Assert ($databases.Count -eq 5) 'Retains five complete DB generations'
 Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.spektrafilm.zip' -File).Count -eq 5) 'Companion archives rotate together'
 Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.manifest.json' -File).Count -eq 5) 'Companion manifests rotate together'
 Assert ((Get-FileHash -LiteralPath $db -Algorithm SHA256).Hash -eq $originalHash) 'Original DB remains unchanged'
-Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.tmp' -File).Count -eq 0) 'No incomplete temporary backups remain'
+Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.sftmp' -File).Count -eq 0) 'No incomplete temporary backups remain'
 $same=Save-CatalogBackup $db -Clock $clock
 Assert ($same -like '*-000007.cocatalogdb') 'Same-tick rotation retains and deduplicates the latest generation'
 
@@ -111,8 +111,61 @@ try {
     Assert ($null -ne $failure -and $failure.Contains('SQLite integrity verification')) 'Valid header with corrupt database is refused'
     $afterFailure = @(Get-ChildItem -LiteralPath $folder -Filter '*.cocatalogdb' -File)
     Assert ($afterFailure.Count -eq 5 -and @(Compare-Object $verifiedBeforeFailure @($afterFailure | Get-FileHash -Algorithm SHA256 | ForEach-Object Hash)).Count -eq 0) 'Integrity failure preserves all prior verified databases'
-    Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.tmp' -File).Count -eq 0) 'Integrity failure discards only temporary copies'
+    Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.sftmp' -File).Count -eq 0) 'Integrity failure discards only temporary copies'
 } finally { [IO.File]::WriteAllBytes($db,$bytes) }
+
+$copyDatabase = '$inputDb.CopyTo($outputDb); $outputDb.Flush($true)'
+$saveDefinition = (Get-Command Save-CatalogBackup).Definition
+Assert ($saveDefinition.Contains($copyDatabase)) 'Backup failure fixture found the production database staging write'
+$diskFull = '$outputDb.WriteByte(0); throw [IO.IOException]::new("Simulated disk full while staging a backup.", -2147024784)'
+. ([scriptblock]::Create('function Save-FaultedCatalogBackup {' + $saveDefinition.Replace($copyDatabase, $diskFull) + '}'))
+$goodParts = @($same, ($same + '.spektrafilm.zip'), ($same + '.manifest.json'))
+$goodHashes = @((Get-FileHash -LiteralPath $goodParts -Algorithm SHA256).Hash)
+$failure = $null
+try { $null = Save-FaultedCatalogBackup $db -Clock $clock } catch { $failure = $_.Exception.GetBaseException() }
+Assert ($failure -is [IO.IOException] -and $failure.HResult -eq -2147024784) 'A partial backup write propagates the Windows disk-full error'
+Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.sftmp' -File).Count -eq 0 -and
+    @(Compare-Object $goodHashes @((Get-FileHash -LiteralPath $goodParts -Algorithm SHA256).Hash)).Count -eq 0) 'A backup write failure clears staging and preserves the last good generation, including its look archive'
+
+$backupStop = Join-Path $root 'backup-stop.ps1'
+$backupMarker = Join-Path $root 'backup-stop.marker'
+$pause = $copyDatabase + '; [IO.File]::WriteAllText($backupMarker, $tempPath); [Threading.Thread]::Sleep(30000)'
+$childSource = @'
+param([string] $repo, [string] $userData, [string] $db, [string] $backupMarker)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $repo 'CatalogIntegrity.ps1')
+function Confirm-CatalogIsIdle([string] $path) { if ($path -ne $db) { throw 'Unexpected fixture catalog.' } }
+'@
+[IO.File]::WriteAllText($backupStop, ($childSource + "`r`nfunction New-LookBackup {" + (Get-Command New-LookBackup).Definition +
+    "}`r`nfunction Save-CatalogBackup {" + $saveDefinition.Replace($copyDatabase, $pause) + "}`r`n" + '$null = Save-CatalogBackup $db'))
+$start = New-Object Diagnostics.ProcessStartInfo
+$start.FileName = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+$start.WorkingDirectory = $root
+$start.UseShellExecute = $false
+$start.CreateNoWindow = $true
+$start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $backupStop + '" "' + $repo + '" "' +
+    $userData + '" "' + $db + '" "' + $backupMarker + '"'
+$child = [Diagnostics.Process]::Start($start)
+try {
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while (!(Test-Path -LiteralPath $backupMarker) -and !$child.WaitForExit(50) -and [DateTime]::UtcNow -lt $deadline) {}
+    Assert (!$child.HasExited -and (Test-Path -LiteralPath $backupMarker -PathType Leaf)) 'Child reached the flushed backup staging write'
+} finally {
+    if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
+    $child.Dispose()
+}
+$interrupted = [IO.File]::ReadAllText($backupMarker)
+Assert ((Split-Path -Parent $interrupted) -eq $folder -and (Get-Item -LiteralPath $interrupted).Length -eq $bytes.Length) 'Hard termination leaves the temporary database in its own backup folder'
+$unowned = Join-Path $folder 'unrelated.sftmp'
+[IO.File]::WriteAllText($unowned, 'preserve')
+try {
+    [IO.File]::WriteAllText($look,'{"value":7}')
+    Assert ((Save-CatalogBackup $db -Clock $clock) -eq $same -and !(Test-Path -LiteralPath $interrupted) -and
+        [IO.File]::ReadAllText($unowned) -eq 'preserve' -and
+        @(Compare-Object $goodHashes @((Get-FileHash -LiteralPath $goodParts -Algorithm SHA256).Hash)).Count -eq 0) 'The next backup reclaims its interrupted staging file and reuses the exact last verified generation'
+} finally {
+    Remove-Item -LiteralPath $unowned
+}
 $userData=Resolve-Path -LiteralPath $userData -Relative
 $relativeArchive=Join-Path $root 'relative-state.zip'
 $relativeManifest=New-LookBackup $db $relativeArchive
@@ -597,6 +650,26 @@ Copy-Item -LiteralPath (Join-Path $repo 'CatalogIntegrity.ps1') -Destination $cr
 $fixtureScript = Join-Path $crashFixture 'pause.ps1'
 $restorable = (Resolve-Path -LiteralPath $restorable).ProviderPath
 $instrumented = [IO.File]::ReadAllText($restore)
+$restoreCopy = '$databaseStream.CopyTo($file); $file.Flush($true)'
+Assert ($instrumented.Contains($restoreCopy)) 'Restore failure fixture found the production database staging write'
+$diskFullRestore = Join-Path $crashFixture 'disk-full-restore.ps1'
+[IO.File]::WriteAllText($diskFullRestore, $instrumented.Replace($restoreCopy,
+    '$file.WriteByte(0); throw [IO.IOException]::new("Simulated disk full while staging a restore.", -2147024784)'))
+$restoreParts = @($restorable, ($restorable + '.spektrafilm.zip'), ($restorable + '.manifest.json'))
+$restoreHashes = @((Get-FileHash -LiteralPath $restoreParts -Algorithm SHA256).Hash)
+$faultDestination = Join-Path $crashFixture 'disk-full.cocatalogdb'
+$faultData = Join-Path $crashFixture 'disk-full-data'
+$faultArgs = @{BackupDatabase=$restorable; DestinationDatabase=$faultDestination; UserDataRoot=$faultData; Apply=$true}
+$failure = $null
+try { $null = & $diskFullRestore @faultArgs } catch { $failure = $_.Exception.GetBaseException() }
+Assert ($failure -is [IO.IOException] -and $failure.HResult -eq -2147024784) 'A partial restore write propagates the Windows disk-full error'
+Assert (!(Test-Path -LiteralPath $faultDestination) -and !(Test-Path -LiteralPath $faultData) -and
+    @(Get-ChildItem -LiteralPath $crashFixture -File -Force -Filter '.spektra-restore-*.tmp').Count -eq 0) 'Failed restore publishes neither a catalog nor saved looks and removes its staging file'
+Assert (@(Compare-Object $restoreHashes @((Get-FileHash -LiteralPath $restoreParts -Algorithm SHA256).Hash)).Count -eq 0) 'A restore write failure keeps the complete original backup byte-exact'
+$null = & $restore @faultArgs
+Assert ((Get-FileHash -LiteralPath $faultDestination -Algorithm SHA256).Hash -eq $restoreHashes[0] -and
+    @(Get-CatalogLookFiles $faultData (Get-CatalogKey $faultDestination)).Count -gt 0) 'An unmodified restore retries successfully at the same destination'
+
 $afterScope = '[IO.Directory]::Move($staging[$scope], $targets[$scope])'
 $afterCatalog = '[IO.File]::Move($stageCatalog, $destination)'
 Assert ($instrumented.Contains($afterScope) -and $instrumented.Contains($afterCatalog)) 'The interruption fixture found both production publication boundaries'

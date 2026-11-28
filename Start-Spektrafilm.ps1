@@ -210,9 +210,9 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
     $key = (Get-CatalogKey $path).Substring(0, 20)
     $folder = Join-Path (Join-Path $userData 'Catalog backups') $key
     [System.IO.Directory]::CreateDirectory($folder) | Out-Null
-    $tempPath = Join-Path $folder ([Guid]::NewGuid().ToString('N') + '.tmp')
-    $tempLooks = Join-Path $folder ([Guid]::NewGuid().ToString('N') + '.tmp')
-    $tempManifest = Join-Path $folder ([Guid]::NewGuid().ToString('N') + '.tmp')
+    $tempPath = Join-Path $folder ([Guid]::NewGuid().ToString('N') + '.sftmp')
+    $tempLooks = Join-Path $folder ([Guid]::NewGuid().ToString('N') + '.sftmp')
+    $tempManifest = Join-Path $folder ([Guid]::NewGuid().ToString('N') + '.sftmp')
     try {
         $backupLock = [IO.File]::Open((Join-Path $folder '.backup.lock'), [IO.FileMode]::OpenOrCreate,
             [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
@@ -220,6 +220,14 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
         throw "Could not lock this catalog's backup folder. If another launch is making a backup, wait for it to finish. $($_.Exception.Message)"
     }
     try {
+        # The exclusive backup lock makes staging files from earlier runs safe
+        # to reclaim. Leave completed generations and unrelated files alone.
+        foreach ($scratch in Get-ChildItem -LiteralPath $folder -File -Force -Filter '*.sftmp') {
+            if ($scratch.Name -cnotmatch '^[0-9a-f]{32}\.sftmp$' -or
+                ($scratch.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            try { Remove-Item -LiteralPath $scratch.FullName -Force -ErrorAction Stop }
+            catch { Write-Warning "Could not remove interrupted backup staging file $($scratch.Name)." }
+        }
         try {
             $inputDb = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
         } catch [IO.IOException] {
