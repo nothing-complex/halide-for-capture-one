@@ -149,6 +149,20 @@ Check("startup selection parses a fully qualified catalog without requiring disk
 Check("startup selection refuses relative catalogs and other document types",
     ApprovedCatalog.ParseSelection("relative.cocatalogdb") is null
     && ApprovedCatalog.ParseSelection(Path.ChangeExtension(catalog, ".cosessiondb")) is null);
+var additionalCatalog = Path.Combine(scratch, "second", "test.cocatalogdb");
+var additionalJson = JsonSerializer.Serialize(new[] { additionalCatalog });
+var approvedCatalogs = ApprovedCatalog.ParseLaunchPaths(catalog, additionalJson);
+Check("multi-catalog approval binds the exact database and manager directory in each window",
+    approvedCatalogs.SequenceEqual(new[] { catalog, additionalCatalog })
+    && ApprovedCatalog.Match(additionalCatalog, additionalCatalog, approvedCatalogs) == additionalCatalog
+    && ApprovedCatalog.Match(Path.GetDirectoryName(catalog), catalog, approvedCatalogs) == catalog);
+Check("an approved document does not authorize another catalog's manager path",
+    ApprovedCatalog.Match(Path.GetDirectoryName(catalog), additionalCatalog, approvedCatalogs) is null
+    && ApprovedCatalog.Match(additionalCatalog, Path.ChangeExtension(additionalCatalog, ".cosessiondb"), approvedCatalogs) is null);
+Check("invalid and duplicate additional paths preserve only primary approval",
+    ApprovedCatalog.ParseLaunchPaths(catalog, "[").SequenceEqual(new[] { catalog })
+    && ApprovedCatalog.ParseLaunchPaths(catalog, JsonSerializer.Serialize(new[] { catalog.ToUpperInvariant() })).SequenceEqual(new[] { catalog })
+    && ApprovedCatalog.ParseLaunchPaths(null, additionalJson).Length == 0);
 var looseFixtureRoot = Directory.CreateDirectory(Path.Combine(scratch, "loose-fixture-approval")).FullName;
 var looseFixtureCatalog = Path.Combine(looseFixtureRoot, "Host Smoke.cocatalogdb");
 var looseFixtureMarker = Path.Combine(looseFixtureRoot, "disposable-catalog.marker");

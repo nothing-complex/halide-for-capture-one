@@ -1,18 +1,48 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Text.Json;
 
 internal static class ApprovedCatalog
 {
-    internal static string? SelectedDatabase { get; } =
-        ParseSelection(Environment.GetEnvironmentVariable("SPEKTRAFILM_CATALOG"));
+    private static readonly string[] LaunchPaths = ParseLaunchPaths(Environment.GetEnvironmentVariable("SPEKTRAFILM_CATALOG"),
+        Environment.GetEnvironmentVariable("SPEKTRAFILM_ADDITIONAL_CATALOGS"));
 
-    internal static bool HasSelection => SelectedDatabase is not null;
+    internal static bool HasSelection => LaunchPaths.Length > 0;
 
-    private static readonly string? SelectedDirectory = SelectedDatabase is { } selected ? Path.GetDirectoryName(selected) : null;
+    internal static string? Match(string? activePath, string? documentPath) => Match(activePath, documentPath, LaunchPaths);
 
     internal static bool IsApproved(string? activePath, string? documentPath) =>
-        SelectedDatabase is not null && PathMatches(documentPath, SelectedDatabase)
-        && (PathMatches(activePath, SelectedDatabase) || PathMatches(activePath, SelectedDirectory));
+        Match(activePath, documentPath) is not null;
+
+    internal static string? Match(string? activePath, string? documentPath, IReadOnlyList<string> launchPaths)
+    {
+        foreach (var path in launchPaths)
+            if (PathMatches(documentPath, path)
+                && (PathMatches(activePath, path) || PathMatches(activePath, Path.GetDirectoryName(path))))
+                return path;
+        return null;
+    }
+
+    internal static string[] ParseLaunchPaths(string? primary, string? additional)
+    {
+        if (ParseSelection(primary) is not { } first) return Array.Empty<string>();
+        if (string.IsNullOrEmpty(additional) || additional.Length > 16384) return [first];
+        try
+        {
+            var paths = JsonSerializer.Deserialize<string[]>(additional);
+            if (paths is null) return [first];
+            var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { first };
+            var approved = new List<string> { first };
+            foreach (var path in paths)
+            {
+                if (ParseSelection(path) is not { } catalog || !known.Add(catalog)) return [first];
+                approved.Add(catalog);
+            }
+            return approved.ToArray();
+        }
+        catch (JsonException) { return [first]; }
+    }
 
     internal static bool IsLooseSaveFixture(string? requested, string catalog, string dataRoot)
     {

@@ -39,7 +39,7 @@ internal static class SpektraFilmTool
     private static string? ChooseBatchFolder(OpenFolderDialog picker, Window? owner) =>
         (owner is { IsVisible: true } ? picker.ShowDialog(owner) : picker.ShowDialog()) == true ? picker.FolderName : null;
 
-    public static HostedTool Create(System.Windows.Forms.Form window, IMessageBusProvider bus, ICaptureOneDocument document)
+    public static HostedTool Create(System.Windows.Forms.Form window, IMessageBusProvider bus, ICaptureOneDocument document, string catalog)
     {
         // The base class loads BAML from CaptureOne.dll, so use the host's empty tool.
         var tool = new DummyInspectorTool(bus);
@@ -52,7 +52,7 @@ internal static class SpektraFilmTool
             var initialize = toolType.GetMethod("Initialize", InstanceNonPublic, null,
                 new[] { typeof(UserControl), typeof(IInspectorToolContentViewModel), typeof(InspectorToolHeaderViewModel) }, null)
                 ?? throw new MissingMethodException(toolType.FullName, "Initialize");
-            hosted = new HostedTool(window, tool, document);
+            hosted = new HostedTool(window, tool, document, catalog);
             var header = hosted.CreateDockedHeader(registration);
             tool.SetProperties(new Dictionary<string, object>());
             initialize.Invoke(tool, new object[] { hosted.DockedContent, EmptyInspectorToolContentViewModel.Instance, header });
@@ -89,11 +89,11 @@ internal static class SpektraFilmTool
         private bool workspaceLayoutReady;
         private bool disposed;
 
-        internal HostedTool(System.Windows.Forms.Form mainWindow, InspectorToolWpf tool, ICaptureOneDocument document)
+        internal HostedTool(System.Windows.Forms.Form mainWindow, InspectorToolWpf tool, ICaptureOneDocument document, string catalog)
         {
             this.mainWindow = mainWindow;
             Tool = tool;
-            panel = new LookPanel(mainWindow, document);
+            panel = new LookPanel(mainWindow, document, catalog);
             Holder = new ContentControl { Content = panel, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             DockedContent = new UserControl { Content = Holder };
             if (PanelPreferences.Current.Floating is { IsValid: true } saved)
@@ -526,7 +526,7 @@ internal static class SpektraFilmTool
         private bool settingValues;
         private bool disposed;
 
-        internal LookPanel(object window, ICaptureOneDocument document)
+        internal LookPanel(object window, ICaptureOneDocument document, string catalog)
         {
             this.window = window;
             this.document = document;
@@ -541,7 +541,6 @@ internal static class SpektraFilmTool
                     StartupHook.Log("Spektrafilm Undo could not update the saved look: " + error);
             };
             selections = (ISelectedCollectionsProvider)document;
-            var catalog = ApprovedCatalog.SelectedDatabase ?? throw new InvalidOperationException("No catalog selected for Spektrafilm.");
             var dataRoot = PanelPreferences.UserDataDirectory();
             var root = Path.Combine(dataRoot, "Variant looks");
             var looseFixture = ApprovedCatalog.IsLooseSaveFixture(

@@ -15,7 +15,8 @@ if($errors.Count){throw 'Launcher syntax failed.'}
 . (Join-Path $repo 'CatalogIntegrity.ps1')
 foreach($name in @('Test-CatalogLookState','New-LookBackup','Save-CatalogBackup',
         'Read-LookRecoveryManifest','Find-CatalogLookBackup','Test-CurrentBackupLookState','Restore-DiscoveredCatalogLooks',
-        'Prepare-SpektrafilmCatalog','Get-CatalogPath','Test-NetworkCatalogPath','Invoke-NetworkCatalogPathProbe')) {
+        'Prepare-SpektrafilmCatalog','Get-CatalogPath','Test-NetworkCatalogPath','Invoke-NetworkCatalogPathProbe',
+        'Resolve-LaunchCatalogPath','New-CatalogLaunchPlan')) {
     $definition=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
     . ([scriptblock]::Create($definition.Extent.Text))
 }
@@ -165,6 +166,44 @@ try {
         @(Compare-Object $goodHashes @((Get-FileHash -LiteralPath $goodParts -Algorithm SHA256).Hash)).Count -eq 0) 'The next backup reclaims its interrupted staging file and reuses the exact last verified generation'
 } finally {
     Remove-Item -LiteralPath $unowned
+}
+
+$originalDataRoot = $userData
+$userData = Join-Path $root 'group-data'
+try {
+    $groupPaths = @(foreach ($label in 'A','B') {
+        $directory = Join-Path $root $label
+        [void][IO.Directory]::CreateDirectory($directory)
+        $file = Join-Path $directory 'same.cocatalogdb'
+        [IO.File]::Copy($db, $file)
+        $file
+    })
+    $firstPath, $secondPath = $groupPaths
+    $firstKey = Get-CatalogKey $firstPath
+    $secondKey = Get-CatalogKey $secondPath
+    $firstLook = Join-Path (Join-Path (Join-Path $userData 'Variant looks') $firstKey) (Split-Path -Leaf $look)
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $firstLook))
+    [IO.File]::Copy($look, $firstLook)
+    $launch = New-CatalogLaunchPlan $firstPath @($secondPath) (Join-Path $repo 'Restore-SpektrafilmCatalog.ps1')
+    $scopes = ConvertFrom-Json -InputObject $launch.AdditionalJson
+    $scopes = @($scopes)
+    Assert ($launch.Primary -eq $firstPath -and $scopes.Count -eq 1 -and $scopes[0] -eq $secondPath -and
+        $launch.Backups.Count -eq 2) 'Grouped launch produces a verified backup and exact path for each approved catalog'
+    $firstManifest = Read-LookRecoveryManifest ($launch.Backups[0] + '.manifest.json')
+    $secondManifest = Read-LookRecoveryManifest ($launch.Backups[1] + '.manifest.json')
+    Assert ($firstManifest.catalogKey -eq $firstKey -and $secondManifest.catalogKey -eq $secondKey -and
+        $firstManifest.catalogSha256 -eq $secondManifest.catalogSha256 -and @($firstManifest.files).Count -eq 1 -and
+        @($secondManifest.files).Count -eq 0 -and !(Test-CatalogLookState $secondKey)) 'Byte-identical grouped catalogs keep separate backed-up look state'
+    $alias = Join-Path (Split-Path -Parent $secondPath) 'alias.cocatalogdb'
+    [void](New-Item -ItemType HardLink -Path $alias -Target $firstPath)
+    foreach ($duplicate in @($firstPath, $alias)) {
+        $failure = $null
+        try { $null = New-CatalogLaunchPlan $firstPath @($duplicate) (Join-Path $repo 'Restore-SpektrafilmCatalog.ps1') }
+        catch { $failure = $_.Exception.Message }
+        Assert ($failure -like '*same database was selected*') 'The launch refuses the existing database again by path or physical file alias'
+    }
+} finally {
+    $userData = $originalDataRoot
 }
 $userData=Resolve-Path -LiteralPath $userData -Relative
 $relativeArchive=Join-Path $root 'relative-state.zip'

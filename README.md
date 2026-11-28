@@ -19,6 +19,18 @@ Capture One provides older installers in your account when your license supports
 
 For portable use, run **Start Spektrafilm for Capture One.cmd** from the extracted folder and choose a catalog. Use that launcher or the desktop shortcut when you want to open Capture One with Spektrafilm.
 
+### Try the multi-catalog preview
+
+List the catalogs you want to use when you launch from PowerShell. Spektrafilm verifies a separate catalog and saved-look backup for each listed file before Capture One opens.
+
+```powershell
+.\Start-Spektrafilm.ps1 -CatalogPath 'D:\Catalogs\A.cocatalogdb' -AdditionalCatalogPath 'D:\Catalogs\B.cocatalogdb'
+```
+
+Enable **Open in new window** in Capture One’s General preferences, then use **File → Open** for the additional catalog. Spektrafilm follows the active approved window and keeps its looks and export jobs keyed to that catalog. Grouped launches keep copied catalogs’ saved looks independent. To move looks between catalogs, run the saved-look restore for the intended destination separately. [Capture One’s guide to opening multiple catalogs](https://support.captureone.com/hc/en-us/articles/360002649858-How-do-I-open-more-than-one-Catalog-or-Session-at-a-time)
+
+Closing one window while two exact copies of a catalog are open remains under audit.
+
 To update, close Capture One and run the new release's installer. The installer updates the existing installation in place, replaces its desktop shortcut, and retains saved looks and the optional Python environment. To verify the download, use `Get-FileHash -Algorithm SHA256` on the ZIP and compare the result with the `.sha256` file on the release page.
 
 Updates also preserve custom files inside bundled folders. If a new package conflicts with a customized file or folder, its previous contents are retained under **Recovered files** inside the installation. The installer prints that location. New packages carry build and file manifests; mismatched runtime files are rejected before installation or launch.

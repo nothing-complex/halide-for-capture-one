@@ -185,7 +185,7 @@ internal static class StartupHook
             var manager = HostDocumentAccess.Current();
             ObserveManager(manager);
             var document = manager?.ActiveDocument();
-            if (document is null || !ApprovedCatalog.IsApproved(manager?.ActivePath(), document.Path))
+            if (document is null || ApprovedCatalog.Match(manager?.ActivePath(), document.Path) is not { } approved)
             {
                 EnsureRecoveryWatchdog();
                 if (window is { IsDisposed: true } or { Disposing: true })
@@ -218,9 +218,15 @@ internal static class StartupHook
             }
 
             EnsureRecoveryWatchdog();
+            if (hostedTool is { } previous && !ReferenceEquals(previous.Document, document) && !previous.ProtectPendingLooks())
+            {
+                LaunchHealth.Report(LaunchPhase.WaitingForPalette, ExportBridgeState.Detached);
+                LogState("Spektrafilm will keep the previous catalog’s pending edits until they can be saved.");
+                return;
+            }
             var keepAcceptedExport = ReferenceEquals(form, window) && ReferenceEquals(hostedTool?.Document, document);
             RetireAttachment(saveWorkspace: false, keepAcceptedExport);
-            Attach(form, palette, document);
+            Attach(form, palette, document, approved);
             hostedTool?.ReportLaunchHealth();
         }
         catch (Exception error)
@@ -239,7 +245,7 @@ internal static class StartupHook
     }
 
     private static void Attach(Forms.Form form, InspectorPaletteViewModel palette, ICaptureOneDocument document,
-        bool reveal = false)
+        string catalog, bool reveal = false)
     {
         var bus = MessageBusProvider.DefaultInstance;
         var priorSelection = palette.Current;
@@ -263,7 +269,7 @@ internal static class StartupHook
         SpektraFilmTool.HostedTool? hosted = null;
         try
         {
-            hosted = SpektraFilmTool.Create(form, bus, document);
+            hosted = SpektraFilmTool.Create(form, bus, document, catalog);
             hosted.BindWorkspaceLayout(manager);
             // The menu-level AddTool helper also emits a tour event and expects
             // a factory-registered caption. Add the hosted control to its area.
@@ -334,7 +340,7 @@ internal static class StartupHook
             var manager = HostDocumentAccess.Current();
             var document = manager?.ActiveDocument();
             if (document is null || !ReferenceEquals(document, hosted.Document)
-                || !ApprovedCatalog.IsApproved(manager?.ActivePath(), document.Path)
+                || ApprovedCatalog.Match(manager?.ActivePath(), document.Path) is not { } approved
                 || !ReferenceEquals(HostDocumentAccess.Palette(form), palette))
                 return;
             if (tab is { } visible && palette.Tabs.Contains(visible) && visible.AllTools.Contains(hosted.Tool))
@@ -350,7 +356,7 @@ internal static class StartupHook
             // The native Remove command disposes its inspector control. Reuse
             // the workspace attachment path to give the saved look a new tab.
             RetireAttachment(saveWorkspace: false, keepAcceptedExport: true);
-            Attach(form, palette, document, reveal: true);
+            Attach(form, palette, document, approved, reveal: true);
             hostedTool?.ReportLaunchHealth();
         }
         catch (Exception error)

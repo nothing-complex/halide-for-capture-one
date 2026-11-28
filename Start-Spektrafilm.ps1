@@ -9,7 +9,8 @@ param(
     [switch] $Shortcut,
     [string] $UserDataDirectory,
     [switch] $SkipCatalogLookRecovery,
-    [switch] $RecoverUpdatedCatalogLooks
+    [switch] $RecoverUpdatedCatalogLooks,
+    [string[]] $AdditionalCatalogPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -477,6 +478,37 @@ function Prepare-SpektrafilmCatalog([string] $path, [string] $restoreScript, [sw
     return $backup
 }
 
+function Resolve-LaunchCatalogPath([string] $path) {
+    $candidate = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
+    if (Test-NetworkCatalogPath $candidate) { Invoke-NetworkCatalogPathProbe $candidate }
+    else { Get-CatalogPath $path }
+}
+
+function New-CatalogLaunchPlan([string] $primary, [string[]] $additional, [string] $restoreScript,
+    [switch] $SkipRecovery, [switch] $AcceptUpdated, [switch] $AskAboutUpdated) {
+    $paths = @(Resolve-LaunchCatalogPath $primary; foreach ($extra in $additional) { Resolve-LaunchCatalogPath $extra })
+    $multiple = $paths.Count -gt 1
+    $extraJson = $null
+    if ($multiple) {
+        if ($AcceptUpdated) { throw 'Recover updated saved looks in a separate single-catalog launch.' }
+        $extraJson = ConvertTo-Json -InputObject ([string[]]$paths[1..($paths.Count - 1)]) -Compress
+        if ($extraJson.Length -gt 16384) { throw 'The additional catalog paths are too long for one launch.' }
+        $identities = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($path in $paths) {
+            Confirm-CatalogIsIdle $path
+            if (!$identities.Add((Get-CatalogStorageIdentity $path))) {
+                throw 'Select separate catalog files. The same database was selected more than once.'
+            }
+        }
+    }
+    # Exact copies can share native document and variant IDs. Keep the stored
+    # looks scoped to each path when the user approves a group of catalogs.
+    $options = @{SkipRecovery=($SkipRecovery -or $multiple); AcceptUpdated=$AcceptUpdated; AskAboutUpdated=$AskAboutUpdated}
+    $backups = @(foreach ($path in $paths) { Prepare-SpektrafilmCatalog $path $restoreScript @options })
+    foreach ($path in $paths) { Confirm-CatalogIsIdle $path }
+    [pscustomobject]@{Primary=$paths[0]; AdditionalJson=$extraJson; Backups=$backups}
+}
+
 function Confirm-VulkanRenderer([string] $renderer) {
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = $renderer
@@ -578,13 +610,10 @@ try {
     if (!$CatalogPath) { $CatalogPath = Select-ExistingFile 'Choose an existing Capture One catalog database' 'Capture One catalog database|*.cocatalogdb' }
     if (!$CatalogPath) { return }
     if ($UserDataDirectory) { $userData = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UserDataDirectory) }
-    $catalogCandidate = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CatalogPath)
-    $database = if (Test-NetworkCatalogPath $catalogCandidate) { Invoke-NetworkCatalogPathProbe $catalogCandidate }
-        else { Get-CatalogPath $CatalogPath }
     $restoreScript = Join-Path $PSScriptRoot 'Restore-SpektrafilmCatalog.ps1'
     $recoveryOptions = @{SkipRecovery=$SkipCatalogLookRecovery; AcceptUpdated=$RecoverUpdatedCatalogLooks; AskAboutUpdated=$Shortcut}
-    $backup = Prepare-SpektrafilmCatalog $database $restoreScript @recoveryOptions
-    Confirm-CatalogIsIdle $database
+    $plan = New-CatalogLaunchPlan $CatalogPath $AdditionalCatalogPath $restoreScript @recoveryOptions
+    $database = $plan.Primary
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = $app
     # Windows file paths cannot contain double quotes and this is always a file, not a trailing directory path.
@@ -599,6 +628,7 @@ try {
     $start.EnvironmentVariables['DOTNET_STARTUP_HOOKS'] = $hook
     $start.EnvironmentVariables['SPEKTRAFILM_ROOT'] = $PSScriptRoot
     $start.EnvironmentVariables['SPEKTRAFILM_CATALOG'] = $database
+    if ($plan.AdditionalJson) { $start.EnvironmentVariables['SPEKTRAFILM_ADDITIONAL_CATALOGS'] = $plan.AdditionalJson }
     $start.EnvironmentVariables['SPEKTRAFILM_DATA_ROOT'] = $userData
     $start.EnvironmentVariables['SPEKTRAFILM_PANEL_LOG'] = Join-Path $userData 'panel.log'
     $launchId = [Guid]::NewGuid().ToString('N')
@@ -617,7 +647,8 @@ try {
     } catch { Write-Warning "Could not read the pending upgrade. Previous installations are retained. $($_.Exception.Message)" }
     $process = [Diagnostics.Process]::Start($start)
     try {
-        Write-Output "Started Capture One ($($process.Id)). Catalog backup: $backup"
+        Write-Output "Started Capture One ($($process.Id)). Catalog backup: $($plan.Backups[0])"
+        foreach ($extraBackup in @($plan.Backups | Select-Object -Skip 1)) { Write-Output "Additional catalog backup: $extraBackup" }
         Write-Output "Launch status file: $launchStatus"
         if ($WaitForPanel -or $upgrade) {
             try {

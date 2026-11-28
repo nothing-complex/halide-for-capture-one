@@ -207,11 +207,36 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Spektrafilm
 {
     public static class CatalogIntegrity
     {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct CatalogFileInformation
+        {
+            internal uint Attributes;
+            internal System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+            internal uint VolumeSerial, SizeHigh, SizeLow, LinkCount, IndexHigh, IndexLow;
+        }
+
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(SafeFileHandle file, out CatalogFileInformation information);
+
+        public static string StorageIdentity(string path)
+        {
+            using (var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                CatalogFileInformation information;
+                if (!GetFileInformationByHandle(file.SafeFileHandle, out information) ||
+                    (information.IndexHigh == 0 && information.IndexLow == 0))
+                    throw new IOException("Could not identify the catalog file for a multi-catalog launch.");
+                return String.Format("{0:X8}:{1:X8}{2:X8}", information.VolumeSerial, information.IndexHigh, information.IndexLow);
+            }
+        }
+
         private const string Sqlite = "winsqlite3.dll";
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int Result(IntPtr unused, int count, IntPtr values, IntPtr names);
@@ -397,6 +422,11 @@ namespace Spektrafilm
 function Confirm-CatalogIntegrity([string] $path) {
     Initialize-CatalogIntegrity
     [Spektrafilm.CatalogIntegrity]::Verify($path)
+}
+
+function Get-CatalogStorageIdentity([string] $path) {
+    Initialize-CatalogIntegrity
+    [Spektrafilm.CatalogIntegrity]::StorageIdentity($path)
 }
 
 function Confirm-RelatedCatalogs([string] $backup, [string] $destination, [Guid[]] $variants, [object[]] $proofs,

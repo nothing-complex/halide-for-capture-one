@@ -15,6 +15,7 @@ param(
     [switch] $NativeLookClipboard,
     [switch] $NativeAdjustmentClipboardModel,
     [switch] $ConcurrentCatalogs,
+    [switch] $ApprovedConcurrentCatalogs,
     [switch] $ViewerInactiveRetention,
     [switch] $SessionIsolation,
     [switch] $ViewerLayouts,
@@ -406,6 +407,12 @@ if ($ViewerInactiveRetention) {
     if ($SessionIsolation -or $DevelopmentLeaseFixtureDirectory) { throw 'Run inactive Viewer retention as its own concurrent catalog fixture.' }
     $ConcurrentCatalogs=$true
 }
+if ($ApprovedConcurrentCatalogs) {
+    if ($SessionIsolation -or $ViewerInactiveRetention -or $DevelopmentLeaseFixtureDirectory) {
+        throw 'Run both approved catalogs as a separate concurrent fixture.'
+    }
+    $ConcurrentCatalogs=$true
+}
 if ($ConcurrentCatalogs) {
     if (!$NativeSettingsConfig -or $CatalogIsolation -or $ViewerLayouts -or $DurableSliderEdits -or $ColorMatrix -or $ViewerChurn -or $MetadataFixtureRoot -or $CheckOrdinaryLaunch) {
         throw 'The concurrent catalog fixture controls both disposable catalogs in one licensed launch.'
@@ -454,10 +461,14 @@ $parseErrors=$null
 $launcher=[Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'Start-Spektrafilm.ps1'), [ref]$tokens, [ref]$parseErrors)
 if($parseErrors.Count){throw 'Launcher syntax failed.'}
 $launcherHelpers = @('Read-SpektrafilmLaunchStatus','Wait-SpektrafilmPanel')
-if ($DiscoverSavedLooks -or $NativeVariantLineage) {
+if ($DiscoverSavedLooks -or $NativeVariantLineage -or $ApprovedConcurrentCatalogs) {
     . (Join-Path $root 'CatalogIntegrity.ps1')
     $launcherHelpers += @('Confirm-CatalogIsIdle','Test-CatalogLookState','New-LookBackup','Save-CatalogBackup',
         'Read-LookRecoveryManifest','Find-CatalogLookBackup','Test-CurrentBackupLookState','Restore-DiscoveredCatalogLooks','Prepare-SpektrafilmCatalog')
+}
+if ($ApprovedConcurrentCatalogs) {
+    $launcherHelpers += @('Get-CatalogPath','Test-NetworkCatalogPath','Invoke-NetworkCatalogPathProbe',
+        'Resolve-LaunchCatalogPath','New-CatalogLaunchPlan')
 }
 foreach($name in $launcherHelpers){
     $definition=$launcher.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
@@ -883,6 +894,17 @@ if ($SavedLooksBackup) {
     if ((Get-FileHash -LiteralPath $catalog).Hash -ne $sourceHash) { throw 'The saved-look restore wrote to the copied catalog.' }
 }
 if($ConcurrentCatalogs){$catalog=$fixtureCatalogs[0]}
+$approvedCatalogPlan=$null
+if ($ApprovedConcurrentCatalogs) {
+    $userData=$folder
+    $appName='Spektrafilm concurrent catalog fixture'
+    $approvedCatalogPlan=New-CatalogLaunchPlan $fixtureCatalogs[0] @($fixtureCatalogs[1]) (Join-Path $root 'Restore-SpektrafilmCatalog.ps1')
+    if ($approvedCatalogPlan.Backups.Count -ne 2 -or @($approvedCatalogPlan.Backups |
+        Where-Object {(Get-FileHash -LiteralPath $_).Hash -eq $sourceHash}).Count -ne 2) {
+        throw 'Both approved disposable catalog backups must verify before launch.'
+    }
+    $approvedCatalogPlan | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $folder 'approved-launch-plan.json')
+}
 $sessionDatabase=$null
 if($SessionIsolation){
     $sessionFolder=Join-Path $folder 'Session'
@@ -938,7 +960,7 @@ if (!$OrdinaryLaunchOnly) {
     Copy-Item -LiteralPath $TestHookPath -Destination $testHook
 }
 $names=@(
-    'DOTNET_STARTUP_HOOKS','SPEKTRAFILM_ROOT','SPEKTRAFILM_CATALOG','SPEKTRAFILM_DATA_ROOT',
+    'DOTNET_STARTUP_HOOKS','SPEKTRAFILM_ROOT','SPEKTRAFILM_CATALOG','SPEKTRAFILM_ADDITIONAL_CATALOGS','SPEKTRAFILM_DATA_ROOT',
     'SPEKTRAFILM_PANEL_LOG','SPEKTRAFILM_HOST_SMOKE','SPEKTRAFILM_LAUNCH_ID','SPEKTRAFILM_HOST_SMOKE_COLOR_MATRIX',
     'SPEKTRAFILM_HOST_VIEWER_STRESS','SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS','SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE','SPEKTRAFILM_HOST_PANEL_INVENTORY','SPEKTRAFILM_EXPECTED_CONTROL_INVENTORY',
     'SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT','SPEKTRAFILM_HOST_MOVED_LOOK_BACKUP',
@@ -1007,6 +1029,7 @@ try {
     $env:SPEKTRAFILM_HOST_NATIVE_LIFETIME=if($NativeLifetimeCycles){[string]$NativeLifetimeCycles}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_VIEWER_BASELINE=if($ViewerNativeBaseline){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_OTHER_CATALOG=if($ConcurrentCatalogs){$fixtureCatalogs[1]}else{$null}
+    $env:SPEKTRAFILM_ADDITIONAL_CATALOGS=if($ApprovedConcurrentCatalogs){$approvedCatalogPlan.AdditionalJson}else{$null}
     $env:SPEKTRAFILM_HOST_INACTIVE_VIEWER=if($ViewerInactiveRetention){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_SESSION=$sessionDatabase
     $env:SPEKTRAFILM_HOST_CALIBRATION=$fixtureChart
@@ -1035,7 +1058,7 @@ try {
                 $ready=Wait-SpektrafilmPanel $process $status $env:SPEKTRAFILM_LAUNCH_ID 90
                 $ready | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $folder ($phase+'.ready.json'))
             }
-            $deadline=[DateTime]::UtcNow.AddMinutes($(if($ViewerTelemetrySeconds){$ViewerTelemetrySeconds / 60 + 4}elseif($ViewerChurn -or $NativeLifetimeCycles -or $ViewerDuringDurableEdits){10}elseif($NativeDevelopmentDeadline){6}else{4}))
+            $deadline=[DateTime]::UtcNow.AddMinutes($(if($ViewerTelemetrySeconds){$ViewerTelemetrySeconds / 60 + 4}elseif($ViewerChurn -or $NativeLifetimeCycles -or $ViewerDuringDurableEdits){10}elseif($NativeDevelopmentDeadline){6}elseif($ApprovedConcurrentCatalogs){1}else{4}))
             $result=Join-Path $folder ($phase+'.passed')
             $failure=Join-Path $folder 'failed.txt'
             while(!(Test-Path -LiteralPath $result)){

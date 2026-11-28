@@ -57,6 +57,7 @@ public static partial class StartupHook
         var settings = settingsType.GetProperty("Default", Flags)!.GetValue(null)!;
         var allowMultiple = settingsType.GetProperty("MultipleSessions", Flags)!;
         var previous = allowMultiple.GetValue(settings);
+        var approvedGroup = false;
         try
         {
             allowMultiple.SetValue(settings, true);
@@ -69,6 +70,12 @@ public static partial class StartupHook
             var secondWindow = MainForm(catalogB)!;
             Check(OpenDocuments().Length >= 2 && Matches(catalogA, firstPath) && !ReferenceEquals(secondWindow, firstWindow),
                 "the licensed process contains two actual catalogs with separate native windows");
+            if (File.Exists(Path.Combine(folder, "approved-launch-plan.json")))
+            {
+                await VerifyApprovedCatalogs(catalogB, secondWindow);
+                approvedGroup = true;
+                return;
+            }
             for (var iteration = 0; iteration < 3; iteration++)
             {
                 if (iteration == 1 && Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_DEVELOPMENT_LEASE") == "1")
@@ -179,11 +186,84 @@ public static partial class StartupHook
                     Call(manager, "CloseDocument", secondPath);
             }
             finally { allowMultiple.SetValue(settings, previous); }
+            if (approvedGroup)
+                File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} approved concurrent catalog assertions");
         }
         await WaitFor(() => !OpenDocuments().Any(document => Matches(document, secondPath)) && ReferenceEquals(Active(), catalogA),
             "Closing the second catalog did not leave the first actual document active.");
         Check(File.ReadAllBytes(lookPath).SequenceEqual(savedA), "closing a different native catalog preserves the approved saved look");
         File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} concurrent native catalog assertions");
+
+        async Task VerifyApprovedCatalogs(object catalogB, Forms.Form secondWindow)
+        {
+            var exportField = hook.GetField("exportHook", Flags)!;
+            var oldWorker = Field(spatial, "renderer") is { } worker ? Field(worker, "process") as Process : null;
+            using var originalWorker = oldWorker is { HasExited: false } ? Process.GetProcessById(oldWorker.Id) : null;
+            Check(originalWorker is not null, "the first catalog has a live renderer to retire");
+
+            var panelB = await Activate(catalogB, secondWindow);
+            Check(Equals(Prop(panelB, "DisplayedVariant"), variant) && ReadExposure(panelB) == 0,
+                "the approved second catalog opens the same native variant UUID with its own default look");
+            var firstExportScope = ExportScope(panel);
+            var secondExportScope = ExportScope(panelB);
+            var storeB = Field(panelB, "looks")!;
+            var pathB = (string)Call(storeB, "GetPath", variant)!;
+            Check(!string.Equals(pathB, lookPath, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(firstExportScope, secondExportScope, StringComparison.OrdinalIgnoreCase),
+                "identical native IDs select separate saved-look and export journal folders");
+            await WaitFor(() => Field(hosted, "disposed") is true && originalWorker!.HasExited && Prop(viewer, "HasPainted") is false,
+                "Catalog A left a live render or attachment after B took ownership.");
+            Check(Field(panel, "disposed") is true, "closing the inactive integration releases its native subscriptions and worker");
+
+            var exposureB = Field(panelB, "exposure")!;
+            exposureB.GetType().GetProperty("Value", Flags)!.SetValue(exposureB, -.75);
+            await WaitFor(() => File.Exists(pathB) && Painted(panelB), "The second catalog did not paint and persist its edited look.");
+            var savedB = File.ReadAllBytes(pathB);
+            Check(ReadExposure(panelB) == -.75 && !savedB.SequenceEqual(savedA)
+                && File.ReadAllBytes(lookPath).SequenceEqual(savedA), "editing the second window commits its look without changing the first");
+
+            var activeA = await Activate(catalogA, (Forms.Form)firstWindow);
+            await WaitFor(() => Painted(activeA), "The first catalog did not repaint its saved look.");
+            Check(ReadExposure(activeA) == 1.25 && ReferenceEquals(Field(exportField.GetValue(null)!, "document"), catalogA)
+                && ExportScope(activeA) == firstExportScope, "returning to the first catalog restores its exact look and export route");
+            var activeB = await Activate(catalogB, secondWindow);
+            await WaitFor(() => Painted(activeB), "The second catalog did not repaint its saved look.");
+            Check(ReadExposure(activeB) == -.75 && ReferenceEquals(Field(exportField.GetValue(null)!, "document"), catalogB)
+                && ExportScope(activeB) == secondExportScope, "returning to the second catalog restores its exact look and export route");
+
+            File.WriteAllText(Path.Combine(folder, "approved-catalogs-result.json"), JsonSerializer.Serialize(new
+            {
+                variant, firstExposure = 1.25, secondExposure = -.75,
+                firstLook = Path.GetRelativePath(folder, lookPath), secondLook = Path.GetRelativePath(folder, pathB),
+                firstExport = Path.GetRelativePath(folder, firstExportScope), secondExport = Path.GetRelativePath(folder, secondExportScope),
+            }, new JsonSerializerOptions { WriteIndented = true }));
+            await Activate(catalogA, (Forms.Form)firstWindow);
+            secondWindow.Close();
+            await WaitFor(() => !OpenDocuments().Any(document => Matches(document, secondPath)), "The inactive approved catalog did not close.");
+            Check(File.ReadAllBytes(lookPath).SequenceEqual(savedA) && File.ReadAllBytes(pathB).SequenceEqual(savedB),
+                "closing one approved catalog preserves both durable edits");
+
+            async Task<object> Activate(object catalog, Forms.Form form)
+            {
+                if (!form.Visible) form.Show();
+                form.BringToFront();
+                form.Activate();
+                _ = Call(manager, "SetActiveDocument", catalog);
+                object? currentPanel = null;
+                await WaitFor(() => ReferenceEquals(Active(), catalog) && hookField.GetValue(null) is { } current
+                    && ReferenceEquals(Prop(current, "Document"), catalog)
+                    && (currentPanel = Field(current, "panel")) is not null
+                    && Prop(currentPanel, "StocksReady") is true && Equals(Prop(currentPanel, "DisplayedVariant"), variant)
+                    && Prop(currentPanel, "ExportBridgeStatus")?.ToString() == "Connected",
+                    "The requested approved window did not attach an independent panel.");
+                return currentPanel!;
+            }
+
+            static double ReadExposure(object lookPanel) => (double)Prop(Field(lookPanel, "exposure")!, "Value")!;
+            static bool Painted(object lookPanel) => Prop(Field(Field(lookPanel, "opticalPreview")!, "viewer")!, "HasPainted") is true;
+            static string ExportScope(object lookPanel) => (string)Prop(
+                Field(Field(lookPanel, "opticalPreview")!, "exportJobs")!, "BatchPath")!;
+        }
 
         async Task VerifyInactiveViewer(object catalogB, Forms.Form secondWindow)
         {
