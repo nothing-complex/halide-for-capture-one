@@ -11,6 +11,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
@@ -47,9 +49,17 @@ public static partial class StartupHook
         picker.SelectedItem = picker.ItemsSource.Cast<object>().Single(item => Prop(item, "Id") is "2048");
         enabled.IsChecked = true;
         value.SetValue(exposure, 1.25);
-        await WaitFor(() => Prop(viewer, "HasPainted") is true, "A did not paint its first settled frame.");
+        await WaitFor(() => Prop(viewer, "HasPainted") is true && Field(spatial, "frameCurrent") is true
+            && Field(spatial, "pending") is null, "A did not paint its first settled frame.");
         var lookPath = (string)Call(store, "GetPath", variant)!;
         var savedA = File.ReadAllBytes(lookPath);
+        var approvedGroup = File.Exists(Path.Combine(folder, "approved-launch-plan.json"));
+        // Opening the second native window can retire A before OpenDocument returns.
+        var firstWorker = approvedGroup && Field(spatial, "renderer") is { } firstRenderer
+            ? Field(firstRenderer, "process") as Process : null;
+        using var originalWorker = firstWorker is { HasExited: false } ? Process.GetProcessById(firstWorker.Id) : null;
+        if (approvedGroup)
+            Check(originalWorker is not null, "the first catalog has a live renderer before native open changes focus");
         var hookField = hook.GetField("hostedTool", Flags)!;
         var creation = firstWindow.GetType().Assembly.GetType("P1.C1.Components.Document.DocumentCreationHelper", true)!;
         var open = creation.GetMethod("OpenDocument", Flags)!;
@@ -57,7 +67,7 @@ public static partial class StartupHook
         var settings = settingsType.GetProperty("Default", Flags)!.GetValue(null)!;
         var allowMultiple = settingsType.GetProperty("MultipleSessions", Flags)!;
         var previous = allowMultiple.GetValue(settings);
-        var approvedGroup = false;
+        var approvedVerified = false;
         try
         {
             allowMultiple.SetValue(settings, true);
@@ -70,10 +80,10 @@ public static partial class StartupHook
             var secondWindow = MainForm(catalogB)!;
             Check(OpenDocuments().Length >= 2 && Matches(catalogA, firstPath) && !ReferenceEquals(secondWindow, firstWindow),
                 "the licensed process contains two actual catalogs with separate native windows");
-            if (File.Exists(Path.Combine(folder, "approved-launch-plan.json")))
+            if (approvedGroup)
             {
                 await VerifyApprovedCatalogs(catalogB, secondWindow);
-                approvedGroup = true;
+                approvedVerified = true;
                 return;
             }
             for (var iteration = 0; iteration < 3; iteration++)
@@ -182,11 +192,12 @@ public static partial class StartupHook
         {
             try
             {
-                if (!measureInactiveViewer && OpenDocuments().Any(document => Matches(document, secondPath)))
+                // The approved-window export fixture ends in-session. Its runner owns process cleanup.
+                if (!approvedGroup && !measureInactiveViewer && OpenDocuments().Any(document => Matches(document, secondPath)))
                     Call(manager, "CloseDocument", secondPath);
             }
             finally { allowMultiple.SetValue(settings, previous); }
-            if (approvedGroup)
+            if (approvedVerified)
                 File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} approved concurrent catalog assertions");
         }
         await WaitFor(() => !OpenDocuments().Any(document => Matches(document, secondPath)) && ReferenceEquals(Active(), catalogA),
@@ -197,10 +208,6 @@ public static partial class StartupHook
         async Task VerifyApprovedCatalogs(object catalogB, Forms.Form secondWindow)
         {
             var exportField = hook.GetField("exportHook", Flags)!;
-            var oldWorker = Field(spatial, "renderer") is { } worker ? Field(worker, "process") as Process : null;
-            using var originalWorker = oldWorker is { HasExited: false } ? Process.GetProcessById(oldWorker.Id) : null;
-            Check(originalWorker is not null, "the first catalog has a live renderer to retire");
-
             var panelB = await Activate(catalogB, secondWindow);
             Check(Equals(Prop(panelB, "DisplayedVariant"), variant) && ReadExposure(panelB) == 0,
                 "the approved second catalog opens the same native variant UUID with its own default look");
@@ -226,22 +233,36 @@ public static partial class StartupHook
             await WaitFor(() => Painted(activeA), "The first catalog did not repaint its saved look.");
             Check(ReadExposure(activeA) == 1.25 && ReferenceEquals(Field(exportField.GetValue(null)!, "document"), catalogA)
                 && ExportScope(activeA) == firstExportScope, "returning to the first catalog restores its exact look and export route");
+            var first = await ExportApprovedCatalogLook(Field(activeA, "opticalPreview")!, exportField.GetValue(null)!,
+                catalogA, firstWindow, "A", variant, confirm: true);
             var activeB = await Activate(catalogB, secondWindow);
             await WaitFor(() => Painted(activeB), "The second catalog did not repaint its saved look.");
             Check(ReadExposure(activeB) == -.75 && ReferenceEquals(Field(exportField.GetValue(null)!, "document"), catalogB)
                 && ExportScope(activeB) == secondExportScope, "returning to the second catalog restores its exact look and export route");
+            var second = await ExportApprovedCatalogLook(Field(activeB, "opticalPreview")!, exportField.GetValue(null)!,
+                catalogB, secondWindow, "B", variant, confirm: false);
+            Check(first.Job != second.Job && first.Size == second.Size && first.Icc == second.Icc,
+                "both native commands write separate jobs at the same high-depth recipe size and ICC");
+            var difference = Difference(first.Frame, second.Frame);
+            Check(difference.Mean >= .01 && difference.ChangedFraction >= .05,
+                "the two catalog-specific film looks make a visible difference in the delivered RGB pixels");
+            Check(File.ReadAllBytes(lookPath).SequenceEqual(savedA) && File.ReadAllBytes(pathB).SequenceEqual(savedB)
+                && Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(first.Path))) == first.Digest
+                && ExportScope(activeB) == secondExportScope,
+                "exporting from the second window preserves the first TIFF and both durable looks");
 
             File.WriteAllText(Path.Combine(folder, "approved-catalogs-result.json"), JsonSerializer.Serialize(new
             {
                 variant, firstExposure = 1.25, secondExposure = -.75,
                 firstLook = Path.GetRelativePath(folder, lookPath), secondLook = Path.GetRelativePath(folder, pathB),
                 firstExport = Path.GetRelativePath(folder, firstExportScope), secondExport = Path.GetRelativePath(folder, secondExportScope),
+                difference,
+                outputs = new[] { first, second }.Select(output => new
+                {
+                    path = Path.GetRelativePath(folder, output.Path), output.Digest, output.Job, output.Icc,
+                    width = output.Size.Width, height = output.Size.Height,
+                }),
             }, new JsonSerializerOptions { WriteIndented = true }));
-            await Activate(catalogA, (Forms.Form)firstWindow);
-            secondWindow.Close();
-            await WaitFor(() => !OpenDocuments().Any(document => Matches(document, secondPath)), "The inactive approved catalog did not close.");
-            Check(File.ReadAllBytes(lookPath).SequenceEqual(savedA) && File.ReadAllBytes(pathB).SequenceEqual(savedB),
-                "closing one approved catalog preserves both durable edits");
 
             async Task<object> Activate(object catalog, Forms.Form form)
             {
@@ -421,6 +442,105 @@ public static partial class StartupHook
                 && Prop(viewer, "HasPainted") is false && Field(spatial, "frameCurrent") is false,
                 "the late source from the inactive catalog never enters or paints the current window");
         }
+    }
+
+    private static async Task<CatalogLookExport> ExportApprovedCatalogLook(object spatial, object bridge,
+        object document, object window, string label, Guid variant, bool confirm)
+    {
+        var recipeNames = ((IEnumerable)Prop(document, "OutputRecipes")!).Cast<string>().ToArray();
+        var manager = ((Delegate)Field(bridge, "destinations")!).DynamicInvoke()!;
+        var selected = manager.GetType().GetProperty("SelectedDestination", Flags)!;
+        var previousRecipe = selected.GetValue(manager);
+        var root = Directory.CreateDirectory(Path.Combine(folder, label, "Native Export")).FullName;
+        var path = Path.Combine(root, "Catalog look.tif");
+        var journal = Field(spatial, "exportJobs")!;
+        Check(Call(journal, "ReadLatest") is null, $"catalog {label} begins with an independent empty export journal");
+        var program = window.GetType().Assembly.GetType("P1.C1.Program", true)!;
+        var fixtureName = File.ReadAllText(Path.Combine(folder, "catalog-export-recipe.txt"));
+        var library = program.GetProperty("DestinationManager", Flags)!.GetValue(null)!;
+        var recipe = Call(library, "GetDestinationByName", fixtureName)
+            ?? throw new InvalidOperationException("Capture One did not load the isolated test export recipe.");
+        var profiles = program.GetProperty("ColorProfileLibrary", Flags)!.GetValue(null)!;
+        var profile = (string)Prop(profiles, "SRGBProfilePath")!;
+        var icc = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(profile)));
+
+        try
+        {
+            Call(document, "ResetOutputRecipes", (object)new[] { fixtureName });
+            selected.SetValue(manager, recipe);
+            Check(ReferenceEquals(recipe, selected.GetValue(manager)), $"catalog {label} selected the isolated native recipe");
+            Choose("FileType", "Tiff");
+            Set("TiffBits", 16);
+            Choose("TiffCompression", "LZW");
+            Choose("DestinationRootFolder", "CustomPath");
+            Set("DestinationCustomRootFolder", root);
+            Set("DestinationSubFolder", "");
+            Set("DestinationFilename", "Catalog look");
+            Choose("FileOverwriteAction", "Rename");
+            Choose("CropExportMethod", "Default");
+            Choose("WatermarkType", "None");
+            Choose("SharpeningOutputControl", "LensAndSharpening");
+            Set("IncludeAnnotations", false);
+            Set("IncludeOverlay", false);
+            Set("IncludeGuides", false);
+            Choose("ScaleType", "LongEdge");
+            Choose("ScaleUnit", "Pixel");
+            Set("ScaleLongEdge", Convert.ChangeType(960, Property("ScaleLongEdge").PropertyType, System.Globalization.CultureInfo.InvariantCulture));
+            Set("ColorProfilePath", profile);
+
+            var imageSource = spatial.GetType().Assembly.GetType("HostImageSource", true)!;
+            var activeRecipe = imageSource.GetMethod("ActiveRecipe", Flags)!.Invoke(null, new[] { window })!;
+            Check(Math.Max((int)Prop(activeRecipe, "Width")!, (int)Prop(activeRecipe, "Height")!) == 960,
+                $"catalog {label} uses the bounded native 960 px TIFF recipe");
+            var command = Field(Field(bridge, confirm ? "normal" : "previous")!, "command")!;
+            if (confirm)
+                ShowNativeExportDialog(bridge, window, command, () =>
+                {
+                    if (Prop(bridge, "Dialog") is not Window { IsVisible: true } owner
+                        || owner.DataContext is not { } model || Prop(model, "ExportCommand") is not ICommand execute
+                        || !execute.CanExecute(null))
+                        return false;
+                    execute.Execute(null);
+                    return true;
+                });
+            else
+                ExecuteNativeExportCommand(command);
+
+            var started = Stopwatch.GetTimestamp();
+            object? receipt;
+            while ((receipt = Call(journal, "ReadLatest")) is null || Prop(receipt, "Finished") is not true)
+            {
+                if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(30))
+                    throw new TimeoutException($"Catalog {label} did not finish its native export.");
+                await Task.Delay(50);
+            }
+            Check(Prop(receipt, "Stage")?.ToString() == "Completed" && Equals(Prop(receipt, "VariantId"), variant)
+                && Equals(Prop(receipt, "Destination"), path), $"catalog {label} journals its own native TIFF: " + Prop(receipt, "Error"));
+            var job = (Guid)Prop(receipt, "JobId")!;
+            using var stream = File.OpenRead(path);
+            var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
+                BitmapCacheOption.OnLoad).Frames.Single();
+            Check(frame.Format == PixelFormats.Rgb48 && frame.ColorContexts is { Count: 1 }
+                && Math.Max(frame.PixelWidth, frame.PixelHeight) == 960, $"catalog {label} delivered a bounded RGB16 file");
+            using var embeddedProfile = frame.ColorContexts![0].OpenProfileStream();
+            Check(Convert.ToHexString(SHA256.HashData(embeddedProfile)) == icc, $"catalog {label} embedded the actual recipe ICC");
+            stream.Position = 0;
+            return new(path, job, Convert.ToHexString(SHA256.HashData(stream)), icc, frame);
+        }
+        finally
+        {
+            Call(document, "ResetOutputRecipes", (object)recipeNames);
+            selected.SetValue(manager, previousRecipe);
+        }
+
+        PropertyInfo Property(string name) => recipe.GetType().GetProperty(name, Flags)!;
+        void Set(string name, object value) => Property(name).SetValue(recipe, value);
+        void Choose(string name, string value) => Set(name, Enum.Parse(Property(name).PropertyType, value));
+    }
+
+    private sealed record CatalogLookExport(string Path, Guid Job, string Digest, string Icc, BitmapFrame Frame)
+    {
+        internal (int Width, int Height) Size => (Frame.PixelWidth, Frame.PixelHeight);
     }
 
     private sealed record InactiveViewerBuffers(WeakReference Input, WeakReference Display, long InputBytes, long DisplayBytes,

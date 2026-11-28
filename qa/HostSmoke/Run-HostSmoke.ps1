@@ -720,7 +720,7 @@ function Get-ScopedNativeFolder([string] $name) {
     }
     return $directory
 }
-if ($NativeBatchExport -or $NativeExportInterruption -in @('Published','PublishedNumbered') -or $NativeExportSelection -or $NativeOriginalReplacement -or $NativeDeliveryProfileApproval -or $NativeRetrySourceApproval -or $NativeEffectCompression -or $NativeEffectOutputProfiles -or $NativeEffectFolders -or $NativeEffectSourceRevision -or $NativeEffectMaskedSource -or $NativeEffectProfileSidecars -or $NativeEffectRecipeRestart -or $NativeEffectRecipeDestination -or $NativeMultiRecipeExport -or $NativeEffectInputSharpening -or $NativeEffectWatermark) {
+if ($ApprovedConcurrentCatalogs -or $NativeBatchExport -or $NativeExportInterruption -in @('Published','PublishedNumbered') -or $NativeExportSelection -or $NativeOriginalReplacement -or $NativeDeliveryProfileApproval -or $NativeRetrySourceApproval -or $NativeEffectCompression -or $NativeEffectOutputProfiles -or $NativeEffectFolders -or $NativeEffectSourceRevision -or $NativeEffectMaskedSource -or $NativeEffectProfileSidecars -or $NativeEffectRecipeRestart -or $NativeEffectRecipeDestination -or $NativeMultiRecipeExport -or $NativeEffectInputSharpening -or $NativeEffectWatermark) {
     # Capture One 16.7.8 ApplicationSettings uses Recipes165 and migrates Recipes143.
     $recipeRoot=Get-ScopedNativeFolder $(if ($hostVersion -ceq '16.7.8.3529') { 'Recipes165' } else { 'Recipes143' })
     $nativeRecipes=$recipeRoot.FullName
@@ -739,6 +739,17 @@ if ($NativeBatchExport -or $NativeExportInterruption -in @('Published','Publishe
     }
     if (!$recipeHashes.Count) { throw 'Native recipe backup did not contain any files.' }
     $recipeHashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'native-recipe-backup.json')
+}
+$catalogRecipeFixture=$null
+function Remove-CatalogRecipeFixture {
+    if (!$catalogRecipeFixture -or !(Test-Path -LiteralPath $catalogRecipeFixture)) { return }
+    $fixture=Get-Item -LiteralPath $catalogRecipeFixture -Force
+    if ($fixture.Directory.FullName -cne $recipeRoot.FullName -or
+        $fixture.Name -cnotmatch '^Spektrafilm QA [0-9a-f]{12}\.xml$' -or $recipeHashes.ContainsKey($fixture.Name) -or
+        $fixture.PSIsContainer -or ($fixture.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The temporary native export recipe could not be verified for cleanup.'
+    }
+    Remove-Item -LiteralPath $fixture.FullName
 }
 function Test-NativeRecipeHashes([string] $phase) {
     if (!$nativeRecipes) { return }
@@ -980,6 +991,16 @@ foreach($name in $names){$prior[$name]=[Environment]::GetEnvironmentVariable($na
 $testError=$null
 $captureOneDirectory=Split-Path -LiteralPath (Resolve-Path -LiteralPath $CaptureOnePath).ProviderPath
 try {
+    if ($ApprovedConcurrentCatalogs) {
+        # Native commands may save their effective recipe even when test property notifications are suppressed.
+        $recipeFixtureName='Spektrafilm QA '+[guid]::NewGuid().ToString('N').Substring(0,12)
+        $recipeFixturePath=Join-Path $nativeRecipes ($recipeFixtureName+'.xml')
+        $template=$recipeHashes.Keys | Where-Object { $_ -like '*.xml' } | Sort-Object | Select-Object -First 1
+        if (!$template) { throw 'A verified native XML recipe template is required for the catalog Export fixture.' }
+        [IO.File]::Copy((Join-Path $recipeBackup $template), $recipeFixturePath, $false)
+        $catalogRecipeFixture=$recipeFixturePath
+        [IO.File]::WriteAllText((Join-Path $folder 'catalog-export-recipe.txt'), $recipeFixtureName)
+    }
     $env:DOTNET_STARTUP_HOOKS=if($OrdinaryLaunchOnly){$null}elseif($ViewerNativeBaseline){$testHook}else{(Join-Path $runtime 'NativePanel.dll')+';'+$testHook}
     $env:SPEKTRAFILM_ROOT=$runtime
     $env:SPEKTRAFILM_CATALOG=$catalog
@@ -1058,7 +1079,7 @@ try {
                 $ready=Wait-SpektrafilmPanel $process $status $env:SPEKTRAFILM_LAUNCH_ID 90
                 $ready | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $folder ($phase+'.ready.json'))
             }
-            $deadline=[DateTime]::UtcNow.AddMinutes($(if($ViewerTelemetrySeconds){$ViewerTelemetrySeconds / 60 + 4}elseif($ViewerChurn -or $NativeLifetimeCycles -or $ViewerDuringDurableEdits){10}elseif($NativeDevelopmentDeadline){6}elseif($ApprovedConcurrentCatalogs){1}else{4}))
+            $deadline=[DateTime]::UtcNow.AddMinutes($(if($ViewerTelemetrySeconds){$ViewerTelemetrySeconds / 60 + 4}elseif($ViewerChurn -or $NativeLifetimeCycles -or $ViewerDuringDurableEdits){10}elseif($NativeDevelopmentDeadline){6}elseif($ApprovedConcurrentCatalogs){2}else{4}))
             $result=Join-Path $folder ($phase+'.passed')
             $failure=Join-Path $folder 'failed.txt'
             while(!(Test-Path -LiteralPath $result)){
@@ -1088,6 +1109,7 @@ try {
                 Start-Sleep -Milliseconds 100
             }
             Clear-TestCrashMarkers $phaseStarted $phase
+            Remove-CatalogRecipeFixture
             Test-NativeRecipeHashes $phase
         }
     }
@@ -1180,6 +1202,7 @@ try {
     throw
 } finally {
     try {
+        Remove-CatalogRecipeFixture
         if ($NativeSettingsConfig) { Restore-TestCatalogPreferences $profile $backup $fixtureCatalogs $folder ([bool]$ConcurrentCatalogs) ([bool]($NativeWorkspaceSwitch -or $NativeWorkspaceOrder -or $NativeTabRemoval)) }
         foreach ($name in $workspaceFixtureNames) {
             $fixturePath=Join-Path $workspaceRoot.FullName ($name+'.xml')
