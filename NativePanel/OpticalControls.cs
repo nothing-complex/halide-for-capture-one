@@ -217,7 +217,7 @@ internal static class OpticalControls
                 new OpticalSlider("dir-b-to-r", "B → R coupling", 0, 1, .168, .001),
                 new OpticalSlider("dir-b-to-g", "B → G coupling", 0, 1, .226, .001),
             ], Requires: new("Enable the stock coupler override to adjust individual channels.", new("custom-dir-rgb"))),
-        ]),
+        ], Requires: new(FilmControls.Dir.Hint, new(FilmControls.Dir.Driver, Above: 0))),
         new("optics-color-adaptation", "Color adaptation", [
             new OpticalToggle("color-adaptation", "Color adaptation"),
             new OpticalSection(null, "", [

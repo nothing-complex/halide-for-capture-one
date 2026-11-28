@@ -140,6 +140,7 @@ public static partial class StartupHook
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_OPTICAL_AVAILABILITY") == "1")
             {
                 VerifyOpticalModeDependencies(panel, spatial);
+                VerifyFilmStagePrerequisites(panel, spatial);
                 VerifyOpticalPrerequisites(panel, spatial);
                 VerifyGrainPrerequisites(panel, spatial);
                 VerifyNativeSliderTypes(panel, spatial, store, variant);

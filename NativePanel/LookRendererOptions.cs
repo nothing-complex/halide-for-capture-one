@@ -23,7 +23,9 @@ internal static class LookRendererOptions
         };
         var args = new List<string>();
         string Selected(string key) => optics.Selections.GetValueOrDefault(key, ((OpticalChoice)OpticalControls.Parameters[key].Parameter).Default);
-        double Number(string key) => ((OpticalSlider)OpticalControls.Parameters[key].Parameter).ReadSavedValue(optics.Numbers);
+        double Number(string key) => OpticalControls.Parameters.TryGetValue(key, out var binding)
+            ? ((OpticalSlider)binding.Parameter).ReadSavedValue(optics.Numbers)
+            : FilmStage.WireNumber(FilmControls.DevelopmentValue(look.Development, key));
         bool IsOn(string key) => optics.Switches.GetValueOrDefault(key, ((OpticalToggle)OpticalControls.Parameters[key].Parameter).Initial);
         void Set(string key, string value) { args.Add("--" + key); args.Add(value); }
         void Numeric(string key, double value) => Set(key, RendererParameters.NumberToken(value));

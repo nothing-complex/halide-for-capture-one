@@ -2,8 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+internal sealed record FilmStage(string Driver, string Hint)
+{
+    internal bool IsActive(Func<string, double> number) => WireNumber(number(Driver)) > 0;
+
+    // Near zero the six-decimal command formatter can round a positive preset value to zero.
+    internal static double WireNumber(double value) => value > 0 && value < .000001
+        && RendererParameters.NumberToken(value) == "0" ? 0 : value;
+}
+
 internal sealed record FilmSlider(string StateKey, string? WorkerKey, string Label, double Minimum, double Maximum,
-    double Initial, double Increment, string Unit = "", double DisplayScale = 1)
+    double Initial, double Increment, string Unit = "", double DisplayScale = 1, FilmStage? Requires = null)
 {
     internal bool Contains(double value) => double.IsFinite(value) && value >= Minimum && value <= Maximum;
 }
@@ -13,6 +22,8 @@ internal static class FilmControls
     internal static readonly FilmSlider Exposure = new("Exposure", "film-exposure", "Film exposure", -8, 8, 0, .1, "EV");
     internal static readonly FilmSlider PrintExposure = new("PrintExposure", "print-exposure", "Print exposure", -5, 5, 0, .1, "EV");
     internal static readonly FilmSlider Strength = new("Strength", null, "Look strength", 0, 100, 100, 1, "%");
+    internal static readonly FilmStage Preflash = new("preflash_exposure", "Increase Preflash exposure to adjust its colour.");
+    internal static readonly FilmStage Dir = new("dir_amount", "Increase DIR coupler amount to adjust this setting.");
 
     internal static IReadOnlyList<FilmSlider> Negative { get; } = Array.AsReadOnly<FilmSlider>([
         new("film_gamma", "film-gamma", "Negative gamma", .1, 2, 1, .05),
@@ -33,23 +44,30 @@ internal static class FilmControls
         new("cyan_filter", "cyan-filter", "Cyan filtration", 0, 120, 0, 1, "CC"),
         new("magenta_filter", "magenta-filter", "Magenta filter shift", -60, 60, 0, 1, "CC"),
         new("yellow_filter", "yellow-filter", "Yellow filter shift", -60, 60, 0, 1, "CC"),
-        new("preflash_exposure", "preflash", "Preflash exposure", 0, 1, 0, .01),
-        new("preflash_magenta", "preflash-magenta", "Preflash magenta", -60, 60, 0, 1, "CC"),
-        new("preflash_yellow", "preflash-yellow", "Preflash yellow", -60, 60, 0, 1, "CC"),
+        new(Preflash.Driver, "preflash", "Preflash exposure", 0, 1, 0, .01),
+        new("preflash_magenta", "preflash-magenta", "Preflash magenta", -60, 60, 0, 1, "CC", Requires: Preflash),
+        new("preflash_yellow", "preflash-yellow", "Preflash yellow", -60, 60, 0, 1, "CC", Requires: Preflash),
     ]);
 
     internal static IReadOnlyList<FilmSlider> Couplers { get; } = Array.AsReadOnly<FilmSlider>([
-        new("dir_amount", "dir-amount", "DIR coupler amount", 0, 2, 1, .05),
-        new("dir_same_layer", "dir-same-layer", "Same-layer inhibition", 0, 2, 1, .05),
-        new("dir_interlayer", "dir-interlayer", "Interlayer inhibition", 0, 2, 1, .05),
+        new(Dir.Driver, "dir-amount", "DIR coupler amount", 0, 2, 1, .05),
+        new("dir_same_layer", "dir-same-layer", "Same-layer inhibition", 0, 2, 1, .05, Requires: Dir),
+        new("dir_interlayer", "dir-interlayer", "Interlayer inhibition", 0, 2, 1, .05, Requires: Dir),
     ]);
 
     internal static IReadOnlyDictionary<string, FilmSlider> Development { get; } =
         Negative.Concat(Printing).Concat(Couplers).ToDictionary(item => item.StateKey, StringComparer.Ordinal);
 
+    internal static IReadOnlyList<FilmSlider> ConditionalDevelopment { get; } =
+        Array.AsReadOnly(Development.Values.Where(item => item.Requires is not null).ToArray());
+
     internal static IReadOnlyList<(string StateKey, string WorkerKey)> DevelopmentRendererParameters { get; } =
         Array.AsReadOnly(Development.Values.Where(item => item.WorkerKey is not null)
             .Select(item => (item.StateKey, item.WorkerKey!)).ToArray());
+
+    // Sparse version-one looks inherit the panel defaults, including DIR.
+    internal static double DevelopmentValue(IReadOnlyDictionary<string, double> values, string key) =>
+        values.GetValueOrDefault(key, Development[key].Initial);
 
     internal static void AppendRendererOptions(LookSettings look, bool printing, List<string> arguments)
     {
@@ -66,19 +84,18 @@ internal static class FilmControls
         AddFilter("uv_cutoff", "uv-enabled");
         AddFilter("ir_cutoff", "ir-enabled");
 
+        double Number(string key) => DevelopmentValue(look.Development, key);
+
         void AddDevelopment(IReadOnlyList<FilmSlider> definitions)
         {
-            // Sparse version-one looks inherit the values the panel displays,
-            // including DIR and filter defaults that differ from the worker's.
             foreach (var definition in definitions)
-                if (definition.WorkerKey is { } key)
-                    AddNumber(key, look.Development.GetValueOrDefault(definition.StateKey, definition.Initial));
+                if (definition.WorkerKey is { } key && (definition.Requires?.IsActive(Number) ?? true))
+                    AddNumber(key, Number(definition.StateKey));
         }
 
         void AddFilter(string stateKey, string workerKey)
         {
-            var initial = Development[stateKey].Initial;
-            Add(workerKey, look.Development.GetValueOrDefault(stateKey, initial) != initial ? "true" : "false");
+            Add(workerKey, Number(stateKey) != Development[stateKey].Initial ? "true" : "false");
         }
 
         void AddNumber(string key, double value) => Add(key, RendererParameters.NumberToken(value));

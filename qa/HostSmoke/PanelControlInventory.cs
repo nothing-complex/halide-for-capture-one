@@ -166,6 +166,8 @@ public static partial class StartupHook
         var glare = sliders["scanner-glare"]!;
         var invert = (CheckBox)Field(panel, "scanInvert")!;
         var value = glare.GetType().GetProperty("Value", Flags)!;
+        var preflash = DevelopmentSlider(panel, "preflash_exposure");
+        var preflashValue = preflash.GetType().GetProperty("Value", Flags)!;
         var enabled = (CheckBox)Field(panel, "enableSpektraFilm")!;
         var previousMode = mode.SelectedItem;
         var previousDiffusion = diffusion.SelectedItem;
@@ -173,6 +175,7 @@ public static partial class StartupHook
         var wasInverted = invert.IsChecked;
         var previousScanner = scanner.IsChecked;
         var previousGlare = value.GetValue(glare);
+        var previousPreflash = preflashValue.GetValue(preflash);
         var wasEnabled = enabled.IsChecked;
         var sections = ((IEnumerable)Field(spatial, "printOnlyControls")!).Cast<FrameworkElement>().ToArray();
         var commands = new Dictionary<string, string[]>();
@@ -192,6 +195,7 @@ public static partial class StartupHook
             cameraFilter.SelectedItem = OpticalOption(cameraFilter, "pro_mist");
             scanner.IsChecked = true;
             value.SetValue(glare, .07d);
+            preflashValue.SetValue(preflash, .25d);
             var print = OpticalWire(panel, spatial);
             Check(sections.Length == 2 && sections.All(section => section.IsEnabled)
                 && print["print-diffusion-family"] == "pro_mist" && print["scanner-glare"] == "0.07",
@@ -234,7 +238,108 @@ public static partial class StartupHook
             cameraFilter.SelectedItem = previousCameraFilter;
             scanner.IsChecked = previousScanner;
             value.SetValue(glare, previousGlare);
+            preflashValue.SetValue(preflash, previousPreflash);
             enabled.IsChecked = wasEnabled;
+        }
+    }
+
+    private static FrameworkElement DevelopmentSlider(object panel, string key)
+    {
+        var entry = ((IDictionary)Field(panel, "development")!)[key]!;
+        return (FrameworkElement)Field(entry, "Item1")!;
+    }
+
+    private static void VerifyFilmStagePrerequisites(object panel, object spatial)
+    {
+        var mode = (ComboBox)Field(panel, "mode")!;
+        var enabled = (CheckBox)Field(panel, "enableSpektraFilm")!;
+        var optics = (IDictionary)Field(spatial, "values")!;
+        var customDir = (CheckBox)((IDictionary)Field(spatial, "toggles")!)["custom-dir-rgb"]!;
+        var original = Call(panel, "CaptureLook")!;
+        void Select(string id) => mode.SelectedItem = OpticalOption(mode, id);
+        void Value(FrameworkElement slider, double number) => slider.GetType().GetProperty("Value", Flags)!.SetValue(slider, number);
+        Dictionary<string, string> Wire() => OpticalWire(panel, spatial);
+        static bool HasDisabledHint(FrameworkElement slider) => !slider.IsEnabled && slider.ToolTip is string hint
+            && ToolTipService.GetShowOnDisabled(slider)
+            && AutomationProperties.GetItemStatus((DependencyObject)Field(slider, "control")!) == hint;
+        void Record(string name, Dictionary<string, string> dormant, Dictionary<string, string> active, Dictionary<string, string> staged) =>
+            File.WriteAllText(Path.Combine(folder, "native-" + name + "-stage-vectors.json"), JsonSerializer.Serialize(new
+            {
+                Dormant = dormant, Active = active, Staged = staged,
+            }));
+
+        var preflash = DevelopmentSlider(panel, "preflash_exposure");
+        var magenta = DevelopmentSlider(panel, "preflash_magenta");
+        var yellow = DevelopmentSlider(panel, "preflash_yellow");
+        var dir = DevelopmentSlider(panel, "dir_amount");
+        var same = DevelopmentSlider(panel, "dir_same_layer");
+        var inter = DevelopmentSlider(panel, "dir_interlayer");
+        var diffusion = (FrameworkElement)optics["dir-diffusion"]!;
+        var tail = (FrameworkElement)optics["dir-tail-size"]!;
+        var channel = (FrameworkElement)optics["dir-r-to-g"]!;
+        try
+        {
+            enabled.IsChecked = true;
+            Select("print");
+            Value(preflash, .31);
+            Value(magenta, -15);
+            Value(yellow, 23);
+            var preflashActive = Wire();
+            Check(magenta.IsEnabled && yellow.IsEnabled && preflashActive["preflash-magenta"] == "-15" && preflashActive["preflash-yellow"] == "23",
+                "positive preflash enables both native colour controls and uses their exact values");
+            Select("scan");
+            Check(HasDisabledHint(magenta) && HasDisabledHint(yellow) && !Wire().Keys.Any(key => key.StartsWith("preflash", StringComparison.Ordinal)),
+                "Scan Film disables preflash colour and omits print-stage arguments");
+            Select("print");
+            Check(Wire().SequenceEqual(preflashActive), "returning to Print Simulation restores preflash");
+            Value(preflash, 0);
+            var preflashDormant = Wire();
+            Check(preflash.IsEnabled && HasDisabledHint(magenta) && HasDisabledHint(yellow) && preflashDormant["preflash"] == "0"
+                && !preflashDormant.ContainsKey("preflash-magenta") && !preflashDormant.ContainsKey("preflash-yellow"),
+                "zero preflash keeps the amount available with a native tooltip and item status on each dormant colour control");
+            var saved = Call(panel, "CaptureLook")!;
+            Value(preflash, .31);
+            Value(magenta, 8);
+            Call(panel, "ApplyControls", Prop(saved, "Look"), Prop(saved, "Optics"), Prop(saved, "Enabled"), Prop(saved, "Grain"));
+            Check(HasDisabledHint(magenta) && Wire().SequenceEqual(preflashDormant), "loading a saved zero preflash restores native availability");
+            Value(preflash, .31);
+            Check(Wire().SequenceEqual(preflashActive), "loading a saved zero preflash keeps staged colour");
+            Record("preflash", preflashDormant, preflashActive, new() { ["preflash-magenta"] = "-15", ["preflash-yellow"] = "23" });
+
+            Value(dir, .9);
+            Value(same, .4);
+            Value(inter, 1.5);
+            customDir.IsChecked = true;
+            Value(diffusion, 35);
+            Value((FrameworkElement)optics["dir-tail-weight"]!, .2);
+            Value(tail, 420);
+            Value(channel, .81);
+            var dirActive = Wire();
+            Check(same.IsEnabled && inter.IsEnabled && customDir.IsEnabled && diffusion.IsEnabled && tail.IsEnabled && channel.IsEnabled
+                && dirActive["dir-same-layer"] == "0.4" && dirActive["dir-interlayer"] == "1.5" && dirActive["dir-r-to-g"] == "0.81",
+                "positive DIR activates inhibition, diffusion, tail and enabled stock override controls");
+            Value(dir, 0);
+            var dirDormant = Wire();
+            Check(dir.IsEnabled && HasDisabledHint(same) && HasDisabledHint(inter) && HasDisabledHint(diffusion)
+                && HasDisabledHint(channel) && !customDir.IsEnabled && dirDormant["dir-amount"] == "0"
+                && dirDormant.Keys.Count(key => key.StartsWith("dir-", StringComparison.Ordinal)) == 1,
+                "zero DIR leaves its amount editable while inhibition, diffusion and RGB overrides are dormant");
+            var savedDir = Call(panel, "CaptureLook")!;
+            Value(dir, .9);
+            Value(channel, .12);
+            Call(panel, "ApplyControls", Prop(savedDir, "Look"), Prop(savedDir, "Optics"), Prop(savedDir, "Enabled"), Prop(savedDir, "Grain"));
+            Check(HasDisabledHint(diffusion) && Wire().SequenceEqual(dirDormant), "loading a saved zero DIR restores the optical availability");
+            Value(dir, .9);
+            Check(Wire().SequenceEqual(dirActive), "loading a saved zero DIR keeps the inhibition and optical values");
+            Record("dir", dirDormant, dirActive, new()
+            {
+                ["dir-same-layer"] = "0.4", ["dir-interlayer"] = "1.5", ["dir-diffusion"] = "35",
+                ["dir-tail-size"] = "420", ["dir-r-to-g"] = "0.81",
+            });
+        }
+        finally
+        {
+            Call(panel, "ApplyControls", Prop(original, "Look"), Prop(original, "Optics"), Prop(original, "Enabled"), Prop(original, "Grain"));
         }
     }
 

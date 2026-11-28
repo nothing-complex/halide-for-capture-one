@@ -46,6 +46,7 @@ internal sealed partial class SpatialPreview : IDisposable
     private readonly ICaptureOneDocument document;
     private readonly Func<Guid, VariantLook> readBatchLook;
     private readonly Func<LookSettings?> getSettings;
+    private readonly Func<string, double> readFilmNumber;
     private readonly Func<Guid, bool> useSelectedLook;
     private readonly Dictionary<string, NativeSlider> values = new();
     private readonly Dictionary<string, ComboBox> choices = new();
@@ -137,13 +138,14 @@ internal sealed partial class SpatialPreview : IDisposable
     private string? previewDetail;
 
     private SpatialPreview(object window, ICaptureOneDocument document, Func<LookSettings?> getSettings, Func<Guid, bool> useSelectedLook,
-        Func<Guid, VariantLook> readBatchLook,
+        Func<Guid, VariantLook> readBatchLook, Func<string, double> readFilmNumber,
         ExportJobJournal exportJobs)
     {
         this.window = window;
         this.document = document;
         this.readBatchLook = readBatchLook;
         this.getSettings = getSettings;
+        this.readFilmNumber = readFilmNumber;
         this.useSelectedLook = useSelectedLook;
         this.exportJobs = exportJobs;
         exportActivity = ExportActivities.GetValue(document, static _ => new ExportActivity());
@@ -280,8 +282,9 @@ internal sealed partial class SpatialPreview : IDisposable
     private int DragLongEdge => ((DragSize)dragPreviewSize.SelectedItem).LongEdge;
 
     internal static SpatialPreview BuildForPanel(object window, ICaptureOneDocument document, Func<LookSettings?> getSettings,
-        Func<Guid, bool> useSelectedLook, Func<Guid, VariantLook> readBatchLook, ExportJobJournal exportJobs) =>
-        new(window, document, getSettings, useSelectedLook, readBatchLook, exportJobs);
+        Func<Guid, bool> useSelectedLook, Func<Guid, VariantLook> readBatchLook, Func<string, double> readFilmNumber,
+        ExportJobJournal exportJobs) =>
+        new(window, document, getSettings, useSelectedLook, readBatchLook, readFilmNumber, exportJobs);
 
     internal void VerifyRendererOptions(RendererParameters renderer)
     {
@@ -555,6 +558,9 @@ internal sealed partial class SpatialPreview : IDisposable
         OnSettingsChanged();
     }
 
+    internal void RefreshDirAvailability() =>
+        RefreshOpticalAvailability(OpticalControls.NumericDependents[FilmControls.Dir.Driver]);
+
     private void RefreshOpticalAvailability(IEnumerable<OpticalControls.Binding>? affected = null)
     {
         foreach (var binding in affected ?? OpticalControls.ConditionalParameters)
@@ -566,7 +572,7 @@ internal sealed partial class SpatialPreview : IDisposable
                 OpticalChoice => choices[key],
                 _ => toggles[key],
             };
-            var hint = binding.UnavailableReason(printing, OpticalToggleEnabled, SelectedOpticalChoice, key => values[key].Value);
+            var hint = binding.UnavailableReason(printing, OpticalToggleEnabled, SelectedOpticalChoice, ReadNumber);
             control.IsEnabled = hint is null;
             if (control is NativeSlider slider)
                 slider.SetAvailabilityHint(hint);
@@ -576,6 +582,9 @@ internal sealed partial class SpatialPreview : IDisposable
             ToolTipService.SetShowOnDisabled(control, true);
         }
     }
+
+    private double ReadNumber(string key) => values.TryGetValue(key, out var slider)
+        ? slider.Value : FilmStage.WireNumber(readFilmNumber(key));
 
     private string SelectedOpticalChoice(string key) => (choices[key].SelectedItem as OpticalOption)?.Id
         ?? ((OpticalChoice)OpticalControls.Parameters[key].Parameter).Default;

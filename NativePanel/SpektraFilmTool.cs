@@ -593,7 +593,8 @@ internal static class SpektraFilmTool
                     UpdateExportRouteStatus();
             };
             var exports = new ExportJobJournal(Path.Combine(PanelPreferences.UserDataDirectory(), "Export jobs", looks.CatalogIdentity), StartupHook.Log);
-            opticalPreview = SpatialPreview.BuildForPanel(window, document, CurrentSettings, UseSelectedLook, ReadBatchLook, exports);
+            opticalPreview = SpatialPreview.BuildForPanel(window, document, CurrentSettings, UseSelectedLook, ReadBatchLook,
+                ReadDevelopmentNumber, exports);
             layout.Children.Insert(3, opticalPreview.ExportControls);
             opticalPreview.SettingsChanged += SaveLook;
             opticalPreview.SliderDragActivity += UpdateHistoryGesture;
@@ -841,7 +842,36 @@ internal static class SpektraFilmTool
         {
             var slider = AddSlider(section, definition);
             development.Add(definition.StateKey, (slider, definition.Initial));
+            if (definition.StateKey == FilmControls.Preflash.Driver || definition.StateKey == FilmControls.Dir.Driver)
+                slider.ValueChanged += (_, _) =>
+                {
+                    if (settingValues)
+                        return;
+                    RefreshDevelopmentAvailability();
+                    if (definition.StateKey == FilmControls.Dir.Driver)
+                        opticalPreview.RefreshDirAvailability();
+                };
             return slider;
+        }
+
+        private double ReadDevelopmentNumber(string key) => development.TryGetValue(key, out var entry)
+            ? entry.Slider.Value
+            : FilmControls.Development[key].Initial;
+
+        private void RefreshDevelopmentAvailability()
+        {
+            var printing = mode.SelectedItem is Stock { Id: "print" };
+            foreach (var definition in FilmControls.ConditionalDevelopment)
+            {
+                var stage = definition.Requires!;
+                var hint = stage == FilmControls.Preflash && !printing ? OpticalControls.Binding.PrintOnlyHint
+                    : stage.IsActive(ReadDevelopmentNumber) ? null : stage.Hint;
+                var slider = development[definition.StateKey].Slider;
+                slider.IsEnabled = hint is null;
+                slider.ToolTip = hint ?? definition.Label;
+                ToolTipService.SetShowOnDisabled(slider, true);
+                slider.SetAvailabilityHint(hint);
+            }
         }
 
         private static Expander Section(string key, string title, FrameworkElement content) =>
@@ -1657,6 +1687,7 @@ internal static class SpektraFilmTool
                 strength.Value = settings.Strength * 100;
                 foreach (var (key, entry) in development)
                     entry.Slider.Value = settings.Development?.GetValueOrDefault(key, entry.Default) ?? entry.Default;
+                RefreshDevelopmentAvailability();
             }
             finally
             {
@@ -1968,6 +1999,7 @@ internal static class SpektraFilmTool
                     AutomationProperties.SetItemStatus(item, printHint ?? string.Empty);
                 }
                 printExposure.SetAvailabilityHint(printHint);
+                RefreshDevelopmentAvailability();
                 opticalPreview.SetPrintMode(inPrintMode);
                 SetScanOptions();
                 SetSpectralOptions();
@@ -2029,6 +2061,8 @@ internal static class SpektraFilmTool
                 strength.ResetToDefault();
                 foreach (var (slider, initial) in development.Values)
                     slider.Value = initial;
+                RefreshDevelopmentAvailability();
+                opticalPreview.RefreshDirAvailability();
             }
             finally
             {

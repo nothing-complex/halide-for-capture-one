@@ -77,8 +77,7 @@ internal static class OpticalControlContracts
 
             void CheckCondition(OpticalCondition condition) =>
                 check($"{key} has a valid prerequisite {condition.Key}", condition.Above is { } threshold
-                    ? condition.Choice is null && OpticalControls.Parameters[condition.Key].Parameter is OpticalSlider trigger
-                        && threshold >= trigger.Minimum && threshold < trigger.Maximum
+                    ? condition.Choice is null && HasNumericRange(condition.Key, threshold)
                         && OpticalControls.NumericDependents[condition.Key].Contains(binding)
                     : condition.Choice is { } choiceId
                     ? OpticalControls.HasChoice(condition.Key, choiceId)
@@ -87,7 +86,8 @@ internal static class OpticalControlContracts
         bool On(string _) => true;
         string Filter(string key) => key == "grain-model" ? "production" : "pro_mist";
         string NoFilter(string key) => key == "grain-model" ? "production" : "off";
-        double Raised(string key) => ((OpticalSlider)OpticalControls.Parameters[key].Parameter).Maximum;
+        double Raised(string key) => FilmControls.Development.TryGetValue(key, out var film)
+            ? film.Maximum : ((OpticalSlider)OpticalControls.Parameters[key].Parameter).Maximum;
         bool WithoutOverrides(string key) => !key.StartsWith("custom-", StringComparison.Ordinal);
         check("scan omits exactly the 13 print settings and keeps native negative controls",
             OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter, Raised) && !option.ShouldSend(false, On, Filter, Raised)) == 13
@@ -142,6 +142,7 @@ internal static class OpticalControlContracts
         }
 
         VerifyNumericStages(check);
+        VerifyFilmStages(check);
         var sliders = OpticalControls.Parameters.Values.Select(option => option.Parameter).OfType<OpticalSlider>().ToArray();
         var random = new Random(20261120);
         for (var index = 0; index < 32; index++)
@@ -165,6 +166,51 @@ internal static class OpticalControlContracts
                 check($"{mutated.Key} rejects an out-of-range persisted value", true);
             }
         }
+    }
+
+    private static bool HasNumericRange(string key, double threshold) =>
+        FilmControls.Development.TryGetValue(key, out var film)
+            ? threshold >= film.Minimum && threshold < film.Maximum
+            : OpticalControls.Parameters.TryGetValue(key, out var binding) && binding.Parameter is OpticalSlider optical
+                && threshold >= optical.Minimum && threshold < optical.Maximum;
+
+    private static void VerifyFilmStages(Action<string, bool> check)
+    {
+        var development = new Dictionary<string, double>()
+        {
+            ["dir_amount"] = 0, ["dir_same_layer"] = .4, ["dir_interlayer"] = 1.5,
+            ["preflash_exposure"] = 0, ["preflash_magenta"] = -15, ["preflash_yellow"] = 23,
+        };
+        var optics = new SpatialPreview.Settings(
+            new() { ["dir-diffusion"] = 35, ["dir-tail-weight"] = .2, ["dir-tail-size"] = 420, ["dir-r-to-g"] = .81 },
+            new(), new() { ["custom-dir-rgb"] = true });
+        var look = new LookSettings("kodak_portra_400", "kodak_portra_endura", 0, 0, 1, "print", "hanatos2025", false, development);
+        Dictionary<string, string> Wire(string mode = "print", bool export = false, bool draft = false)
+        {
+            var args = LookRendererOptions.Build(look with { Mode = mode }, "srgb", "srgb", export, draft, optics, false);
+            return Enumerable.Range(0, args.Length / 2).ToDictionary(i => args[2 * i][2..], i => args[2 * i + 1], StringComparer.Ordinal);
+        }
+        var off = Wire();
+        check("an explicit zero preflash and DIR passes both drivers without their tuning parameters through every route",
+            off["dir-amount"] == "0" && off["preflash"] == "0"
+            && off.Keys.Count(key => key.StartsWith("dir-", StringComparison.Ordinal) || key.StartsWith("preflash", StringComparison.Ordinal)) == 2
+            && off.SequenceEqual(Wire(export: true)) && off.SequenceEqual(Wire(draft: true)));
+        development["preflash_exposure"] = development["dir_amount"] = .0000004;
+        check("stage drivers that round to zero in the worker request still leave their tuning dormant",
+            !Wire().ContainsKey("preflash-magenta") && !Wire().ContainsKey("dir-same-layer") && !Wire().ContainsKey("dir-diffusion"));
+        development["preflash_exposure"] = .31;
+        development.Remove("dir_amount");
+        var active = Wire();
+        check("sparse looks retain default DIR while both stages restore their exact saved parameters",
+            active["dir-amount"] == "1" && active["dir-same-layer"] == "0.4" && active["dir-interlayer"] == "1.5"
+            && active["dir-diffusion"] == "35" && active["dir-tail-size"] == "420" && active["dir-r-to-g"] == "0.81"
+            && active["preflash-magenta"] == "-15" && active["preflash-yellow"] == "23"
+            && active.SequenceEqual(Wire(export: true)) && active.SequenceEqual(Wire(draft: true)));
+        var scan = Wire("scan", export: true);
+        check("Scan Film leaves preflash dormant while it uses both DIR inhibition and optical coupling",
+            scan.Keys.All(key => !key.StartsWith("preflash", StringComparison.Ordinal))
+            && scan["dir-interlayer"] == "1.5" && scan["dir-r-to-g"] == "0.81"
+            && look.Development["preflash_magenta"] == -15 && optics.Numbers["dir-r-to-g"] == .81);
     }
 
     private static void VerifyNumericStages(Action<string, bool> check)
