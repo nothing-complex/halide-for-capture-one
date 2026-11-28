@@ -850,6 +850,8 @@ public static partial class StartupHook
                     if (index >= 0 && index + 1 < arguments.Length && arguments[index + 1] == "hanatos2026")
                     {
                         Check(true, "Hanatos 2026 rendered the selected image from the real 16-bit Capture One source");
+                        if (panel.GetType().GetField("rendererParameters", Flags) is { } capabilities)
+                            TestStockSpectralCalibration(panel, picker, store, variant, capabilities);
                         return;
                     }
                 }
@@ -857,7 +859,52 @@ public static partial class StartupHook
             }
             throw new InvalidOperationException("Hanatos 2026 did not settle in the disposable Viewer.");
         }
-        finally { picker.SelectedItem = prior; }
+        finally { picker.SelectedItem = picker.ItemsSource.Cast<object>().Single(item => Equals(Prop(item, "Id"), Prop(prior!, "Id"))); }
+    }
+
+    private static void TestStockSpectralCalibration(object panel, ComboBox picker, object store, Guid variant, FieldInfo field)
+    {
+        var film = (ComboBox)Field(panel, "film")!;
+        var original = film.SelectedItem!;
+        var other = film.ItemsSource.Cast<object>().First(item => !ReferenceEquals(item, original));
+        var capabilities = field.GetValue(panel)!;
+        var root = Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT")!;
+        var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(root, "renderer", "parameter-capabilities.json")))!;
+        var stockId = (string)Prop(other, "Id")!;
+        manifest["scientific"]!["films"]!.AsArray().Single(node => (string?)node!["id"] == stockId)!["hanatos2026"] = false;
+        var path = Path.Combine(folder, "stock-spectral-capability-fixture.json");
+        File.WriteAllText(path, manifest.ToJsonString());
+        var partial = capabilities.GetType().GetMethod("ReadManifest", Flags)!.Invoke(null, [path]);
+        try
+        {
+            film.SelectedItem = other;
+            var archived = Prop(Call(store, "Read", variant)!, "Look")!;
+            Check(Prop(archived, "SpectralMethod") is "hanatos2026", "changing to a second calibrated stock keeps the current method");
+            film.SelectedItem = original;
+            field.SetValue(panel, partial);
+            try
+            {
+                Call(panel, "SetPreset", archived);
+                Check(false, "loading a preset without its calibration must fail");
+            }
+            catch (TargetInvocationException error) when (error.InnerException?.GetType().Name == "LookUnsupportedException")
+            {
+                Check(ReferenceEquals(film.SelectedItem, original) && Prop(picker.SelectedItem!, "Id") is "hanatos2026",
+                    "a saved look requiring unavailable calibration fails before replacing any controls");
+            }
+            film.SelectedItem = other;
+            Check(!picker.ItemsSource.Cast<object>().Any(item => Prop(item, "Id") is "hanatos2026")
+                && Prop(Prop(Call(store, "Read", variant)!, "Look")!, "SpectralMethod") is "hanatos2025",
+                "an intentional stock change exposes available methods and commits the selected fallback");
+            film.SelectedItem = original;
+            Check(picker.ItemsSource.Cast<object>().Any(item => Prop(item, "Id") is "hanatos2026"),
+                "an unrelated calibrated stock keeps Hanatos 2026 available");
+        }
+        finally
+        {
+            field.SetValue(panel, capabilities);
+            film.SelectedItem = original;
+        }
     }
 
     static async Task TestViewerHistogram(Type hook, object spatial, bool restart)

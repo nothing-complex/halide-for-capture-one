@@ -21,6 +21,19 @@ internal static class OpticalControlContracts
                 renderer.VerifyArguments(["--" + key, RendererParameters.NumberToken(value)]);
         }
         Console.WriteLine($"PASS compiled choices and toggles match the managed definitions. {numbers.Length} numeric controls accept both endpoints and their defaults.");
+
+        using var catalog = Assembly.GetExecutingAssembly().GetManifestResourceStream("Spektrafilm.Stocks.json")!;
+        using var stocks = JsonDocument.Parse(catalog);
+        var films = stocks.RootElement.GetProperty("Films").EnumerateArray().Select(film => film.GetProperty("Id").GetString()!).ToArray();
+        var methods = stocks.RootElement.GetProperty("SpectralMethods").EnumerateArray()
+            .Select(method => method.GetProperty("Id").GetString()!).ToArray();
+        renderer.VerifyOptions("stock", films);
+        foreach (var filmId in films)
+            if (!methods.Any(method => renderer.SupportsSpectralMethod(filmId, method)))
+                throw new InvalidDataException($"The compiled renderer has no reconstruction method for public film stock '{filmId}'.");
+        if (!renderer.SupportsSpectralMethod("kodak_portra_400", "hanatos2025"))
+            throw new InvalidDataException("The public renderer cannot reproduce the default Hanatos 2025 look.");
+        Console.WriteLine($"PASS {films.Length} public film stocks have a supported reconstruction method, including the existing Hanatos 2025 default look.");
     }
 
     internal static void Run(Action<string, bool> check)

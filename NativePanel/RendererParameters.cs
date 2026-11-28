@@ -38,7 +38,13 @@ internal sealed class RendererParameters
     internal bool SupportsChoice(string key, string value) => parameters.TryGetValue(key, out var parameter)
         && parameter.Choices?.Contains(value, StringComparer.Ordinal) == true && IsAvailable(key, value);
 
-    internal bool SupportsHanatos2026(string stock) => manifest.Scientific.Films.Any(film => film.Id == stock && film.Hanatos2026);
+    internal bool SupportsSpectralMethod(string stock, string method) => SupportsChoice("stock", stock)
+        && SupportsChoice("spectral-method", method) && method switch
+        {
+            "hanatos2025" => manifest.Scientific.Films.Any(film => film.Id == stock && film.Hanatos2025),
+            "hanatos2026" => manifest.Scientific.Films.Any(film => film.Id == stock && film.Hanatos2026),
+            _ => true,
+        };
 
     internal void VerifyOptions(string key, IEnumerable<string> values)
     {
@@ -76,6 +82,7 @@ internal sealed class RendererParameters
     internal void VerifyArguments(string[] arguments)
     {
         if (arguments.Length % 2 != 0) throw new InvalidDataException("The renderer option list is incomplete.");
+        string? stock = null, method = null, mode = null;
         for (var index = 0; index < arguments.Length; index += 2)
         {
             var key = arguments[index];
@@ -83,7 +90,16 @@ internal sealed class RendererParameters
             if (!key.StartsWith("--", StringComparison.Ordinal) || !parameters.TryGetValue(key[2..], out var option)
                 || !option.Accepts(value) || !IsAvailable(key[2..], value))
                 throw new InvalidDataException($"The renderer option '{key} {value}' is outside the build's parameter description.");
+            switch (key)
+            {
+                case "--stock": stock = value; break;
+                case "--spectral-method": method = value; break;
+                case "--mode": mode = value; break;
+            }
         }
+        // Process Negative assigns its own stock and reconstruction method.
+        if (mode != "process_negative" && stock is not null && method is not null && !SupportsSpectralMethod(stock, method))
+            throw new InvalidDataException($"The renderer cannot use '{method}' with the film stock '{stock}'.");
     }
 
     private bool IsAvailable(string key, string value) => key != "mode" || value != "process_negative"

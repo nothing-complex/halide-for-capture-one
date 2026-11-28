@@ -532,11 +532,22 @@ var fixtureOptions = new object[]
     new { key = "film-gamma", kind = "number", minimum = 0.100000001, maximum = 2d, @default = 1d },
     new { key = "grain-seed", kind = "integer", minimum = 0, maximum = int.MaxValue, @default = 1 },
     new { key = "uv-enabled", kind = "boolean", @default = false },
+    new { key = "stock", kind = "choice", @default = "kodak_portra_400", choices = new[] { "kodak_portra_400", "legacy", "new", "uncalibrated" } },
+    new { key = "spectral-method", kind = "choice", @default = "hanatos2025", choices = new[] { "hanatos2025", "hanatos2026", "mallett2019" } },
 };
 void WriteRendererFixture(bool academyPrinterDensity, object[] parameters, int protocol = 2) => PanelFiles.WriteCompactPreset(rendererManifestPath, new
 {
     schemaVersion = 1, rendererProtocol = protocol, parameterContract = new string('a', 64), parameters,
-    scientific = new { academyPrinterDensity, films = new[] { new { id = "kodak_portra_400", hanatos2025 = true, hanatos2026 = true } } },
+    scientific = new
+    {
+        academyPrinterDensity,
+        films = new[]
+        {
+            new { id = "kodak_portra_400", hanatos2025 = true, hanatos2026 = true },
+            new { id = "legacy", hanatos2025 = true, hanatos2026 = false },
+            new { id = "new", hanatos2025 = false, hanatos2026 = true },
+        },
+    },
 });
 WriteRendererFixture(false, fixtureOptions);
 var capabilities = RendererParameters.Read(scratch);
@@ -575,8 +586,23 @@ foreach (var malformed in new object[]
     Throws<InvalidDataException>("compiled capability rejects contradictory or unrepresentable numeric limits",
         () => RendererParameters.Read(scratch));
 }
-Check("renderer manifest respects float32 boundaries and calibrated method advertisements",
-    capabilities.SupportsHanatos2026("kodak_portra_400") && !capabilities.SupportsHanatos2026("missing"));
+Check("Hanatos 2026 remains available for calibrated stocks when another stock lacks its calibration",
+    capabilities.SupportsSpectralMethod("kodak_portra_400", "hanatos2026")
+    && capabilities.SupportsSpectralMethod("new", "hanatos2026")
+    && !capabilities.SupportsSpectralMethod("legacy", "hanatos2026"));
+Check("Hanatos 2025 requires its own independent stock calibration",
+    capabilities.SupportsSpectralMethod("legacy", "hanatos2025")
+    && !capabilities.SupportsSpectralMethod("new", "hanatos2025"));
+Check("an advertised stock without a Hanatos calibration can use Mallett",
+    capabilities.SupportsSpectralMethod("uncalibrated", "mallett2019")
+    && !capabilities.SupportsSpectralMethod("uncalibrated", "hanatos2025")
+    && !capabilities.SupportsSpectralMethod("uncalibrated", "hanatos2026")
+    && !capabilities.SupportsSpectralMethod("unknown", "mallett2019")
+    && !capabilities.SupportsSpectralMethod("legacy", "unknown"));
+capabilities.VerifyArguments(["--stock", "legacy", "--mode", "scan", "--spectral-method", "hanatos2025"]);
+capabilities.VerifyArguments(["--spectral-method", "hanatos2026", "--stock", "new", "--mode", "print"]);
+Throws<InvalidDataException>("a valid stock and method still require calibration as a pair",
+    () => capabilities.VerifyArguments(["--spectral-method", "hanatos2026", "--stock", "legacy"]));
 Check("an uncalibrated APD mode is hidden even if the parser knows its name",
     !capabilities.SupportsChoice("mode", "process_negative") && capabilities.SupportsChoice("mode", "scan"));
 Throws<InvalidDataException>("unsupported calibrated mode is refused in assembled arguments",

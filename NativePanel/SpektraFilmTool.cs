@@ -518,6 +518,7 @@ internal static class SpektraFilmTool
         private readonly Guid documentIdentity;
         private DispatcherOperation? selectionSync;
         private LookOptions? options;
+        private RendererParameters? rendererParameters;
         private VariantLook? defaultLook;
         private bool controlsLoadFailed;
         private bool copyingSupportDetails;
@@ -572,7 +573,10 @@ internal static class SpektraFilmTool
             });
             AddStock(controls, "film-stock", "Film stock", film, () =>
             {
+                if (settingValues)
+                    return;
                 SetScanOptions();
+                SetSpectralOptions();
                 RefreshLook();
             });
             scanInvert.Checked += (_, _) => RefreshLook();
@@ -1628,6 +1632,8 @@ internal static class SpektraFilmTool
             var selectedMethod = Find(available.SpectralMethods, settings.SpectralMethod);
             if (selectedMode.Id == "print" && selectedFilm.Kind == "positive")
                 throw new InvalidDataException("This positive film needs scan mode.");
+            if (!rendererParameters!.SupportsSpectralMethod(selectedFilm.Id, selectedMethod.Id))
+                throw new LookUnsupportedException($"The installed renderer cannot use {selectedMethod.Label} with {selectedFilm.Label}.");
             return (selectedMode, selectedFilm, selectedPaper, selectedMethod);
         }
 
@@ -1641,8 +1647,9 @@ internal static class SpektraFilmTool
                 mode.SelectedItem = selectedMode;
                 SetModeControls();
                 film.SelectedItem = selectedFilm;
+                SetScanOptions();
                 paper.SelectedItem = selectedPaper;
-                spectralMethod.SelectedItem = selectedMethod;
+                SetSpectralOptions(selectedMethod.Id);
                 filmPushPullMode.SelectedIndex = settings.FilmPushPullMode == "experimental" ? 1 : 0;
                 scanInvert.IsChecked = settings.ScanInvert;
                 exposure.Value = settings.Exposure;
@@ -1910,11 +1917,11 @@ internal static class SpektraFilmTool
                 renderer.VerifyBooleanControl("ir-enabled");
                 foreach (var (stateKey, workerKey) in FilmControls.DevelopmentRendererParameters)
                     development[stateKey].Slider.BindRenderer(renderer, workerKey, expectedInteger: false);
-                if (!renderer.SupportsChoice("spectral-method", "hanatos2026")
-                    || !available.Films.All(stock => renderer.SupportsHanatos2026(stock.Id)))
-                    available = available with { SpectralMethods = available.SpectralMethods.Where(method => method.Id != "hanatos2026").ToArray() };
-                renderer.VerifyOptions("spectral-method", available.SpectralMethods.Select(method => method.Id));
+                foreach (var stock in available.Films)
+                    if (!available.SpectralMethods.Any(method => renderer.SupportsSpectralMethod(stock.Id, method.Id)))
+                        throw new InvalidDataException($"No spectral reconstruction method is available for {stock.Label}. Reinstall the matching runtime.");
                 opticalPreview.VerifyRendererOptions(renderer);
+                rendererParameters = renderer;
                 options = available with { Films = SortStocks(available.Films, false), Papers = SortStocks(available.Papers, true) };
                 SetDefaults();
                 if (CurrentSettings() is { } initial)
@@ -1926,6 +1933,7 @@ internal static class SpektraFilmTool
             catch (Exception error)
             {
                 options = null;
+                rendererParameters = null;
                 controlsLoadFailed = true;
                 controls.IsEnabled = false;
                 Report(error);
@@ -1962,6 +1970,7 @@ internal static class SpektraFilmTool
                 printExposure.SetAvailabilityHint(printHint);
                 opticalPreview.SetPrintMode(inPrintMode);
                 SetScanOptions();
+                SetSpectralOptions();
             }
             finally
             {
@@ -1973,6 +1982,29 @@ internal static class SpektraFilmTool
         {
             var canInvert = mode.SelectedItem is Stock { Id: "scan" } && film.SelectedItem is Stock { Kind: "negative" };
             scanInvert.Visibility = canInvert ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void SetSpectralOptions(string? preferred = null)
+        {
+            if (options is null || rendererParameters is null || film.SelectedItem is not Stock selectedFilm)
+                return;
+            preferred ??= (spectralMethod.SelectedItem as Stock)?.Id;
+            var choices = options.SpectralMethods
+                .Where(method => rendererParameters.SupportsSpectralMethod(selectedFilm.Id, method.Id)).ToArray();
+            var selected = choices.FirstOrDefault(method => method.Id == preferred)
+                ?? choices.FirstOrDefault(method => method.Id == DefaultSpectralMethod) ?? choices[0];
+            var previousSetting = settingValues;
+            settingValues = true;
+            try
+            {
+                if (spectralMethod.ItemsSource is not Stock[] previous || !choices.SequenceEqual(previous))
+                    spectralMethod.ItemsSource = choices;
+                spectralMethod.SelectedItem = selected;
+            }
+            finally
+            {
+                settingValues = previousSetting;
+            }
         }
 
         private void SetDefaults()
@@ -1987,10 +2019,9 @@ internal static class SpektraFilmTool
                 mode.SelectedItem = options.Modes.First(stock => stock.Id == "print");
                 paper.ItemsSource = options.Papers;
                 paper.SelectedItem = options.Papers.First(stock => stock.Id == DefaultPaper);
-                spectralMethod.ItemsSource = options.SpectralMethods;
-                spectralMethod.SelectedItem = options.SpectralMethods.First(stock => stock.Id == DefaultSpectralMethod);
                 SetModeControls();
                 film.SelectedItem = options.Films.First(stock => stock.Id == DefaultFilm);
+                SetSpectralOptions(DefaultSpectralMethod);
                 scanInvert.IsChecked = false;
                 filmPushPullMode.SelectedIndex = 0;
                 exposure.ResetToDefault();

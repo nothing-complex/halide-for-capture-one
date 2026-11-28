@@ -103,7 +103,7 @@ Export supports a canvas up to 100 megapixels and 16,384 pixels per edge when sy
 
 Choose a 33- or 65-point LUT from **Presets and LUT export**. The LUT uses the same Vulkan film engine as image processing, with sRGB input and output and the selected look strength. Before export, the panel lists image-dependent effects outside the LUT, such as grain, halation, diffusion and sharpening. **Cancel LUT export** preserves any existing destination until the new file commits. Keep the attribution in the LUT header if you share it. [Profile and LUT license](upstream-spektrafilm/SPEKTRAFILM_LICENSE.txt)
 
-The bundled renderer describes its supported settings in `renderer/parameter-capabilities.json`. The panel checks that description before loading its controls. Hanatos 2026 is offered when the renderer includes the calibrated film data. The Windows still workflow exposes Print Simulation and Scan Film, including scan inversion.
+The bundled renderer describes its supported settings in `renderer/parameter-capabilities.json`. The panel checks that description before loading its controls. Hanatos 2025 and 2026 appear when the selected film stock has the matching calibration. When you choose a different stock, Spektrafilm keeps your method if available and otherwise selects an available one. A saved look that requires missing calibration keeps its original settings and reports the problem. The Windows still workflow exposes Print Simulation and Scan Film, including scan inversion.
 
 Each new Windows ZIP includes a generated `CAPABILITIES.md` with the verified Capture One hosts, worker settings, value ranges and defaults, and an inventory of the native panel controls. The package manifest records the document's checksum.
 

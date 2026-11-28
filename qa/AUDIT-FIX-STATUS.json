@@ -1322,7 +1322,8 @@
         "Use the film development definitions to omit all 12 print-only arguments in Scan Negative while retaining every persisted control value. A legacy Developer exhaustion value only blocks the print path, where the panel still explains how to clear it. The state suite passes 965 checks, the 112-control compiled contract passes, and the updated licensed control fixture builds.",
         "Use the same film and optical control definitions for stable Windows UI Automation IDs, labels and defaults. Expose disabled prerequisites through UI Automation while retaining staged values and default help. Licensed Scan Negative coverage verifies that print stock, the print section and print diffusion announce the Print Simulation prerequisite. The Metering default and its conditional help are independently verified in both states. The state and recovery suite passes 989 checks.",
         "Interpret sparse version-one looks through the same authored development defaults and integer optical types used by native controls. Keep the saved file unchanged. Batch preflight validates loaded stock, film mode and optics, and preserves dormant inversion in the saved look. Pass 1,024 state checks and 49 licensed Capture One 16.4.6 checks. The exact batch and panel arguments match for sparse development and fractional legacy grain, and all 202 native control entries match the tracked inventory.",
-        "Configure a read-only hosted Windows job to build the real renderer and verify compiled numeric types, ranges, defaults and optical choices. The same build command passes locally with all 112 numeric controls and Vulkan device discovery disabled."
+        "Configure a read-only hosted Windows job to build the real renderer and verify compiled numeric types, ranges, defaults and optical choices. The same build command passes locally with all 112 numeric controls and Vulkan device discovery disabled.",
+        "Drive the reconstruction menu and archived look validation from the exact stock and method pair, using both compiled Hanatos flags. Check an intentionally changed stock, a missing calibration, and the archived-look refusal on the real 16.4.6 tool. The real compiled descriptor covers all 20 public stock selections, retains the Hanatos 2025 default and validates all 112 numeric controls. The spectral checks passed. The broader run stopped after 364 assertions at the previously shelved detach receipt check."
       ],
       "evidence_paths": [
         "NativePanel/LookStateValidation.cs",
@@ -1357,7 +1358,10 @@
         ".test-results/legacy-render-settings-state-20261128.log",
         ".test-results/host-legacy-render-settings-20261128/host-smoke.log",
         ".test-results/ci-compiled-renderer-20261128/build.log",
-        ".github/workflows/contracts.yml"
+        ".github/workflows/contracts.yml",
+        ".test-results/stock-spectral-capabilities-20261128/state.log",
+        ".test-results/stock-spectral-capabilities-20261128/compiled.log",
+        ".test-results/host-stock-spectral-capabilities-20261128/host-smoke.log"
       ],
       "remaining_work": [
         "Extend schema availability checks to the remaining backend conditions and verify any newly added historical schema transitions. Observe the configured public compiled-renderer check on GitHub Actions. The local Windows source build and native control inventory are verified."
@@ -2151,7 +2155,8 @@
         "The managed film slider definitions now drive units, range validation, defaults and wire mapping. UI integer behavior comes directly from the compiled parameter type, while old out-of-type fractional values are normalized on load before constructing renderer arguments. The licensed test verifies continuous optics still preserve fractional values.",
         "The optical definitions now drive presentation, persisted ranges and wire option ownership. The Windows panel build checks every managed renderer option type and choice against the actual worker descriptor. All 112 numeric controls accept their authored minimum, default and maximum.",
         "Apply the same print stage boundary to live preview, native still export and LUT arguments. Both scan encodings produce byte-identical Vulkan frames with and without the dormant print development and optics options. Print Simulation changes with both groups. The standalone worker passes 24 renders across the actual preview and export streams.",
-        "Use explicit compiled integer types and authored missing-value defaults at the v1 render boundary. The native saved Hanatos 2025 method and fractional continuous optics are preserved, integer controls round as they do in the Viewer, and unsupported film/mode combinations fail before batch development. The new independent source build verifies 112 numeric types and bounds against the actual public worker."
+        "Use explicit compiled integer types and authored missing-value defaults at the v1 render boundary. The native saved Hanatos 2025 method and fractional continuous optics are preserved, integer controls round as they do in the Viewer, and unsupported film/mode combinations fail before batch development. The new independent source build verifies 112 numeric types and bounds against the actual public worker.",
+        "Admit calibrated reconstruction per film stock and method, retaining prior Hanatos 2025 settings for supported films. One missing flag no longer hides the method for every film. Unavailable saved pairs fail visibly before changing controls and before native batch source capture. The state and recovery suite passes 1,033 checks, and its compiled contract verifies an available method for every public film stock."
       ],
       "evidence_paths": [
         "stocks.json",
@@ -2175,10 +2180,13 @@
         ".test-results/host-optical-schema-inventory-20261120",
         ".test-results/print-stage-20261121/print-scan-vulkan.log",
         ".test-results/host-legacy-render-settings-20261128/host-smoke.log",
-        ".test-results/ci-compiled-renderer-20261128/build/still-renderer/Release/parameter-capabilities.json"
+        ".test-results/ci-compiled-renderer-20261128/build/still-renderer/Release/parameter-capabilities.json",
+        ".test-results/stock-spectral-capabilities-20261128/compiled.log",
+        ".test-results/host-stock-spectral-capabilities-20261128/stock-spectral-capability-fixture.json",
+        ".test-results/host-stock-spectral-capabilities-20261128/host-smoke.log"
       ],
       "remaining_work": [
-        "Extend the declared dependencies to the remaining optional renderer capability conditions. Preserve the verified v1 interpretation when adding subsequent appearance versions.",
+        "Extend the declared dependencies beyond the verified reconstruction, paper-stage, optical and grain prerequisites to any further optional renderer conditions. Preserve the verified v1 interpretation when adding subsequent appearance versions.",
         "Check host colour generation against native reference probes on each supported host; a worker accepting an encoding does not prove the exact native RAW transform."
       ],
       "original_acceptance_tests": [
