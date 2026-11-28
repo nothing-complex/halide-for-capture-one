@@ -71,6 +71,7 @@ internal sealed class SpatialPreview : IDisposable
     private bool warmingDraft;
     private int lastDraftRevision = -1;
     private bool dragging;
+    private int dragGesture;
     private long lastDragChange;
     private HostImageSource.Frame? source;
     private HostImageSource.PreviewCropIdentity? sourceCropIdentity;
@@ -616,6 +617,8 @@ internal sealed class SpatialPreview : IDisposable
             lastDragChange = Environment.TickCount64;
         queued = true;
         InvalidateSettledFrame();
+        if (CompareSource)
+            viewer.ClearRegion();
         selectionUnavailable = false;
         retryViewer.Visibility = Visibility.Collapsed;
         inputRevision++;
@@ -646,6 +649,7 @@ internal sealed class SpatialPreview : IDisposable
         if (renderingFinal) pending?.Cancel();
         if (warmingDraft) pendingDraft?.Cancel();
         dragging = true;
+        dragGesture++;
         lastDragChange = 0;
         SliderDragActivity?.Invoke(true);
     }
@@ -1775,6 +1779,7 @@ internal sealed class SpatialPreview : IDisposable
     private void ReleaseSourceBuffers(bool keepDraftRenderer)
     {
         ResetDraft(keepRenderer: keepDraftRenderer);
+        viewer.ClearRegion();
         source = null;
         sourceCropIdentity = null;
         sourceSize = null;
@@ -1956,7 +1961,12 @@ internal sealed class SpatialPreview : IDisposable
         if (admission.Work == PreviewWork.Drag)
         {
             if (source is { } liveSource && getSettings() is { } draftLook)
+            {
+                if (pending is null && await TryRefreshRegionalDraftAsync(selectedVariant, revision, liveSource,
+                    selectedSpace, encoding, draftLook, size, dragEdge))
+                    return;
                 await RefreshDraftAsync(selectedVariant, revision, liveSource, selectedSpace, encoding, draftLook, size, dragEdge);
+            }
             return;
         }
         if (admission.Work == PreviewWork.Wait)
@@ -2210,6 +2220,54 @@ internal sealed class SpatialPreview : IDisposable
         draftResultLease = null;
     }
 
+    private async Task<bool> TryRefreshRegionalDraftAsync(Guid variant, NativeImageRevision revision,
+        HostImageSource.Frame frame, OpticalInput input, OpticalOption encoding, LookSettings look, string viewerSize, int dragEdge)
+    {
+        if (renderer is not { SupportsPackedRegion: true } worker || look.Strength != 1 || encoding.Id != "srgb"
+            || SelectedOpticalChoice("grain-model") == "synthesis" || values["enlarger-scale"].Value != 1
+            || !viewer.TryGetDragRegion(variant, frame.Width, frame.Height, dragEdge, out var region))
+            return false;
+
+        var args = RendererOptions(look, input.Id, encoding.Id, draft: true);
+        var version = inputRevision;
+        var gesture = dragGesture;
+        lastDraftRevision = version;
+        var started = Stopwatch.GetTimestamp();
+        using var job = new CancellationTokenSource();
+        pendingDraft = job;
+        try
+        {
+            var pixels = await worker.RenderRegionAsync(frame.Width, frame.Height, frame.FloatBytes, args, region, job.Token);
+            if (pixels is null)
+                return false;
+            var filmMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            var receipt = worker.LastRender;
+            var bitmapStarted = Stopwatch.GetTimestamp();
+            var bitmap = await Task.Run(() => CreateDisplayBitmap(region.Width, region.Height, pixels), job.Token);
+            job.Token.ThrowIfCancellationRequested();
+            if (gesture != dragGesture || !DraftContextMatches(variant, frame, input, encoding, viewerSize, dragEdge)
+                || !HostImageSource.IsCurrentAvailableSource(window, variant, revision))
+                return true;
+            var timing = BriefPaintTiming(frame, ViewerFrameStage.Drag, started, version, dragEdge, input, encoding,
+                look.Strength, null, filmMs, Stopwatch.GetElapsedTime(bitmapStarted).TotalMilliseconds, receipt);
+            return viewer.ShowRegion(variant, bitmap, region, frame.Width, frame.Height,
+                timing is { } sample ? sample with { Region = region } : null);
+        }
+        catch (OperationCanceledException) { return true; }
+        catch (Exception error)
+        {
+            StartupHook.Log("Spektrafilm regional Viewer preview: " + error.GetBaseException().Message);
+            return gesture != dragGesture || !DraftContextMatches(variant, frame, input, encoding, viewerSize, dragEdge);
+        }
+        finally { pendingDraft = null; }
+    }
+
+    private bool DraftContextMatches(Guid variant, HostImageSource.Frame frame, OpticalInput input, OpticalOption encoding,
+        string viewerSize, int dragEdge) =>
+        WantsDragPreview && !OutputRenderActive && activeVariant == variant && ReferenceEquals(source, frame)
+        && ReferenceEquals(inputSpace.SelectedItem, input) && ReferenceEquals(outputSpace.SelectedItem, encoding)
+        && ViewerRenderSize == viewerSize && DragLongEdge == dragEdge;
+
     private async Task TryShowInitialPreviewAsync(HostImageSource.Frame frame, long started, double nativeDevelopmentMs,
         NativeImageRevision revision, Guid variant, OpticalInput inputColor, OpticalOption encoding, double strength, string[] args,
         int dragEdge, int version, CancellationToken token)
@@ -2267,6 +2325,7 @@ internal sealed class SpatialPreview : IDisposable
         var args = look.Strength > 0 ? RendererOptions(look, inputColor.Id, encoding.Id, draft: true) : Array.Empty<string>();
         var started = Stopwatch.GetTimestamp();
         var version = inputRevision;
+        var gesture = dragGesture;
         double? filmMs = null;
         OpticalRenderReceipt? receipt = null;
         var offered = false;
@@ -2311,9 +2370,7 @@ internal sealed class SpatialPreview : IDisposable
             job.Token.ThrowIfCancellationRequested();
             // A brief frame may trail slider motion, as long as the gesture and its source are still current.
             var publication = RenderCoordination.AssessPreviewResult(
-                WantsDragPreview && !OutputRenderActive && activeVariant == selectedVariant && ReferenceEquals(source, input)
-                && ReferenceEquals(inputSpace.SelectedItem, inputColor) && ReferenceEquals(outputSpace.SelectedItem, encoding)
-                && ViewerRenderSize == viewerSize && DragLongEdge == dragEdge,
+                gesture == dragGesture && DraftContextMatches(selectedVariant, input, inputColor, encoding, viewerSize, dragEdge),
                 () => HostImageSource.IsCurrentAvailableSource(window, selectedVariant, revision));
             if (publication != PreviewPublication.Present)
                 return;
@@ -2414,6 +2471,7 @@ internal sealed class SpatialPreview : IDisposable
     private void PublishFrame(Guid variant, BitmapSource frame, ViewerFrameStage stage, string detail,
         ViewerFrameTiming? timing, bool refreshPresentation = false)
     {
+        viewer.ClearRegion();
         viewerFrame = frame;
         frameCurrent = stage == ViewerFrameStage.Settled;
         if (frameCurrent) showSource.IsEnabled = true;
@@ -2495,9 +2553,12 @@ internal sealed class SpatialPreview : IDisposable
     internal string[] RendererOptions(LookSettings look, string inputColor, string outputColor, bool export = false, bool draft = false) =>
         LookRendererOptions.Build(look, inputColor, outputColor, export, draft, CaptureSettings(), fastSynthesis.IsChecked == true);
 
-    private static BitmapSource CreateDisplayBitmap(HostImageSource.Frame frame, byte[] pixels)
+    private static BitmapSource CreateDisplayBitmap(HostImageSource.Frame frame, byte[] pixels) =>
+        CreateDisplayBitmap(frame.Width, frame.Height, pixels);
+
+    private static BitmapSource CreateDisplayBitmap(int width, int height, byte[] pixels)
     {
-        var image = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32, null, pixels, frame.Width * 4);
+        var image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4);
         image.Freeze();
         return image;
     }

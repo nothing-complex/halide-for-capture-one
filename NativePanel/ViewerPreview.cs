@@ -17,6 +17,7 @@ using P1.C1.Tools.Viewer;
 using P1.C1.Tools.Viewer.WPFViewing;
 using P1.C1.ViewModels.Viewer;
 using PaintEventArgs = P1.C1.Tools.Viewer.WPFViewing.WPFControlWithGDIOnPaint.PaintEventArgsWithWPFContext;
+using SourceRectangle = System.Drawing.Rectangle;
 
 internal sealed class ViewerPreview : IDisposable
 {
@@ -28,6 +29,8 @@ internal sealed class ViewerPreview : IDisposable
     private readonly byte[] sampleBytes = new byte[4];
     private Attachment? attachment;
     private (BitmapSource Bitmap, ViewerFrameTiming Timing)? firstPaint;
+    private (BitmapSource Bitmap, SourceRectangle Bounds, int Width, int Height)? region;
+    private IDisposable? regionLease;
     private DispatcherOperation? statusNotification;
     private BitmapSource? clippingSource;
     private BitmapSource? clippingMask;
@@ -43,6 +46,45 @@ internal sealed class ViewerPreview : IDisposable
 
     internal double? ProjectedLongEdge(Guid variant) => UnavailableReason is null && attachment is { HasDrawn: true, PaintUnavailable: null } current
         && current.VariantId == variant ? current.ProjectedLongEdge : null;
+
+    internal bool TryGetDragRegion(Guid variant, int width, int height, int dragEdge, out SourceRectangle bounds)
+    {
+        bounds = default;
+        return attachment is { } current && current.VariantId == variant && Availability(current) is null
+            && TryReadGeometry(current, width, height, out var geometry)
+            && geometry.TryGetDragRegion(width, height, dragEdge, out bounds);
+    }
+
+    internal bool ShowRegion(Guid variant, BitmapSource bitmap, SourceRectangle bounds, int width, int height, ViewerFrameTiming? timing)
+    {
+        if (attachment is not { } current || current.VariantId != variant || Availability(current) is not null
+            || bitmap.PixelWidth != bounds.Width || bitmap.PixelHeight != bounds.Height
+            || !TryReadGeometry(current, width, height, out var geometry) || !geometry.CanPaintRegion(width, height, bounds))
+            return false;
+        var lease = ViewerCacheBudget.Shared.TryRetain((long)bounds.Width * bounds.Height * 4);
+        if (lease is null)
+            return false;
+        regionLease?.Dispose();
+        regionLease = lease;
+        region = (bitmap, bounds, width, height);
+        if (timing is { } first)
+            TrackFirstPaint(bitmap, first);
+        Invalidate(current.View);
+        return true;
+    }
+
+    internal void ClearRegion()
+    {
+        if (region is not { } previous)
+            return;
+        region = null;
+        regionLease?.Dispose();
+        regionLease = null;
+        if (ReferenceEquals(firstPaint?.Bitmap, previous.Bitmap))
+            DiscardUnpaintedFrame();
+        if (attachment is { } current)
+            Invalidate(current.View);
+    }
 
     internal double? MeasureBeforePaint(Guid variant)
     {
@@ -90,7 +132,8 @@ internal sealed class ViewerPreview : IDisposable
     {
         if (disposed)
             return false;
-        if (firstPaint is { } pending && !ReferenceEquals(pending.Bitmap, bitmap))
+        if (firstPaint is { } pending && !ReferenceEquals(pending.Bitmap, bitmap)
+            && !ReferenceEquals(pending.Bitmap, region?.Bitmap))
             DiscardUnpaintedFrame();
 
         try
@@ -106,6 +149,8 @@ internal sealed class ViewerPreview : IDisposable
                 SetStatus(reason);
                 if (changed || refreshPresentation || !ReferenceEquals(current.Bitmap, bitmap))
                 {
+                    if (!ReferenceEquals(current.Bitmap, bitmap))
+                        ClearRegion();
                     current.Bitmap = bitmap;
                     Invalidate(current.View);
                 }
@@ -191,6 +236,9 @@ internal sealed class ViewerPreview : IDisposable
     {
         var previous = attachment;
         attachment = null;
+        region = null;
+        regionLease?.Dispose();
+        regionLease = null;
         if (previous is null)
             return;
 
@@ -251,6 +299,7 @@ internal sealed class ViewerPreview : IDisposable
     {
         if (UnavailableReason is not null || attachment is not { Geometry: { } geometry } current
             || !ReferenceEquals(current.PaintedBitmap, current.Bitmap)
+            || current.PaintedRegion is not null
             || current.Bitmap.Format != PixelFormats.Bgra32 || Availability(current) is not null)
             return null;
         var dpi = VisualTreeHelper.GetDpi(current.Painter);
@@ -276,13 +325,11 @@ internal sealed class ViewerPreview : IDisposable
             }
 
             var drawing = args.WPFDC;
-            var model = current.View.ViewerModel;
-            var clip = model.GetClipRectangle();
             var width = current.Bitmap.PixelWidth;
             var height = current.Bitmap.PixelHeight;
             // The native painter scales physical pixels into DIPs. Validate the
             // full-image corners TL, TR, BR, BL and use its pan/zoom/crop clip.
-            if (drawing is null || !ViewerGeometry.TryCreate(clip, model.CanvasCoordinates, width, height, out var geometry))
+            if (drawing is null || !TryReadGeometry(current, width, height, out var geometry))
             {
                 SetStatus(current.PaintUnavailable = WaitingForGeometry);
                 return;
@@ -302,19 +349,21 @@ internal sealed class ViewerPreview : IDisposable
             }
 
             drawing.PushClip(cachedClip);
+            BitmapSource? paintedRegion = null;
             try
             {
-                drawing.PushTransform(transform);
-                try
+                if (region is { } patch && TryReadGeometry(current, patch.Width, patch.Height, out var regionGeometry)
+                    && regionGeometry.CanPaintRegion(patch.Width, patch.Height, patch.Bounds))
                 {
-                    var destination = new Rect(0, 0, width, height);
-                    drawing.DrawImage(current.Bitmap, destination);
-                    if (ReferenceEquals(current.Bitmap, clippingSource) && clippingMask is { } mask)
-                        drawing.DrawImage(mask, destination);
+                    var bounds = patch.Bounds;
+                    DrawImage(drawing, new MatrixTransform(regionGeometry.Transform), patch.Bitmap,
+                        new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height));
+                    paintedRegion = patch.Bitmap;
                 }
-                finally
+                else
                 {
-                    drawing.Pop();
+                    DrawImage(drawing, transform, current.Bitmap, new Rect(0, 0, width, height),
+                        ReferenceEquals(current.Bitmap, clippingSource) ? clippingMask : null);
                 }
             }
             finally
@@ -331,10 +380,12 @@ internal sealed class ViewerPreview : IDisposable
             current.ProjectedLongEdge = geometry.ProjectedLongEdge;
             current.Geometry = geometry;
             current.PaintedBitmap = current.Bitmap;
-            if (firstPaint is { } pending && ReferenceEquals(pending.Bitmap, current.Bitmap))
+            current.PaintedRegion = paintedRegion;
+            var painted = paintedRegion ?? current.Bitmap;
+            if (firstPaint is { } pending && ReferenceEquals(pending.Bitmap, painted))
             {
                 firstPaint = null;
-                pending.Timing.Log(width, height);
+                pending.Timing.Log(painted.PixelWidth, painted.PixelHeight);
             }
             SetStatus(null);
         }
@@ -345,6 +396,25 @@ internal sealed class ViewerPreview : IDisposable
                 StartupHook.Log(ErrorMessage(error));
             SetStatus(current.PaintUnavailable = reason);
         }
+    }
+
+    private static bool TryReadGeometry(Attachment attachment, int width, int height, out ViewerGeometry geometry)
+    {
+        var model = attachment.View.ViewerModel;
+        return ViewerGeometry.TryCreate(model.GetClipRectangle(), model.CanvasCoordinates, width, height, out geometry);
+    }
+
+    private static void DrawImage(DrawingContext drawing, MatrixTransform transform, BitmapSource bitmap, Rect destination,
+        BitmapSource? mask = null)
+    {
+        drawing.PushTransform(transform);
+        try
+        {
+            drawing.DrawImage(bitmap, destination);
+            if (mask is not null)
+                drawing.DrawImage(mask, destination);
+        }
+        finally { drawing.Pop(); }
     }
 
     private static bool IsSelected(ICaptureOneDocument document, Guid variantId) =>
@@ -503,6 +573,7 @@ internal sealed class ViewerPreview : IDisposable
         internal MatrixTransform? Transform { get; set; }
         internal ViewerGeometry? Geometry { get; set; }
         internal BitmapSource? PaintedBitmap { get; set; }
+        internal BitmapSource? PaintedRegion { get; set; }
     }
 }
 
@@ -513,7 +584,7 @@ internal enum ViewerFrameStage { Settled, Initial, Drag }
 internal readonly record struct ViewerFrameTiming(long Started, long Ready, int SettingsGeneration, string Quality, bool AutoQuality,
     int SourceBitDepth, string SourceFormat, string HostVersion, string HostAssemblySha256, string InputEncoding, string FilmEncoding,
     bool FilmApplied, double? NativeDevelopmentMs, double? FilmRenderAndTransportMs, double? CreateDisplayBitmapMs, OpticalRenderReceipt? Render,
-    ViewerFrameStage Stage = ViewerFrameStage.Settled)
+    ViewerFrameStage Stage = ViewerFrameStage.Settled, SourceRectangle? Region = null)
 {
     internal static void LogUnpublished(ViewerFrameStage stage, int generation, long started, string outcome) =>
         StartupHook.Log("viewer.unpublished.v1", new
@@ -531,6 +602,7 @@ internal readonly record struct ViewerFrameTiming(long Started, long Ready, int 
             InputEncoding, FilmEncoding, FilmApplied, Width = width, Height = height, NativeDevelopmentMs, FilmRenderAndTransportMs,
             CreateDisplayBitmapMs, ReadyToPaintMs = Stopwatch.GetElapsedTime(Ready, painted).TotalMilliseconds,
             RequestToPaintMs = Stopwatch.GetElapsedTime(Started, painted).TotalMilliseconds,
+            Region = Region is { } region ? new { region.X, region.Y, region.Width, region.Height } : null,
             Worker = Render is { } worker ? new { worker.ProcessId, worker.Request, worker.SourceUploaded,
                 worker.PackedDisplay, worker.ParameterContract, worker.AssetContract } : null,
         });

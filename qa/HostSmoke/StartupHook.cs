@@ -243,7 +243,7 @@ public static partial class StartupHook
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_VIEWER_STRESS") == "1")
             {
                 ((CheckBox)Field(panel, "enableSpektraFilm")!).IsChecked = true;
-                await TestViewportQuality(spatial, variant);
+                await TestViewportQuality(spatial, variant, panel);
                 await TestViewerWorkerRestart(hosted, panel, spatial, store, variant);
                 var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
                 File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native Viewer stress assertions");
@@ -651,7 +651,7 @@ public static partial class StartupHook
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessageW(nint handle, uint message, nint wParam, nint lParam);
 
-    static async Task TestViewportQuality(object spatial, Guid variant)
+    static async Task TestViewportQuality(object spatial, Guid variant, object? regionalPanel = null)
     {
         var picker = (ComboBox)Field(spatial, "previewSize")!;
         var options = picker.ItemsSource.Cast<object>().ToArray();
@@ -734,6 +734,9 @@ public static partial class StartupHook
             Check(Math.Max((int)Prop(manual, "Width")!, (int)Prop(manual, "Height")!) == 2048 && (int)Prop(manual, "BitDepth")! == 16,
                 "manual quality applies its exact high-depth resolution after Auto");
             await TestNativePresentationMotion(spatial, view, variant, manual);
+            if (regionalPanel is not null && Field(spatial, "renderer") is { } worker
+                && worker.GetType().GetProperty("SupportsPackedRegion", Flags)?.GetValue(worker) is true)
+                await TestNativeRegionalDrag(regionalPanel, spatial, view, variant);
             await TestSaveViewerPng(spatial);
             await TestNativeDraftPyramid(spatial, manual);
             var manualProjection = Call(view, "ProjectedLongEdge", variant) as double?;

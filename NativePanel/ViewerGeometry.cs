@@ -72,6 +72,54 @@ internal readonly record struct ViewerGeometry(Rect Clip, Matrix Transform, doub
         return true;
     }
 
+    internal bool TryGetSourceBounds(int width, int height, out Rectangle bounds)
+    {
+        bounds = Rectangle.Empty;
+        var inverse = Transform;
+        if (width < 1 || height < 1 || !inverse.HasInverse)
+            return false;
+        inverse.Invert();
+        var visible = Rect.Transform(Clip, inverse);
+        if (!double.IsFinite(visible.Left) || !double.IsFinite(visible.Top)
+            || !double.IsFinite(visible.Right) || !double.IsFinite(visible.Bottom))
+            return false;
+        var x = (int)Math.Clamp(Math.Floor(visible.Left), 0, width);
+        var y = (int)Math.Clamp(Math.Floor(visible.Top), 0, height);
+        var right = (int)Math.Clamp(Math.Ceiling(visible.Right), 0, width);
+        var bottom = (int)Math.Clamp(Math.Ceiling(visible.Bottom), 0, height);
+        if (x >= right || y >= bottom)
+            return false;
+        bounds = Rectangle.FromLTRB(x, y, right, bottom);
+        return true;
+    }
+
+    internal bool TryGetDragRegion(int width, int height, int dragEdge, out Rectangle region)
+    {
+        region = Rectangle.Empty;
+        if (dragEdge < 1 || ProjectedLongEdge < Math.Max(width, height)
+            || !TryGetSourceBounds(width, height, out var visible))
+            return false;
+        // Extra pixels let WPF filter the bitmap at the clip edge and allow
+        // modest pan between the request and the paint without a second job.
+        const int padding = 48;
+        visible.Inflate(padding, padding);
+        visible.Intersect(new Rectangle(0, 0, width, height));
+        var pixels = (long)visible.Width * visible.Height;
+        if (pixels > (long)dragEdge * dragEdge || pixels * 2 > (long)width * height)
+            return false;
+        region = visible;
+        return true;
+    }
+
+    internal bool CanPaintRegion(int width, int height, Rectangle region)
+    {
+        if (!TryGetSourceBounds(width, height, out var visible))
+            return false;
+        visible.Inflate(1, 1);
+        visible.Intersect(new Rectangle(0, 0, width, height));
+        return region.Contains(visible);
+    }
+
     internal static Rectangle ScaleCrop(RectangleF crop, SizeF canvas, int width, int height)
     {
         var sx = (double)width / canvas.Width;

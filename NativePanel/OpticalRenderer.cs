@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -37,6 +38,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
     private bool negotiated;
     private int negotiatedMaxEdge, negotiatedMaxPixels;
     private bool negotiatedPackedDisplay;
+    private bool negotiatedPackedRegion;
     private bool negotiatedCancellation;
     private bool negotiatedProgress;
     private bool negotiatedGpuPlan;
@@ -48,6 +50,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
     internal string? ParameterContract { get; private set; }
     internal string? AssetContract { get; private set; }
     internal OpticalRenderReceipt? LastRender { get; private set; }
+    internal bool SupportsPackedRegion => negotiatedPackedRegion;
 
     internal Task<byte[]> RenderAsync(int width, int height, byte[] rgba, string[] arguments, CancellationToken stop,
         bool displayPixels = false) =>
@@ -56,6 +59,26 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
     internal Task<byte[]> WarmPreviewAsync(int width, int height, byte[] rgba, string[] arguments, CancellationToken stop,
         bool displayPixels) =>
         RenderWithPriorityAsync(width, height, rgba, arguments, stop, displayPixels, GpuWorkPriority.Warmup);
+
+    internal async Task<byte[]?> RenderRegionAsync(int width, int height, byte[] rgba, string[] arguments,
+        Rectangle region, CancellationToken stop)
+    {
+        ValidateRequest(width, height, rgba, arguments, displayPixels: true);
+        if (region.X < 0 || region.Y < 0 || region.Width < 1 || region.Height < 1
+            || region.Width > width - region.X || region.Height > height - region.Y)
+            throw new ArgumentOutOfRangeException(nameof(region));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop, lifetime.Token);
+        await requests.WaitAsync(linked.Token).ConfigureAwait(false);
+        try
+        {
+            if (disposed || !negotiatedPackedRegion || process is not { HasExited: false } accepted
+                || !HasResidentSource(width, height, rgba))
+                return null;
+            return await RenderCoreAsync(width, height, rgba, arguments, linked.Token, true, GpuWorkPriority.Interactive,
+                region, accepted).ConfigureAwait(false);
+        }
+        finally { FinishRequest(); }
+    }
 
     private async Task<byte[]> RenderWithPriorityAsync(int width, int height, byte[] rgba, string[] arguments, CancellationToken stop,
         bool displayPixels, GpuWorkPriority priority)
@@ -69,15 +92,21 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
             await shutdown.WaitAsync(linked.Token).ConfigureAwait(false);
             return await RenderCoreAsync(width, height, rgba, arguments, linked.Token, displayPixels, priority).ConfigureAwait(false);
         }
-        finally
-        {
-            var lease = TakeGpuLease();
-            requests.Release();
-            // A queued job can check this worker's residency as soon as the
-            // lease is released, so publish its idle state first.
-            lease?.Dispose();
-        }
+        finally { FinishRequest(); }
     }
+
+    private void FinishRequest()
+    {
+        var lease = TakeGpuLease();
+        requests.Release();
+        // A queued job can check this worker's residency as soon as the
+        // lease is released, so publish its idle state first.
+        lease?.Dispose();
+    }
+
+    private bool HasResidentSource(int width, int height, byte[] rgba) =>
+        sourceWidth == width && sourceHeight == height && source is not null
+        && source.TryGetTarget(out var previous) && ReferenceEquals(previous, rgba);
 
     private void ValidateRequest(int width, int height, byte[] rgba, string[] arguments, bool displayPixels)
     {
@@ -105,10 +134,10 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
     }
 
     private async Task<byte[]> RenderCoreAsync(int width, int height, byte[] rgba, string[] arguments,
-        CancellationToken stop, bool displayPixels, GpuWorkPriority priority)
+        CancellationToken stop, bool displayPixels, GpuWorkPriority priority, Rectangle? region = null, Process? residentWorker = null)
     {
         stop.ThrowIfCancellationRequested();
-        var renderer = GetProcess();
+        var renderer = residentWorker ?? GetProcess();
         var processId = renderer.Id;
         var signal = requestCancellation;
         var timeout = export || nativePreview ? TimeSpan.FromMinutes(8) : TimeSpan.FromSeconds(20);
@@ -121,9 +150,9 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         var input = renderer.StandardInput.BaseStream;
         var output = renderer.StandardOutput.BaseStream;
         GpuRenderPlan? admittedPlan = null;
-        var newSource = sourceWidth != width || sourceHeight != height
-            || source is null || !source.TryGetTarget(out var previous) || !ReferenceEquals(previous, rgba);
-        var verb = newSource ? (displayPixels ? "FRAME8" : "FRAME") : (displayPixels ? "REUSE8" : "REUSE");
+        var newSource = !HasResidentSource(width, height, rgba);
+        if (region.HasValue && (!negotiatedPackedRegion || newSource))
+            throw new InvalidOperationException("The full Viewer source is no longer resident.");
         try
         {
             if (!negotiated)
@@ -157,7 +186,10 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
             using var memory = RenderMemoryBudget.SystemMemory.Reserve(RenderAllocation.WorkerTransport, (long)width * height,
                 export ? "Free memory or choose a smaller output." : "Free memory or choose a smaller Viewer resolution.");
             var request = checked(++requestSequence);
-            var command = FormattableString.Invariant($"REQUEST {request} {verb} {width} {height}");
+            var verb = newSource ? (displayPixels ? "FRAME8" : "FRAME") : (displayPixels ? "REUSE8" : "REUSE");
+            var command = region is { } roi
+                ? FormattableString.Invariant($"REQUEST {request} REGION8 {width} {height} {roi.X} {roi.Y} {roi.Width} {roi.Height}")
+                : FormattableString.Invariant($"REQUEST {request} {verb} {width} {height}");
             var header = Encoding.ASCII.GetBytes(command + " " + options + "\n");
             if (negotiatedCancellation) signal?.Reset();
             frameInFlight = true;
@@ -205,7 +237,9 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
                     throw new RendererDeviceLostException(message);
                 throw new InvalidOperationException(message);
             }
-            if (code != 0 || size != (displayPixels ? rgba.Length / sizeof(float) : rgba.Length))
+            var expectedSize = region is { } bounds ? checked(bounds.Width * bounds.Height * 4)
+                : displayPixels ? rgba.Length / sizeof(float) : rgba.Length;
+            if (code != 0 || size != expectedSize)
                 throw new InvalidDataException("The optical renderer returned an invalid frame.");
 
             if (stop.IsCancellationRequested)
@@ -499,6 +533,8 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         negotiatedMaxEdge = maxSide;
         negotiatedMaxPixels = maxPixels;
         negotiatedPackedDisplay = packed.ValueKind == JsonValueKind.True;
+        negotiatedPackedRegion = nativePreview && negotiatedPackedDisplay
+            && value.TryGetProperty("packedRegion", out var region) && region.ValueKind == JsonValueKind.True;
         negotiatedCancellation = value.TryGetProperty("requestCancellation", out var cancellation)
             && cancellation.ValueKind == JsonValueKind.True && requestCancellation is not null;
         negotiatedProgress = negotiatedCancellation && ReportProgress is not null
@@ -689,6 +725,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         source = null;
         sourceWidth = sourceHeight = 0;
         negotiated = false;
+        negotiatedPackedRegion = false;
         negotiatedCancellation = false;
         negotiatedProgress = false;
         negotiatedGpuPlan = false;

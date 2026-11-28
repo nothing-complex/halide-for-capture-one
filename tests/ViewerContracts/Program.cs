@@ -114,6 +114,7 @@ internal static partial class Program
     private static void RunContracts(string folder)
     {
         TestGeometry();
+        TestRegionalViewerGeometry();
         TestDpiAndCropGeometry();
         TestFloatingBounds();
         TestViewportQuality();
@@ -1389,6 +1390,33 @@ internal static partial class Program
         invalid[0].X=float.NaN;
         Check(!ViewerGeometry.TryCreate(new RectangleF(0,0,500,500),invalid,2000,1000,out _),"Nonfinite geometry accepted");
         Console.WriteLine("Geometry: affine, mirror, rotation, shear, offscreen and invalid-corner probes passed.");
+    }
+
+    private static void TestRegionalViewerGeometry()
+    {
+        const int width = 2400, height = 1600;
+        var geometry = new ViewerGeometry(new System.Windows.Rect(600.25, 300.5, 700, 450), Matrix.Identity, width);
+        Check(geometry.TryGetSourceBounds(width, height, out var visible) && visible == new Rectangle(600, 300, 701, 451),
+            "regional bounds round outwards at the current native pixel clip");
+        Check(geometry.TryGetDragRegion(width, height, 1200, out var region) && region == new Rectangle(552, 252, 797, 547),
+            "regional request includes bounded sampling and pan room");
+        Check(!geometry.TryGetDragRegion(width, height, 400, out _)
+            && !(geometry with { ProjectedLongEdge = 2399 }).TryGetDragRegion(width, height, 1200, out _)
+            && !(geometry with { Clip = new System.Windows.Rect(0, 0, width, height) }).TryGetDragRegion(width, height, 2560, out _),
+            "regional work respects brief quality, image scale and the visible fraction");
+        var smallPan = geometry with { Transform = new Matrix(1, 0, 0, 1, -16, 12) };
+        var largePan = geometry with { Transform = new Matrix(1, 0, 0, 1, -220, 0) };
+        Check(smallPan.CanPaintRegion(width, height, region) && !largePan.CanPaintRegion(width, height, region),
+            "small pans retain regional coverage and larger pans use the whole-image frame");
+        var rotated = new ViewerGeometry(new System.Windows.Rect(300, 700, 400, 300),
+            new Matrix(0, 1, -1, 0, height, 0), width);
+        Check(rotated.TryGetSourceBounds(width, height, out var rotatedBounds) && rotatedBounds == new Rectangle(700, 900, 300, 400)
+            && rotated.TryGetDragRegion(width, height, 1200, out var rotatedRegion) && rotated.CanPaintRegion(width, height, rotatedRegion),
+            "rotated requests and presentation map to full-source pixels");
+        var mirrored = new ViewerGeometry(new System.Windows.Rect(-10, -5, 410, 305),
+            new Matrix(-1, 0, 0, 1, width, 0), width);
+        Check(mirrored.TryGetDragRegion(width, height, 1200, out var clipped) && clipped == new Rectangle(1952, 0, 448, 348)
+            && mirrored.CanPaintRegion(width, height, clipped), "mirrored edge requests clamp inside the actual source");
     }
 
     private static void TestDpiAndCropGeometry()

@@ -195,6 +195,111 @@ public static partial class StartupHook
         }
     }
 
+    private static async Task TestNativeRegionalDrag(object panel, object spatial, object viewer, Guid variant)
+    {
+        var model = LiveViewerModel(Prop(Field(viewer, "attachment")!, "View")!);
+        var fit = model.GetType().GetProperty("ZoomToFit", Flags)!;
+        var zoom = model.GetType().GetProperty("DisplayZoom", Flags)!;
+        var center = model.GetType().GetProperty("ViewCenter", Flags)!;
+        var beforeFit = fit.GetValue(model);
+        var beforeZoom = zoom.GetValue(model);
+        var beforeCenter = center.GetValue(model);
+        var exposure = Field(panel, "exposure")!;
+        var exposureValue = exposure.GetType().GetProperty("Value", Flags)!;
+        var baseline = (double)exposureValue.GetValue(exposure)!;
+        var strength = Field(panel, "strength")!;
+        var strengthValue = strength.GetType().GetProperty("Value", Flags)!;
+        var beforeStrength = strengthValue.GetValue(strength);
+        var compare = (CheckBox)Field(spatial, "showSource")!;
+        var beforeCompare = compare.IsChecked;
+        var save = (Button)Field(spatial, "savePreview")!;
+        var quality = (ComboBox)Field(spatial, "dragPreviewSize")!;
+        var beforeQuality = quality.SelectedItem;
+        var loading = spatial.GetType().GetField("loading", Flags)!;
+        void SelectQuality(object option)
+        {
+            loading.SetValue(spatial, true);
+            try { quality.SelectedItem = option; }
+            finally { loading.SetValue(spatial, false); }
+        }
+        async Task WaitFor(Func<bool> ready, string operation)
+        {
+            var started = Stopwatch.GetTimestamp();
+            while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(15))
+            {
+                if (ready()) return;
+                await Task.Delay(30);
+            }
+            throw new TimeoutException("The native regional Viewer did not finish " + operation);
+        }
+
+        try
+        {
+            compare.IsChecked = false;
+            strengthValue.SetValue(strength, 100d);
+            SelectQuality(quality.Items.Cast<object>().Single(option => Prop(option, "LongEdge") is 1600));
+            Call(spatial, "RequestRefresh");
+            await WaitFor(() => save.IsEnabled && Field(spatial, "pendingDraft") is null, "its full baseline");
+            var input = Field(spatial, "source")!;
+            var width = (int)Prop(input, "Width")!;
+            var height = (int)Prop(input, "Height")!;
+            var bitmap = (BitmapSource)Field(spatial, "viewerFrame")!;
+            var worker = Field(spatial, "renderer")!;
+            var processId = Prop(Prop(worker, "LastRender")!, "ProcessId");
+            Call(model, "ZoomToPointRelative", new PointF(.5f, .5f), 1.0f);
+            var geometry = viewer.GetType().GetMethod("TryGetDragRegion", Flags)!;
+            await WaitFor(() => geometry.Invoke(viewer, new object?[] { variant, width, height, 1600, null }) is true, "native zoom");
+            Call(spatial, "BeginSliderDrag");
+            BitmapSource? sharp = null;
+            var started = Stopwatch.GetTimestamp();
+            for (var step = 1; step <= 20 && sharp is null; step++)
+            {
+                exposureValue.SetValue(exposure, baseline + (baseline > 0 ? -1 : 1) * step * .05);
+                await Task.Delay(85);
+                sharp = Prop(Field(viewer, "attachment")!, "PaintedRegion") as BitmapSource;
+            }
+            var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            Check(sharp is not null && (long)sharp.PixelWidth * sharp.PixelHeight < (long)width * height / 2
+                && ReferenceEquals(Field(spatial, "viewerFrame"), bitmap) && ReferenceEquals(Field(spatial, "source"), input)
+                && Prop(input, "BitDepth") is 16 && !save.IsEnabled,
+                "actual slider changes at high zoom paint a bounded patch of the same RGB16 source and keep the full preview separate");
+            var receipt = Prop(worker, "LastRender")!;
+            Check(Equals(Prop(receipt, "ProcessId"), processId) && Prop(receipt, "SourceUploaded") is false
+                && Prop(receipt, "PackedDisplay") is true && ReferenceEquals(Field(spatial, "renderer"), worker),
+                "the painted drag patch uses the settled worker without resending the RAW development");
+            // Zooming out exposes pixels beyond the patch. The next native
+            // paint must use the full backdrop even before a new render settles.
+            fit.SetValue(model, true);
+            await WaitFor(() => Prop(Field(viewer, "attachment")!, "PaintedRegion") is null, "zoom-out fallback");
+            Check(ReferenceEquals(Field(spatial, "viewerFrame"), bitmap),
+                "the native paint pass falls back to the retained whole image when the patch no longer covers it");
+            Call(spatial, "EndSliderDrag");
+            await WaitFor(() => save.IsEnabled && Field(viewer, "region") is null
+                && Field(spatial, "viewerFrame") is BitmapSource settled && !ReferenceEquals(settled, bitmap), "the full settled frame");
+            Check(ReferenceEquals(Field(spatial, "source"), input)
+                && Field(spatial, "viewerFrame") is BitmapSource full && full.PixelWidth == width && full.PixelHeight == height,
+                "releasing the slider settles the complete bitmap for the existing Viewer consumers");
+            File.WriteAllText(Path.Combine(folder, "regional-drag.json"), JsonSerializer.Serialize(new
+            {
+                Width = width, Height = height, RegionWidth = sharp!.PixelWidth, RegionHeight = sharp.PixelHeight,
+                SourceBitDepth = 16, WorkerProcessId = processId, FirstObservedRegionalPaintMs = elapsed,
+            }, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        finally
+        {
+            Call(spatial, "EndSliderDrag");
+            exposureValue.SetValue(exposure, baseline);
+            strengthValue.SetValue(strength, beforeStrength);
+            compare.IsChecked = beforeCompare;
+            SelectQuality(beforeQuality);
+            zoom.SetValue(model, beforeZoom);
+            center.SetValue(model, beforeCenter);
+            fit.SetValue(model, beforeFit);
+            Call(spatial, "RequestRefresh");
+        }
+        await WaitFor(() => save.IsEnabled && Prop(viewer, "HasPainted") is true, "restoring the original view");
+    }
+
     private static async Task TestNativeAutoQualityMotion(object spatial, object viewer, Guid variant)
     {
         var model = LiveViewerModel(Prop(Field(viewer, "attachment")!, "View")!);

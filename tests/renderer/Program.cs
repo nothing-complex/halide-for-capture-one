@@ -138,6 +138,36 @@ internal static partial class Program
                     "worker without packed mode still supports the float path");
             }
             {
+                var root = Setup(scratch, "packed-region");
+                await using var renderer = new OpticalRenderer(nativePreview: true);
+                var pixels = Pixels(24);
+                var region = new System.Drawing.Rectangle(2, 1, 3, 2);
+                Check(await renderer.RenderRegionAsync(6, 4, pixels, [], region, default) is null
+                    && !File.Exists(Path.Combine(root, "renderer", "trace.txt")), "a regional render never starts a worker");
+                await renderer.RenderAsync(6, 4, pixels, [], default);
+                var accepted = renderer.LastRender;
+                Check(await renderer.RenderRegionAsync(6, 4, (byte[])pixels.Clone(), [], region, default) is null,
+                    "matching dimensions alone do not identify the accepted source");
+                await Throws<ArgumentOutOfRangeException>(() => renderer.RenderRegionAsync(6, 4, pixels, [],
+                    new System.Drawing.Rectangle(5, 1, 2, 2), default));
+                var cropped = await renderer.RenderRegionAsync(6, 4, pixels, [], region, default);
+                Check(cropped is { Length: 24 } && renderer.LastRender is { PackedDisplay: true, SourceUploaded: false } receipt
+                    && receipt.ProcessId == accepted!.Value.ProcessId, "regional output validates its own size and reuses the accepted worker");
+                await renderer.RenderAsync(6, 4, pixels, [], default);
+                var trace = File.ReadAllLines(Path.Combine(root, "renderer", "trace.txt"));
+                Check(trace.Length == 4 && trace[2].EndsWith(" REGION8 6 4 2 1 3 2") && trace[3].EndsWith(" REUSE 6 4"),
+                    "one regional request stays aligned and leaves the complete input resident");
+            }
+            {
+                var root = Setup(scratch, "valid");
+                await using var renderer = new OpticalRenderer(nativePreview: true);
+                var pixels = Pixels(2);
+                await renderer.RenderAsync(2, 1, pixels, [], default);
+                Check(await renderer.RenderRegionAsync(2, 1, pixels, [], new System.Drawing.Rectangle(0, 0, 1, 1), default) is null
+                    && !File.ReadAllText(Path.Combine(root, "renderer", "trace.txt")).Contains("REGION8"),
+                    "a worker without the optional regional capability continues using complete frames");
+            }
+            {
                 var root = Setup(scratch, "valid-error");
                 using var renderer = new OpticalRenderer(nativePreview: true);
                 await Throws<InvalidOperationException>(() => renderer.RenderAsync(1, 1, Pixels(1), [], default));
@@ -1012,6 +1042,7 @@ internal static partial class Program
                         maxSide = scenario == "limited-dimensions" ? 1 : 16384,
                         maxPixels = scenario switch { "bad-limits" => 0, "limited-dimensions" => 1, _ => 100_000_000 },
                         packedDisplay = scenario != "no-packed",
+                        packedRegion = scenario == "packed-region",
                         requestCancellation = scenario.StartsWith("cooperative", StringComparison.Ordinal),
                         gpuPlanSchema = scenario.StartsWith("gpu-plan", StringComparison.Ordinal) ? 1 : 0,
                         frameProgress = scenario.StartsWith("cooperative-progress", StringComparison.Ordinal)
@@ -1041,6 +1072,11 @@ internal static partial class Program
             if (verb == "METRICS")
             {
                 Reply(output, 0, "{\"schema\":1}"u8.ToArray(), request: scenario == "wrong-metrics-request" ? request + 1 : request);
+                continue;
+            }
+            if (verb == "REGION8")
+            {
+                Reply(output, 0, new byte[int.Parse(tokens[7]) * int.Parse(tokens[8]) * 4], request: request);
                 continue;
             }
             if (scenario == "hang-upload")
