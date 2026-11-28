@@ -1843,7 +1843,8 @@
         "Retain an explicit missing custom base at recipe capture and create it only on the accepted direct export path through a verified existing ancestor. A native dialog dismissal creates nothing. Pass 12,679 Windows checks, including cancellation and rejection of a real junction, and 91 licensed 16.4 checks covering Export, Previous Settings and a tokenized native batch. Independent decoding verifies all four new files contain 16-bit samples with all 256 low-byte values and the exact selected ICC. The donor catalog and all nine recipes verify.",
         "Guard the single-photo post-publication counter against a changed increment as well as a changed current value or filename. The 211-check licensed 16.4 fixture changes the increment from 3 to 7 during Save at counter 90 and verifies the confirmed TIFF still publishes while both native counter settings are preserved.",
         "Verify a read-only numbering forecast against a real two-photo Capture One batch with both Spektrafilm masters off. Use a fresh native observation token with its local value seeded. Future names match the actual files, including native Original Name and two Counter tokens. Values 41 and 44 use one step per photo and Capture One ends at 47. The 102-check fixture verifies exact embedded recipe ICC, 16-bit delivery, and the recipe and donor backups.",
-        "Run the forecast in confirmed native recipe batches. Save the approved paths and counter range before advancing the live counter. The 104-check native control and the 122-check licensed production fixture agree on Add Suffix and Skip, preserving the occupied TIFF and ending at 47. The enabled TIFF verifies the film path, 16-bit delivery and recipe ICC. The version 4 journal preserves filenames and tests reconciliation of a reserved range in the 12,703-check Windows suite."
+        "Run the forecast in confirmed native recipe batches. Save the approved paths and counter range before advancing the live counter. The 104-check native control and the 122-check licensed production fixture agree on Add Suffix and Skip, preserving the occupied TIFF and ending at 47. The enabled TIFF verifies the film path, 16-bit delivery and recipe ICC. The version 4 journal preserves filenames and tests reconciliation of a reserved range in the 12,703-check Windows suite.",
+        "Match Capture One 16.4.6 when Counter text appears in the recipe folder. The licensed native control proves that the folder manager preserves the token literally and only the filename consumes counter numbers. Remove the redundant refusal of numbered filenames inside that folder. The 150-check production fixture matches the independent native paths and counter values for both templates, verifies the film and 16-bit delivery, and matches the exact recipe ICC. The donor catalog and all nine recipes verify."
       ],
       "evidence_paths": [
         "NativePanel/SpektraFilmTool.cs",
@@ -1975,10 +1976,13 @@
         "tests/ViewerContracts/Program.cs",
         ".test-results/host-native-counter-collision-reference-20261128/counter-collision-reference.log",
         ".test-results/host-numbered-batch-20261128/first.passed",
-        ".test-results/host-numbered-batch-20261128/native-recipe-destination.json"
+        ".test-results/host-numbered-batch-20261128/native-recipe-destination.json",
+        ".test-results/host-numbered-subfolder-reference-20261128/numbered-native-subfolders.jsonl",
+        ".test-results/host-numbered-subfolder-production-20261128/native-recipe-destination.json",
+        ".test-results/host-numbered-subfolder-production-20261128/first.passed"
       ],
       "remaining_work": [
-        "Verify a real interruption and restart during a numbered batch in a licensed host. Tests cover reopening the journal and reconciling a saved range. Counter in subfolder templates and multiple simultaneously active recipes remain outside the verified route.",
+        "Verify a real interruption and restart during a numbered batch in a licensed host. Tests cover reopening the journal and reconciling a saved range. Multiple simultaneously active recipes remain outside the verified route.",
         "The wider location token matrix, automatic Overwrite, tiling and other format and quality settings remain open. Extend multi-folder checks to native confirmation, different filesystem and alias cases, and the outstanding interrupted retry in VE-13. The absent explicit custom base is verified on local NTFS for both native commands and native batch, with redirected automatic creation refused by the Windows contract.",
         "Determine whether the first existing-folder TIFF's repeatability outlier has a reproducible cause. Preserve the November 28 comparison rather than repeating the unchanged fixture.",
         "Verify editable guides with a licensed Studio or Enterprise document and selected native PSB recipes on an admitted Capture One 16.7 host. Cover 16.7 mask export metadata, watermark tokens, output profiles, post-film Screen and Print sharpening, remaining delivery settings and sidecars. Explicit overwrite still requires Save approval."

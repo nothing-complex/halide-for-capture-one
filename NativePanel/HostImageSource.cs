@@ -80,7 +80,6 @@ internal static class HostImageSource
         internal string? SuggestedFilename => Naming?.Stem;
         internal string? SuggestedDirectory => Location.Suggested;
         internal string? ExactDirectory => Location.Exact;
-        internal bool SubfolderUsesCounter => !string.IsNullOrWhiteSpace(Subfolder) && new DestinationName(Subfolder, null).HasCounter;
 
         internal bool MatchesBatchRecipe(RecipeInfo other) =>
             Name == other.Name && FormatId == other.FormatId && TiffBits == other.TiffBits && CropMode == other.CropMode

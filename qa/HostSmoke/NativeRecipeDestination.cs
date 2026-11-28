@@ -350,7 +350,9 @@ public static partial class StartupHook
                         "a skipped counter slot has its own receipt and the next selected image uses the next native number");
                     _ = VerifyDepth(secondOutput, PixelFormats.Rgb48, icc);
                     VerifyRange(skip);
-                    return new { renamed, skipped = skipped.Path, saved = saved.Path };
+                    var folderOnly = VerifyLiteralSubfolder(numberedFile: false);
+                    var folderAndFilename = VerifyLiteralSubfolder(numberedFile: true);
+                    return new { renamed, skipped = skipped.Path, saved = saved.Path, folderOnly, folderAndFilename };
                 }
                 finally
                 {
@@ -381,6 +383,41 @@ public static partial class StartupHook
                         && range.GetProperty("First").GetInt32() == 41 && range.GetProperty("Increment").GetInt32() == 3
                         && range.GetProperty("Reserved").GetBoolean(),
                         "the native batch journal records the exact completed reservation for safe recovery");
+                }
+
+                object VerifyLiteralSubfolder(bool numberedFile)
+                {
+                    var label = numberedFile ? "Folder and filename" : "Folder only";
+                    var directory = Directory.CreateDirectory(Path.Combine(root, label)).FullName;
+                    var token = NativeNameToken("Counter");
+                    var relative = Path.Combine("Grouped", "Roll " + token, "Proofs");
+                    var originalName = NativeNameToken("OriginalName");
+                    Set("DestinationCustomRootFolder", directory);
+                    Set("DestinationSubFolder", relative);
+                    Set("DestinationFilename", originalName);
+                    Choose("FileOverwriteAction", "Rename");
+                    counter.SetValue(document, 41);
+                    var files = new[] { primary, secondary }.Select((id, index) =>
+                    {
+                        selection.Select(id, id);
+                        var current = CurrentRecipe();
+                        var stem = (string)Prop(current, "SuggestedFilename")!;
+                        return Path.Combine(relative, stem + (numberedFile ? (index == 0 ? " 041" : " 044") : "") + ".tif");
+                    }).ToArray();
+                    Set("DestinationFilename", originalName + (numberedFile ? " " + token : ""));
+                    selection.Select(primary, primary, secondary);
+                    Check(!Directory.Exists(Path.Combine(directory, "Grouped")),
+                        "preflight does not create the native resolved subfolder");
+                    ConfirmBatch();
+                    var exports = VerifyPair(files[0], files[1], directory);
+                    var observed = Directory.EnumerateFiles(directory, "*.tif", SearchOption.AllDirectories)
+                        .Select(path => Path.GetRelativePath(directory, path)).ToHashSet(StringComparer.Ordinal);
+                    var expected = Directory.EnumerateFiles(Path.Combine(folder, "native-counter-reference", label), "*.tif", SearchOption.AllDirectories)
+                        .Select(path => Path.GetRelativePath(Path.Combine(folder, "native-counter-reference", label), path));
+                    var after = (int)counter.GetValue(document)!;
+                    Check(observed.Count == 2 && observed.SetEquals(expected) && after == (numberedFile ? 47 : 41),
+                        "processed batch matches the independent native output folders, filenames and counter use");
+                    return new { label, files, after, exports };
                 }
             }
 
@@ -429,7 +466,10 @@ public static partial class StartupHook
                         _ = VerifyDepth(Path.Combine(counterOutput, file), PixelFormats.Rgb48, icc);
                     var rename = await ObserveCollision("Rename", 2);
                     var skip = await ObserveCollision("Skip", 1);
-                    return new { before = 41, increment = 3, after = Value(), files, primaryFirst = files.SequenceEqual(primaryFirstNames), rename, skip };
+                    var folderOnly = await ObserveNumberedFolder(false);
+                    var folderAndFilename = await ObserveNumberedFolder(true);
+                    return new { before = 41, increment = 3, after = Value(), files, primaryFirst = files.SequenceEqual(primaryFirstNames),
+                        rename, skip, folderOnly, folderAndFilename };
                 }
                 finally
                 {
@@ -458,25 +498,51 @@ public static partial class StartupHook
                     return results;
                 }
 
-                async Task<string[]> WaitForFiles(string directory, int count)
+                async Task<object> ObserveNumberedFolder(bool numberedFile)
+                {
+                    var label = numberedFile ? "Folder and filename" : "Folder only";
+                    var directory = Directory.CreateDirectory(Path.Combine(counterOutput, label)).FullName;
+                    var subfolder = Path.Combine("Grouped", "Roll " + token, "Proofs");
+                    Set("DestinationCustomRootFolder", directory);
+                    Set("DestinationSubFolder", subfolder);
+                    Set("DestinationFilename", NativeNameToken("OriginalName") + (numberedFile ? " " + token : ""));
+                    Choose("FileOverwriteAction", "Rename");
+                    counter.SetValue(document, 41);
+                    var first = Forecast(41, subfolder);
+                    var second = Forecast(44, subfolder);
+                    Check(Value() == 41 && !Directory.Exists(Path.Combine(directory, "Grouped")),
+                        "native subfolder forecasting leaves the counter and filesystem unchanged");
+                    ExecuteNativeExportCommand(previous, multiple: true);
+                    var results = await WaitForFiles(directory, 2, recursive: true);
+                    var after = Value();
+                    var observed = new { label, first, second, files = results, after };
+                    File.AppendAllText(Path.Combine(folder, "numbered-native-subfolders.jsonl"), JsonSerializer.Serialize(observed) + Environment.NewLine);
+                    Check(results.Length == 2 && results.All(path => Path.GetDirectoryName(path) == subfolder)
+                        && first == subfolder && second == subfolder && after == (numberedFile ? 47 : 41),
+                        "Capture One leaves the Counter token literal in subfolders and advances it only for filenames");
+                    return observed;
+                }
+
+                async Task<string[]> WaitForFiles(string directory, int count, bool recursive = false)
                 {
                     var timer = Stopwatch.StartNew();
                     string[] results;
                     do
                     {
-                        results = Directory.GetFiles(directory, "*.tif").Where(FinishedFile)
-                            .Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal).ToArray();
-                        if (results.Length == count && Value() == 47) break;
+                        results = Directory.GetFiles(directory, "*.tif", recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
+                            .Where(FinishedFile).Select(path => Path.GetRelativePath(directory, path)).Order(StringComparer.Ordinal).ToArray();
+                        if (results.Length == count && (recursive || Value() == 47)) break;
                         await Task.Delay(60);
                     } while (timer.Elapsed < TimeSpan.FromSeconds(15));
                     return results;
                 }
 
-                string Forecast(int value)
+                string Forecast(int value, string? subfolder = null)
                 {
                     var types = panel.GetType().Assembly;
                     var native = types.GetType("HostProfile")!.GetMethod("ReadSelection", Flags)!.Invoke(null, new[] { window })!;
-                    var accessor = (MethodInfo)types.GetType("HostImageSource")!.GetField("GetExportNamingManager", Flags)!.GetValue(null)!;
+                    var manager = subfolder is null ? "GetExportNamingManager" : "GetRecipeSubfolderNamingManager";
+                    var accessor = (MethodInfo)types.GetType("HostImageSource")!.GetField(manager, Flags)!.GetValue(null)!;
                     var naming = accessor.Invoke(Prop(native, "Manager"), new[] { document })!;
                     var create = naming.GetType().GetMethod("CreateNamingCounterToken", Flags)!;
                     var option = Nullable.GetUnderlyingType(create.GetParameters()[0].ParameterType)!;
@@ -485,8 +551,9 @@ public static partial class StartupHook
                     Check(cachedCounter.FieldType == typeof(int?), "the native observation token has a local counter value");
                     cachedCounter.SetValue(seeded, value);
                     var variant = Prop(native, "Variant")!;
-                    return Call(naming, "RetrieveName", seeded, Prop(variant, "CoreImage"), variant, recipe, "Fixture", null, 0,
-                        null, null, DateTime.Now, null, format) + ".tif";
+                    var now = DateTime.Now;
+                    return (string)Call(naming, "RetrieveName", seeded, Prop(variant, "CoreImage"), variant, recipe, "Fixture", null, 0,
+                        null, null, now, subfolder is null ? null : now, subfolder ?? format)! + (subfolder is null ? ".tif" : "");
                 }
 
                 static bool FinishedFile(string path)

@@ -780,11 +780,13 @@ internal sealed class SpatialPreview : IDisposable
                 {
                     token.ThrowIfCancellationRequested();
                     var recipe = recipes[index];
-                    if (recipe.SubfolderUsesCounter || recipe.Naming?.ForecastCounter is not { } forecast
+                    // The subfolder manager resolves its own token set. On
+                    // Capture One 16.4 it leaves Output Counter as literal text.
+                    if (recipe.Naming?.ForecastCounter is not { } forecast
                         || !StringComparer.Ordinal.Equals(forecast(counter.First), recipe.SuggestedFilename)
                         || forecast(counter.At(index)) is not { } numbered
                         || index != 0 && StringComparer.Ordinal.Equals(numbered, recipe.SuggestedFilename))
-                        throw new InvalidOperationException("Capture One could not forecast the recipe's Output Counter filenames. Check the naming and subfolder tokens.");
+                        throw new InvalidOperationException("Capture One could not forecast the recipe's Output Counter filenames. Check the naming tokens.");
                     names[index] = numbered;
                 }
             }
