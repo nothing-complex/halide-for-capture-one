@@ -99,8 +99,10 @@ public static partial class StartupHook
                 return;
             }
             Call(panel, "SyncSelection");
-            Check(Prop(panel, "DisplayedVariant") is Guid, "selected image bound to panel");
-            var variant = (Guid)Prop(panel, "DisplayedVariant")!;
+            // Optical parity also runs against the published, pre-session panel.
+            var selected = panel.GetType().GetProperty("DisplayedVariant", Flags)?.GetValue(panel) ?? Field(panel, "displayedVariant");
+            Check(selected is Guid, "selected image bound to panel");
+            var variant = (Guid)selected!;
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE") == "1")
             {
                 await TestViewerCacheAllowance(panel, spatial);

@@ -138,6 +138,7 @@ DurableLookJournalProbe.CheckRecovery(scratch, Check, StartChild);
 LookGenerationContracts.CheckRecovery(scratch, Check, StartChild);
 LookGenerationContracts.CheckStore(scratch, Check, StartChild, Sample);
 CheckLookEditSession();
+CheckFrozenRendererOptions();
 string StateFile(string root, Guid id) => Directory.GetFiles(root, id.ToString("N") + ".json", SearchOption.AllDirectories).Single();
 var root = Path.Combine(scratch, "Variant looks");
 var catalog = Path.Combine(scratch, "test.cocatalogdb");
@@ -1084,6 +1085,42 @@ void CheckLookEditSession()
         && VariantLookStore.Equivalent(store.Read(other), enabled) && VariantLookStore.Equivalent(store.Read(first), initial));
 
     void Load(Guid selected) => session.AcceptLoaded(selected, session.Load(selected, () => 0).Look);
+}
+
+void CheckFrozenRendererOptions()
+{
+    var legacy = Sample(.7);
+    legacy.Optics.Numbers["grain-synthesis-quality"] = 3;
+    legacy.Optics.Numbers["grain-synthesis-samples"] = 8;
+    legacy.Optics.Selections["grain-model"] = "synthesis";
+    legacy.Optics.Selections["print-diffusion-family"] = "pro_mist";
+    var saved = JsonSerializer.Deserialize<VariantLook>(JsonSerializer.Serialize(legacy))!;
+    string[] Build(bool export, bool draft, bool fast, LookSettings film) =>
+        LookRendererOptions.Build(film, "srgb", "srgb", export, draft, saved.Optics, fast);
+    static string? ReadOption(string[] args, string name)
+    {
+        var at = Array.IndexOf(args, "--" + name);
+        return at < 0 ? null : args[at + 1];
+    }
+
+    var final = Build(false, false, false, saved.Look);
+    var draft = Build(false, true, false, saved.Look);
+    Check("the settled and draft requests use the same saved optics with explicit synthesis quality",
+        ReadOption(final, "grain-synthesis-quality") == "3" && ReadOption(final, "grain-synthesis-samples") == "8"
+        && ReadOption(draft, "grain-synthesis-quality") == "2" && ReadOption(draft, "grain-synthesis-samples") == "1");
+    Check("draft synthesis preference affects only Viewer requests",
+        Build(false, false, true, saved.Look).SequenceEqual(draft)
+        && Build(true, false, true, saved.Look).SequenceEqual(final));
+    var scan = Build(false, false, false, saved.Look with { Mode = "scan", ScanInvert = true });
+    Check("inverted scan excludes Print Simulation and uses the same stored film and optical defaults",
+        ReadOption(scan, "mode") == "scan_inverted" && ReadOption(scan, "print-exposure") is null
+        && ReadOption(scan, "print-diffusion-family") is null && ReadOption(scan, "film-exposure") == "0.7");
+
+    saved.Optics.Selections["grain-model"] = "off";
+    saved.Look.Development["film_gamma"] = 1.5;
+    Check("queued renderer arguments stay fixed after changing optical and film settings",
+        ReadOption(final, "grain-model") == "synthesis" && ReadOption(draft, "film-gamma") == "1"
+        && ReadOption(Build(false, false, false, saved.Look), "film-gamma") == "1.5");
 }
 
 static VariantLook Sample(double exposure) => new(new("kodak_portra_400", "kodak_portra_endura", exposure, .2, 1,

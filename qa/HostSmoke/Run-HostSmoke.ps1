@@ -98,7 +98,8 @@ if ($NativeExportSelection) {
     $SkipRestart=$true
 }
 if ($NativeSliderInteraction -or $NativeOpticalAvailability -or $ViewerCacheAllowance) {
-    if (!$NativeSettingsConfig -or $PackagedRuntime -or $UpgradeFromPackage -or $NativeEffectExport -or $NativeBatchExport -or $CatalogIsolation) {
+    if (!$NativeSettingsConfig -or ($PackagedRuntime -and !$NativeOpticalAvailability) -or $UpgradeFromPackage -or
+        $NativeEffectExport -or $NativeBatchExport -or $CatalogIsolation) {
         throw 'Native control and Viewer cache checks need a copied catalog and verified preferences backup.'
     }
     $SkipRestart=$true

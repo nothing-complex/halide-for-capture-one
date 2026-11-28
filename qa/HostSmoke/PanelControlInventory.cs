@@ -87,15 +87,26 @@ public static partial class StartupHook
         var scanner = (CheckBox)((IDictionary)Field(spatial, "toggles")!)["scanner-enabled"]!;
         var sliders = (IDictionary)Field(spatial, "values")!;
         var glare = sliders["scanner-glare"]!;
+        var invert = (CheckBox)Field(panel, "scanInvert")!;
         var value = glare.GetType().GetProperty("Value", Flags)!;
         var enabled = (CheckBox)Field(panel, "enableSpektraFilm")!;
         var previousMode = mode.SelectedItem;
         var previousDiffusion = diffusion.SelectedItem;
         var previousCameraFilter = cameraFilter.SelectedItem;
+        var wasInverted = invert.IsChecked;
         var previousScanner = scanner.IsChecked;
         var previousGlare = value.GetValue(glare);
         var wasEnabled = enabled.IsChecked;
         var sections = ((IEnumerable)Field(spatial, "printOnlyControls")!).Cast<FrameworkElement>().ToArray();
+        var commands = new Dictionary<string, string[]>();
+        void Record(string modeName)
+        {
+            var look = Call(panel, "CurrentSettings")!;
+            foreach (var (name, export, draft) in new[] { ("settled", false, false), ("draft", false, true), ("export", true, false) })
+                commands.Add(modeName + "-" + name, (string[])Call(spatial, "RendererOptions", look, "srgb", "srgb", export, draft)!);
+            var saved = Call(panel, "CaptureLook")!;
+            File.WriteAllText(Path.Combine(folder, "renderer-look-" + modeName + ".json"), JsonSerializer.Serialize(saved, saved.GetType()));
+        }
         try
         {
             enabled.IsChecked = true;
@@ -108,7 +119,9 @@ public static partial class StartupHook
             Check(sections.Length == 2 && sections.All(section => section.IsEnabled)
                 && print["print-diffusion-family"] == "pro_mist" && print["scanner-glare"] == "0.07",
                 "Print Simulation enables the two print-only groups and sends their staged values");
+            Record("print");
 
+            invert.IsChecked = false;
             mode.SelectedItem = OpticalOption(mode, "scan");
             var scan = OpticalWire(panel, spatial);
             var omitted = print.Keys.Except(scan.Keys).ToArray();
@@ -125,15 +138,21 @@ public static partial class StartupHook
             Check(Equals(((IDictionary)Prop(staged, "Selections")!)["print-diffusion-family"], "pro_mist")
                 && Equals(((IDictionary)Prop(staged, "Numbers")!)["scanner-glare"], .07d),
                 "switching to Scan Film retains the dormant print optics in saved look state");
+            Record("scan");
+            invert.IsChecked = true;
+            Record("scan-inverted");
+            invert.IsChecked = false;
 
             mode.SelectedItem = OpticalOption(mode, "print");
             var returned = OpticalWire(panel, spatial);
             Check(sections.All(section => section.IsEnabled) && print.SequenceEqual(returned),
                 "returning to Print Simulation restores the exact staged renderer request");
+            File.WriteAllText(Path.Combine(folder, "renderer-option-vectors.json"), JsonSerializer.Serialize(commands));
         }
         finally
         {
             mode.SelectedItem = previousMode;
+            invert.IsChecked = wasInverted;
             diffusion.SelectedItem = previousDiffusion;
             cameraFilter.SelectedItem = previousCameraFilter;
             scanner.IsChecked = previousScanner;
@@ -148,9 +167,14 @@ public static partial class StartupHook
     private static Dictionary<string, string> OpticalWire(object panel, object spatial, object? frozen = null)
     {
         var look = Call(panel, "CurrentSettings")!;
-        var args = (string[])(frozen is null
-            ? Call(spatial, "RendererOptions", look, "srgb", "srgb", false, false)!
-            : Call(spatial, "BuildRendererOptions", look, "srgb", "srgb", true, false, frozen)!);
+        string[] args;
+        if (frozen is null)
+            args = (string[])Call(spatial, "RendererOptions", look, "srgb", "srgb", false, false)!;
+        else if (panel.GetType().Assembly.GetType("LookRendererOptions") is { } options)
+            args = (string[])options.GetMethod("Build", Flags)!.Invoke(null,
+                new[] { look, "srgb", "srgb", true, false, frozen, false })!;
+        else
+            args = (string[])Call(spatial, "BuildRendererOptions", look, "srgb", "srgb", true, false, frozen)!;
         return Enumerable.Range(0, args.Length / 2)
             .ToDictionary(i => args[i * 2][2..], i => args[i * 2 + 1], StringComparer.Ordinal);
     }

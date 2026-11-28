@@ -321,8 +321,8 @@ internal sealed class SpatialPreview : IDisposable
         var switches = new Dictionary<string, bool>();
         foreach (var (key, slider) in values)
             numbers.Add(key, slider.Value);
-        foreach (var (key, chooser) in choices)
-            selections.Add(key, ((OpticalOption)chooser.SelectedItem).Id);
+        foreach (var key in choices.Keys)
+            selections.Add(key, SelectedOpticalChoice(key));
         selections.Add("input-color", ((OpticalInput)inputSpace.SelectedItem).Id);
         selections.Add("output-color", ((OpticalOption)outputSpace.SelectedItem).Id);
         foreach (var (key, item) in toggles)
@@ -719,7 +719,7 @@ internal sealed class SpatialPreview : IDisposable
         var encoding = strength == 0 ? "srgb" : saved.Optics.Selections.GetValueOrDefault("output-color", "srgb");
         ValidateSettings(saved.Optics);
         var arguments = strength == 0 ? Array.Empty<string>()
-            : BuildRendererOptions(saved.Look, input.Id, encoding, export: true, draft: false, saved.Optics);
+            : LookRendererOptions.Build(saved.Look, input.Id, encoding, export: true, draft: false, saved.Optics, fastSynthesis: false);
         var original = await Task.Run(() => new OutputPathGuard.OriginalFile(target.SourcePath), token).WaitAsync(token);
         token.ThrowIfCancellationRequested();
         var snapshot = HostImageSource.CaptureBatchExport(item, target, input.Space);
@@ -1986,9 +1986,16 @@ internal sealed class SpatialPreview : IDisposable
             status.Text = nativeSize ? "Rendering at native resolution…" : "Rendering Viewer preview…";
             var comparing = CompareSource;
             var strength = comparing ? 0 : look.Strength;
-            var args = strength > 0 ? RendererOptions(look, selectedSpace.Id, encoding.Id) : Array.Empty<string>();
+            var optics = strength > 0 ? CaptureSettings() : null;
+            var fast = fastSynthesis.IsChecked == true;
+            var args = optics is not null
+                ? LookRendererOptions.Build(look, selectedSpace.Id, encoding.Id, export: false, draft: false, optics, fast)
+                : Array.Empty<string>();
             if (needsSource)
             {
+                var initialOptions = optics is not null && (nativeSize || longEdge > InitialPreviewLongEdge)
+                    && newSelection && dragEdge > 0 && pendingDraft is null
+                    ? LookRendererOptions.Build(look, selectedSpace.Id, encoding.Id, export: false, draft: true, optics, fast) : null;
                 // The last visible bitmap owns its display pixels. The obsolete
                 // float buffers can leave before Capture One develops a replacement.
                 ReleaseSourceBuffers(keepDraftRenderer: true);
@@ -1998,7 +2005,7 @@ internal sealed class SpatialPreview : IDisposable
                 var cropIdentity = snapshot.ReadPreviewCropIdentity();
                 var initialStarted = Stopwatch.GetTimestamp();
                 HostImageSource.Frame? initial = null;
-                if ((nativeSize || longEdge > InitialPreviewLongEdge) && newSelection && dragEdge > 0 && pendingDraft is null && strength > 0)
+                if (initialOptions is not null)
                 {
                     try
                     {
@@ -2015,9 +2022,10 @@ internal sealed class SpatialPreview : IDisposable
                 var development = Task.Run(() => nativeSize
                     ? snapshot.RenderNativePreview(job.Token)
                     : snapshot.RenderScaledPreview(longEdge, job.Token), job.Token);
-                var developed = initial is not null
+                var developed = initial is not null && initialOptions is not null
                     ? await RenderCoordination.PreferFinalAsync(development, token => TryShowInitialPreviewAsync(initial,
-                        started, initialSourceMs, snapshot.AdjustmentKey, selectedVariant, selectedSpace, encoding, look, dragEdge, settingsVersion, token), job.Token)
+                        started, initialSourceMs, snapshot.AdjustmentKey, selectedVariant, selectedSpace, encoding, strength,
+                        initialOptions, dragEdge, settingsVersion, token), job.Token)
                     : await development;
                 job.Token.ThrowIfCancellationRequested();
                 if (!HostImageSource.IsCurrentAvailableSource(window, selectedVariant, snapshot.AdjustmentKey))
@@ -2045,6 +2053,8 @@ internal sealed class SpatialPreview : IDisposable
                     var bitmapStarted = Stopwatch.GetTimestamp();
                     display = await Task.Run(() => ViewerDisplayBitmap.Convert(input, null, 0, space, encoding.Id, job.Token), job.Token);
                     job.Token.ThrowIfCancellationRequested();
+                    if (settingsVersion != inputRevision)
+                        return;
                     RememberDisplay(display, ref sourceDisplay, ref sourceDisplayLease);
                     bitmapMs = Stopwatch.GetElapsedTime(bitmapStarted).TotalMilliseconds;
                 }
@@ -2101,6 +2111,8 @@ internal sealed class SpatialPreview : IDisposable
                         ? CreateDisplayBitmap(input, packed)
                         : ViewerDisplayBitmap.Convert(input, completedPixels, strength, space, encoding.Id, job.Token), job.Token);
                     job.Token.ThrowIfCancellationRequested();
+                    if (settingsVersion != inputRevision)
+                        return;
                     RememberDisplay(display, ref renderedDisplay, ref renderedDisplayLease);
                     renderedStrength = strength;
                     bitmapMs = Stopwatch.GetElapsedTime(bitmapStarted).TotalMilliseconds;
@@ -2214,7 +2226,7 @@ internal sealed class SpatialPreview : IDisposable
     }
 
     private async Task TryShowInitialPreviewAsync(HostImageSource.Frame frame, long started, double nativeDevelopmentMs,
-        NativeImageRevision revision, Guid variant, OpticalInput inputColor, OpticalOption encoding, LookSettings look,
+        NativeImageRevision revision, Guid variant, OpticalInput inputColor, OpticalOption encoding, double strength, string[] args,
         int dragEdge, int version, CancellationToken token)
     {
         if (version != inputRevision || DragLongEdge != dragEdge)
@@ -2225,16 +2237,15 @@ internal sealed class SpatialPreview : IDisposable
         pendingDraft = work;
         try
         {
-            var args = RendererOptions(look, inputColor.Id, encoding.Id, draft: true);
             var worker = draftRenderer ??= new OpticalRenderer(nativePreview: true);
-            var packed = look.Strength == 1 && encoding.Id == "srgb";
+            var packed = strength == 1 && encoding.Id == "srgb";
             var filmStarted = Stopwatch.GetTimestamp();
             var pixels = await worker.RenderAsync(frame.Width, frame.Height, frame.FloatBytes, args, stop, packed);
             var filmMs = Stopwatch.GetElapsedTime(filmStarted).TotalMilliseconds;
             var receipt = worker.LastRender;
             var bitmapStarted = Stopwatch.GetTimestamp();
             var display = await Task.Run(() => packed ? CreateDisplayBitmap(frame, pixels)
-                : ViewerDisplayBitmap.Convert(frame, pixels, look.Strength, inputColor.Space, encoding.Id, stop), stop);
+                : ViewerDisplayBitmap.Convert(frame, pixels, strength, inputColor.Space, encoding.Id, stop), stop);
             var bitmapMs = Stopwatch.GetElapsedTime(bitmapStarted).TotalMilliseconds;
             stop.ThrowIfCancellationRequested();
             if (version != inputRevision || DragLongEdge != dragEdge || OutputRenderActive
@@ -2244,7 +2255,7 @@ internal sealed class SpatialPreview : IDisposable
             frameCurrent = false;
             previewDetail = "Loading Viewer preview";
             TrackBriefPaint(display, frame, ViewerFrameStage.Initial, started, version, Math.Min(dragEdge, InitialPreviewLongEdge), inputColor, encoding,
-                look.Strength, nativeDevelopmentMs, filmMs, bitmapMs, receipt);
+                strength, nativeDevelopmentMs, filmMs, bitmapMs, receipt);
             ShowFrame(variant, display);
             offered = true;
         }
@@ -2486,54 +2497,7 @@ internal sealed class SpatialPreview : IDisposable
     }
 
     internal string[] RendererOptions(LookSettings look, string inputColor, string outputColor, bool export = false, bool draft = false) =>
-        BuildRendererOptions(look, inputColor, outputColor, export, draft, frozen: null);
-
-    private string[] BuildRendererOptions(LookSettings look, string inputColor, string outputColor, bool export, bool draft, Settings? frozen)
-    {
-        if (look.Mode is "process_negative" or "process_negatives")
-            throw new InvalidOperationException("Process Negative requires an encoded negative scan as input.");
-        var args = new List<string>();
-        string Selected(string key) => frozen is null ? SelectedOpticalChoice(key)
-            : frozen.Selections.GetValueOrDefault(key, ((OpticalChoice)OpticalControls.Parameters[key].Parameter).Default);
-        double Number(string key) => frozen is null ? values[key].Value
-            : frozen.Numbers.GetValueOrDefault(key, ((OpticalSlider)OpticalControls.Parameters[key].Parameter).Initial);
-        bool IsOn(string key) => frozen is null ? OpticalToggleEnabled(key)
-            : frozen.Switches.GetValueOrDefault(key, ((OpticalToggle)OpticalControls.Parameters[key].Parameter).Initial);
-        void Set(string key, string value) { args.Add("--" + key); args.Add(value); }
-        void Numeric(string key, double value) => Set(key, RendererParameters.NumberToken(value));
-
-        Set("stock", look.Film);
-        Set("paper", look.Paper);
-        Set("input-color", inputColor);
-        Set("output-color", outputColor);
-        var scanning = look.Mode.Contains("scan", StringComparison.Ordinal);
-        Set("mode", scanning ? (look.ScanInvert ? "scan_inverted" : "scan") : "print");
-        Set("spectral-method", look.SpectralMethod);
-        Set("film-push-pull-mode", look.FilmPushPullMode);
-        FilmControls.AppendRendererOptions(look, !scanning, args);
-
-        bool Send(string key) => OpticalControls.Parameters[key].ShouldSend(!scanning, IsOn, Selected);
-        foreach (var key in choices.Keys)
-            if (Send(key))
-                Set(key, Selected(key));
-        var fastGrain = !export && (draft || fastSynthesis.IsChecked == true) && Selected("grain-model") == "synthesis";
-        var grainQuality = Math.Min(Number("grain-synthesis-quality"), 2);
-        foreach (var key in values.Keys)
-        {
-            if (!Send(key))
-                continue;
-            var value = Number(key);
-            if (fastGrain && key == "grain-synthesis-samples")
-                value = Math.Min(value, Math.Floor(2 / grainQuality));
-            if (fastGrain && key == "grain-synthesis-quality")
-                value = grainQuality;
-            Numeric(key, value);
-        }
-        foreach (var key in toggles.Keys)
-            if (Send(key))
-                Set(key, IsOn(key) ? "true" : "false");
-        return args.ToArray();
-    }
+        LookRendererOptions.Build(look, inputColor, outputColor, export, draft, CaptureSettings(), fastSynthesis.IsChecked == true);
 
     private static BitmapSource CreateDisplayBitmap(HostImageSource.Frame frame, byte[] pixels)
     {
