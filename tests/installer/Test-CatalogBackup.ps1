@@ -371,6 +371,57 @@ foreach ($name in $failures.Keys) {
     Assert ($failure -match $failures[$name] -and !(Test-Path -LiteralPath $refusedState) -and (Get-FileHash -LiteralPath $target).Hash -eq $hash) "Reject $name without publishing state or changing catalog bytes"
 }
 
+# An older snapshot proves the native identity of the deleted grain-only variant.
+# Both restore routes should publish the surviving edit and leave the sources intact.
+$normalDataRoot = $userData
+$userData = Join-Path $root 'deleted-grain-state'
+$grainSource = $databasesByName.updated
+$grainSourceKey = Get-CatalogKey $grainSource
+$sourceLook = Join-Path (Join-Path (Join-Path $userData 'Variant looks') $grainSourceKey) '11111111111111111111111111111111.json'
+$sourceReceipts = Join-Path (Join-Path $userData 'Look recovery') $grainSourceKey
+[void][IO.Directory]::CreateDirectory((Split-Path -Parent $sourceLook))
+[void][IO.Directory]::CreateDirectory($sourceReceipts)
+[IO.File]::Copy($look, $sourceLook)
+[IO.File]::Copy($grain, (Join-Path $sourceReceipts '11111111111111111111111111111111.grain.json'))
+$deletedReceipt = Join-Path $sourceReceipts '33333333333333333333333333333333.grain.json'
+$deletedValues = Get-Content -LiteralPath $grain -Raw | ConvertFrom-Json
+$deletedValues.Variant = '33333333-3333-3333-3333-333333333333'
+[IO.File]::WriteAllText($deletedReceipt, ($deletedValues | ConvertTo-Json -Depth 4 -Compress))
+$deletedHash = (Get-FileHash -LiteralPath $deletedReceipt).Hash
+$withDeletedGrain = Save-CatalogBackup $grainSource
+$archiveHash = (Get-FileHash -LiteralPath ($withDeletedGrain + '.spektrafilm.zip')).Hash
+foreach ($latest in @($false, $true)) {
+    $target = Join-Path $identityFixtures ("deleted-grain-$latest.cocatalogdb")
+    [IO.File]::Copy($databasesByName.original, $target)
+    $targetHash = (Get-FileHash -LiteralPath $target).Hash
+    $targetKey = Get-CatalogKey $target
+    $grainOptions = @{BackupDatabase=$withDeletedGrain; DestinationDatabase=$target; UserDataRoot=$userData;
+        SavedLooksOnly=$true; AllowUpdatedCatalog=$true; LatestLocalLooks=$latest}
+    $preview = & $restore @grainOptions
+    Assert (!(Test-CatalogLookState $targetKey)) "Deleted-grain restore preview leaves destination state empty ($latest)"
+    if (!$latest) { Assert (($preview -join ' ') -match '1 grain restore record') 'Archive preview identifies the skipped grain receipt' }
+    $null = & $restore @grainOptions -Apply
+    $carried = @(Get-CatalogLookFiles $userData $targetKey)
+    Assert ($carried.Count -eq 2 -and $carried.Relative -contains 'Variant looks/11111111111111111111111111111111.json' -and
+        $carried.Relative -contains 'Look recovery/11111111111111111111111111111111.grain.json') "Keep the live look and grain receipt while omitting the deleted variant's grain-only record ($latest)"
+    Assert ((Get-FileHash -LiteralPath $target).Hash -eq $targetHash) "Grain-only pruning never rewrites a destination database ($latest)"
+}
+Assert ((Get-FileHash -LiteralPath $deletedReceipt).Hash -eq $deletedHash -and
+    (Get-FileHash -LiteralPath ($withDeletedGrain + '.spektrafilm.zip')).Hash -eq $archiveHash -and
+    (Get-FileHash -LiteralPath $grainSource).Hash -eq $updatedHash) 'Keep the source database, backup ZIP and orphaned receipt exact'
+
+$deletedLook = Join-Path (Split-Path -Parent $sourceLook) '33333333333333333333333333333333.json'
+[IO.File]::Copy($sourceLook, $deletedLook)
+$target = Join-Path $identityFixtures 'deleted-grain-with-look.cocatalogdb'
+[IO.File]::Copy($databasesByName.original, $target)
+$failure = $null
+try {
+    $null = & $restore -BackupDatabase $withDeletedGrain -DestinationDatabase $target -UserDataRoot $userData `
+        -SavedLooksOnly -AllowUpdatedCatalog -LatestLocalLooks -Apply
+} catch { $failure = $_.Exception.Message }
+Assert ($failure -match 'does not uniquely identify' -and !(Test-CatalogLookState (Get-CatalogKey $target))) 'A deleted variant with a saved film look still blocks the restore'
+$userData = $normalDataRoot
+
 # The launcher backs up the selected closed copy, then discovers a source without
 # changing any database or overwriting path-specific looks.
 $userData = Join-Path $root 'launcher-state'

@@ -33,7 +33,7 @@ function Get-PlainPath([string] $path, [switch] $AllowMissing) {
     return $full
 }
 
-function Get-VerifiedLookVariantIds([string[]] $paths) {
+function Get-VerifiedLookVariantIds([string[]] $paths, [switch] $ExcludeGrainReceipts) {
     $names = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     $variants = New-Object 'System.Collections.Generic.HashSet[Guid]'
     foreach ($path in $paths) {
@@ -42,10 +42,19 @@ function Get-VerifiedLookVariantIds([string[]] $paths) {
             throw 'The backup manifest has an invalid or duplicate state entry.'
         }
         if ($path.EndsWith('.identity.json', [StringComparison]::Ordinal)) { continue }
+        if ($ExcludeGrainReceipts -and $path.EndsWith('.grain.json', [StringComparison]::Ordinal)) { continue }
         $leaf = $path.Substring($path.LastIndexOf('/') + 1)
         [void]$variants.Add([Guid]::ParseExact($leaf.Substring(0, 32), 'N'))
     }
     return [Guid[]]@($variants)
+}
+
+function Get-RemovedGrainVariants([string] $backup, [string] $destination, [string[]] $paths, [object[]] $proofs) {
+    $all = @(Get-VerifiedLookVariantIds $paths)
+    $required = [Guid[]]@(Get-VerifiedLookVariantIds $paths -ExcludeGrainReceipts)
+    $known = [Collections.Generic.HashSet[Guid]]::new($required)
+    $grainOnly = [Guid[]]@($all | Where-Object { !$known.Contains($_) })
+    Confirm-RelatedCatalogs $backup $destination $required $proofs $grainOnly
 }
 
 function Read-VariantIdentityProof([string] $relative, [IO.Stream] $stream, [long] $length) {
@@ -99,8 +108,12 @@ function Read-Manifest([string] $path) {
     return $document
 }
 
-function Copy-VerifiedState($zip, $manifest, [string] $catalogKey, [hashtable] $staging) {
+function Copy-VerifiedState($zip, $manifest, [string] $catalogKey, [hashtable] $staging, [Guid[]] $removedGrain = @()) {
     $writing = $staging.Count -ne 0
+    $omitted = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($variant in $removedGrain) {
+        [void]$omitted.Add('Look recovery/' + $variant.ToString('N') + '.grain.json')
+    }
     $entries = @($zip.Entries)
     $manifestEntry = $zip.GetEntry('manifest.json')
     if ($entries.Count -ne 1 + @($manifest.files).Count -or $null -eq $manifestEntry -or $manifestEntry.Length -gt 32MB) {
@@ -126,6 +139,7 @@ function Copy-VerifiedState($zip, $manifest, [string] $catalogKey, [hashtable] $
         if ($record.path.EndsWith('.identity.json', [StringComparison]::Ordinal)) {
             $null = Read-VariantIdentityProof $record.path ($entry.Open()) $entry.Length
         }
+        if ($omitted.Contains($record.path)) { continue }
 
         $parts = $record.path -split '/', 2
         $path = if ($writing) { Join-Path $staging[$parts[0]] $parts[1] }
@@ -177,9 +191,9 @@ function Copy-LatestLocalLooks([string] $backup, [string] $destination, [string]
     }
     $files = @(Get-CatalogLookFiles $dataRoot $sourceKey)
     if (!(Test-HasRecoverableLook $files.Relative)) { throw 'No committed or pending local looks remain at the source catalog key.' }
-    $variantIds = [Guid[]]@(Get-VerifiedLookVariantIds $files.Relative)
     if ($staging.Count -eq 0) {
-        Confirm-RelatedCatalogs $backup $destination $variantIds @(Read-LocalIdentityProofs $files)
+        $removed = @(Get-RemovedGrainVariants $backup $destination $files.Relative @(Read-LocalIdentityProofs $files))
+        if ($removed.Count) { Write-Host "$($removed.Count) grain restore record(s) for deleted variants will stay at the source." }
         return $files.Count
     }
 
@@ -192,8 +206,9 @@ function Copy-LatestLocalLooks([string] $backup, [string] $destination, [string]
         $stream.Position = 0
         $zip = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Read, $true)
         try {
-            Confirm-RelatedCatalogs $backup $destination $variantIds @(Read-LocalIdentityProofs $files $zip)
-            Copy-VerifiedState $zip $fresh $destinationKey $staging
+            $removed = [Guid[]]@(Get-RemovedGrainVariants $backup $destination $files.Relative @(Read-LocalIdentityProofs $files $zip))
+            Copy-VerifiedState $zip $fresh $destinationKey $staging $removed
+            if ($removed.Length) { Write-Host "$($removed.Length) grain restore record(s) for deleted variants remain at the source." }
         }
         finally { $zip.Dispose() }
     } finally { $stream.Dispose() }
@@ -291,6 +306,7 @@ $verifyCatalogIdentity = $false
 $destinationHash = $manifest.catalogSha256
 $publishLease = $null
 $localFileCount = $null
+$removedGrain = [Guid[]]@()
 $archiveStream = [IO.File]::Open($lookArchive, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 try {
     if ($SavedLooksOnly -or ($resuming -and (Test-Path -LiteralPath $destination))) {
@@ -318,7 +334,7 @@ try {
         }
         if ($verifyCatalogIdentity) {
             if (!$LatestLocalLooks) {
-                Confirm-RelatedCatalogs $backup $destination ([Guid[]]@(Get-VerifiedLookVariantIds $manifest.files.path))
+                $removedGrain = [Guid[]]@(Get-RemovedGrainVariants $backup $destination $manifest.files.path)
             }
             Confirm-CatalogIntegrity $destination
         }
@@ -335,13 +351,16 @@ try {
                 }
             }
             $extract = if ($Apply -and !$resuming -and !$LatestLocalLooks) { $staging } else { @{} }
-            Copy-VerifiedState $zip $manifest $catalogKey $extract
+            Copy-VerifiedState $zip $manifest $catalogKey $extract $removedGrain
         } finally { $zip.Dispose() }
         if ($LatestLocalLooks -and !$resuming) {
             $extract = if ($Apply) { $staging } else { @{} }
             $localFileCount = Copy-LatestLocalLooks $backup $destination $dataRoot $manifest.catalogKey $catalogKey (Split-Path -Parent $receiptPath) $id $extract
         }
     } finally { $databaseStream.Dispose() }
+    if ($removedGrain.Length) {
+        Write-Output "$($removedGrain.Length) grain restore record(s) for deleted variants stay in the verified backup."
+    }
     if (!$Apply) {
         Write-Output "Restore preview verified backup checksums for $(@($manifest.files).Count) saved-look and recovery files."
         if ($null -ne $localFileCount) { Write-Output "Verified the native variant identities for $localFileCount current local files." }

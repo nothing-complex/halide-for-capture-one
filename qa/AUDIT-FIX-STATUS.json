@@ -3870,7 +3870,8 @@
       "implemented": [
         "Catalog-scoped grain receipts persist the variant UUID, original values, requested values and previously applied values before native changes. Restoration requires an exact match to recorded applied values and is explicit.",
         "Fresh Capture One process restored the prior native settings after forced termination. A genuine subsequent native grain edit prevented restore and retained its value. Saved grain records move with the catalog and film state through verified backup and restore.",
-        "The tool reads the durable grain receipt on restart and exposes whether the current values allow Restore. Native Undo, Redo and external mismatches immediately update the restore availability on refresh."
+        "The tool reads the durable grain receipt on restart and exposes whether the current values allow Restore. Native Undo, Redo and external mismatches immediately update the restore availability on refresh.",
+        "Updated-catalog restores can omit only grain-only records for variants proved by the archived native document and absent in the related destination. The original receipts and both catalog databases are preserved. Both archived and latest-local restore paths pass 132 checks in Windows PowerShell and PowerShell 7. Native pre-clone and post-clone catalog snapshots with controlled receipts verify the missing-variant case independently."
       ],
       "evidence_paths": [
         "NativePanel/GrainReceiptStore.cs",
@@ -3878,11 +3879,17 @@
         "tests/state/Program.cs",
         ".test-results/contracts-grain-backup-v2-20261119/summary.json",
         ".test-results/host-grain-receipt-20261119/host-smoke.log",
-        ".test-results/host-native-grain-state-20261119/host-smoke.log"
+        ".test-results/host-native-grain-state-20261119/host-smoke.log",
+        "CatalogIntegrity.ps1",
+        "Restore-SpektrafilmCatalog.ps1",
+        "tests/installer/Test-CatalogBackup.ps1",
+        ".test-results/grain7/result.log",
+        ".test-results/restore-deleted-grain-20261128/windows-powershell/result.log",
+        ".test-results/grain-native/result.json"
       ],
       "remaining_work": [
         "Prove a persistent native adjustment revision to distinguish unrelated changes that happen to return to exactly the same grain values.",
-        "Integrate safe receipt pruning for deleted variants and follow the portable catalog identity policy."
+        "Integrate in-place cleanup or recoverable archival following a confirmed native deletion. Do not discard a receipt based on selection, transient absence or a catalog with a mismatched identity. Updated-catalog restore now leaves proven orphaned grain-only receipts at the source."
       ],
       "original_acceptance_tests": [
         "apply/relaunch/restore, native edits between sessions, partial apply failure, duplicate catalog identity, old v1 state lacking receipt."

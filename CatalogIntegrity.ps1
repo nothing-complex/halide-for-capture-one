@@ -262,32 +262,44 @@ namespace Spektrafilm
             }
         }
 
-        public static void VerifyRelated(string backup, string destination, Guid[] variants, VariantProof[] proofs)
+        public static Guid[] VerifyRelated(string backup, string destination, Guid[] variants, VariantProof[] proofs, Guid[] grainOnly)
         {
             const string operation = "Capture One catalog identity verification";
             var required = new HashSet<Guid>(variants);
-            if (required.Contains(Guid.Empty)) throw Failure(operation, "A saved variant identity is empty.");
+            var mentioned = new HashSet<Guid>(required);
+            mentioned.UnionWith(grainOnly);
+            if (mentioned.Contains(Guid.Empty)) throw Failure(operation, "A saved variant identity is empty.");
             var live = new Dictionary<Guid, VariantProof>();
             foreach (var proof in proofs)
             {
-                if (!required.Contains(proof.Variant)) continue;
+                if (!mentioned.Contains(proof.Variant)) continue;
                 if (proof.Document == Guid.Empty || proof.Image == Guid.Empty || live.ContainsKey(proof.Variant))
                     throw Failure(operation, "A saved native variant identity is invalid or duplicated.");
                 live.Add(proof.Variant, proof);
             }
-            var original = ReadIdentity(backup, required, operation, live.Count == 0);
-            var updated = ReadIdentity(destination, required, operation, true);
+            var original = ReadIdentity(backup, mentioned, operation, live.Count == 0);
+            var updated = ReadIdentity(destination, mentioned, operation, false);
             if (original.Document != updated.Document)
                 throw Failure(operation, "The existing catalog has a different native document identity.");
-            foreach (var variant in required)
+            var removedGrain = new List<Guid>();
+            foreach (var variant in mentioned)
             {
-                var destinationImage = updated.ImagesByVariant[variant];
                 VariantProof added;
                 bool hasProof = live.TryGetValue(variant, out added);
+                Guid archived, destinationImage;
+                bool wasArchived = original.ImagesByVariant.TryGetValue(variant, out archived);
+                if (!updated.ImagesByVariant.TryGetValue(variant, out destinationImage))
+                {
+                    if (required.Contains(variant) || !wasArchived)
+                        throw Failure(operation, "The catalog does not uniquely identify each saved variant and its native image.");
+                    if (hasProof && (added.Document != original.Document || added.Image != archived))
+                        throw Failure(operation, "The saved native variant identity does not match the archived catalog or image.");
+                    removedGrain.Add(variant);
+                    continue;
+                }
                 if (hasProof && (added.Document != original.Document || added.Image != destinationImage))
                     throw Failure(operation, "The saved native variant identity does not match the destination catalog or image.");
-                Guid archived;
-                if (original.ImagesByVariant.TryGetValue(variant, out archived))
+                if (wasArchived)
                 {
                     if (archived != destinationImage)
                         throw Failure(operation, "A saved variant belongs to a different native image in the existing catalog.");
@@ -295,6 +307,7 @@ namespace Spektrafilm
                 else if (!hasProof)
                     throw Failure(operation, "The archived catalog does not identify a saved variant and no live identity was recorded.");
             }
+            return removedGrain.ToArray();
         }
 
         public static Guid DocumentId(string path)
@@ -386,12 +399,14 @@ function Confirm-CatalogIntegrity([string] $path) {
     [Spektrafilm.CatalogIntegrity]::Verify($path)
 }
 
-function Confirm-RelatedCatalogs([string] $backup, [string] $destination, [Guid[]] $variants, [object[]] $proofs) {
+function Confirm-RelatedCatalogs([string] $backup, [string] $destination, [Guid[]] $variants, [object[]] $proofs,
+    [Guid[]] $grainOnly = @()) {
     Initialize-CatalogIntegrity
     $native = foreach ($proof in $proofs) {
         [Spektrafilm.CatalogIntegrity+VariantProof]::new($proof.Variant, $proof.Document, $proof.Image)
     }
-    [Spektrafilm.CatalogIntegrity]::VerifyRelated($backup, $destination, $variants, [Spektrafilm.CatalogIntegrity+VariantProof[]]@($native))
+    [Spektrafilm.CatalogIntegrity]::VerifyRelated($backup, $destination, $variants,
+        [Spektrafilm.CatalogIntegrity+VariantProof[]]@($native), $grainOnly)
 }
 
 function Get-CatalogDocumentId([string] $path) {

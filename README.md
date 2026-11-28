@@ -145,6 +145,8 @@ When a single source matches, the launcher can carry newer edits still saved und
 
 Close Capture One, use `-SavedLooksOnly` with the existing destination and add `-AllowUpdatedCatalog` if the database has changed. To recover current local edits for the chosen source, add `-LatestLocalLooks`. The preview checks the variant identities. Add `-Apply` to recover the verified looks. The restore preserves any saved looks already at the destination.
 
+If the related destination no longer contains a variant that had only a native Grain restore record, the restore leaves that record at the source and recovers the other edits. A missing variant with a saved film look still stops the restore.
+
 If a restore stops partway through, rerun the original command with `-Apply`. For an existing catalog, the Spektrafilm launcher can also resume the restore before it opens Capture One. Keep the original backup files together until the restore finishes. A retry checks any files already published and preserves them if they changed.
 
 To uninstall, close Capture One, delete the **Spektrafilm for Capture One** desktop shortcut, and remove the installation folder printed by the installer. Keep the saved looks and catalog backups under `%LOCALAPPDATA%\FilmToolsForCaptureOne` if you want to use them later. If you used portable mode, remove the extracted folder.
