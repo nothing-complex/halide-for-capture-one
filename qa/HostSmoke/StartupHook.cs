@@ -1992,13 +1992,16 @@ public static partial class StartupHook
             };
             owner.Loaded += (_, _) =>
             {
-                _ = owner.Dispatcher.BeginInvoke(new Action(() =>
+                _ = owner.Dispatcher.BeginInvoke(new Action(async () =>
                 {
                     try
                     {
                         Check(confirmation.CanExecute(null) && owner.IsVisible, "real native Export confirmation is available in the visible dialog");
                         confirmation.Execute(null);
-                        Check(routed == 1 && lastExport is { IsCompletedSuccessfully: true, Result: false } && owner.IsVisible,
+                        var cancellation = lastExport ?? throw new InvalidOperationException("Native confirmation did not route to Spektrafilm.");
+                        var saved = await cancellation.WaitAsync(TimeSpan.FromSeconds(45));
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        Check(routed == 1 && !saved && owner.IsVisible && Prop(bridge, "Busy") is false && confirmation.CanExecute(null),
                             "canceling Save leaves native Export dialog open");
                         confirmation.Execute(null);
                     }

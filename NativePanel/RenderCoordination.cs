@@ -6,8 +6,30 @@ using System.Threading.Tasks;
 internal sealed record InitialPreviewDevelopment<T>(Func<CancellationToken, T> Develop, TimeSpan Budget,
     Func<T, double, CancellationToken, Task> Present, Action<Exception> ReportFailure) where T : class;
 
+internal enum PreviewWork { Wait, Drag, Settled, KeepFrame }
+internal enum PreviewPublication { Ignore, RetrySource, Present }
+
 internal static class RenderCoordination
 {
+    internal static (PreviewWork Work, bool Queued) AdmitPreview(bool wantsDrag, bool dragReady,
+        bool settledRunning, bool needsSourceRefresh, bool queued)
+    {
+        if (wantsDrag)
+            return (dragReady ? PreviewWork.Drag : PreviewWork.Wait, queued);
+        if (settledRunning)
+            return (PreviewWork.Wait, queued);
+        queued |= needsSourceRefresh;
+        return (queued ? PreviewWork.Settled : PreviewWork.KeepFrame, queued);
+    }
+
+    internal static PreviewPublication AssessPreviewResult(bool contextMatches, Func<bool> nativeSourceMatches,
+        bool retrySourceChange = false)
+    {
+        if (!contextMatches) return PreviewPublication.Ignore;
+        if (nativeSourceMatches()) return PreviewPublication.Present;
+        return retrySourceChange ? PreviewPublication.RetrySource : PreviewPublication.Ignore;
+    }
+
     internal static async Task<T> DevelopPreviewAsync<T>(Func<CancellationToken, T> developFinal,
         InitialPreviewDevelopment<T>? initial, CancellationToken stop) where T : class
     {

@@ -1947,19 +1947,23 @@ internal sealed class SpatialPreview : IDisposable
         var cropReused = needsSource && pending is null && (frameCurrent || queued)
             && TryReuseAfterCrop(selectedVariant, revision, space, size);
         if (cropReused) needsSource = false;
-        if (!needsSource && WantsDragPreview
-            && source is { } liveSource && Math.Max(liveSource.Width, liveSource.Height) > dragEdge)
+        var wantsDrag = !needsSource && WantsDragPreview
+            && source is { } currentSource && Math.Max(currentSource.Width, currentSource.Height) > dragEdge;
+        var admission = RenderCoordination.AdmitPreview(wantsDrag,
+            dragReady: pendingDraft is null && lastDraftRevision != inputRevision, settledRunning: pending is not null,
+            needsSourceRefresh: needsSource && (failedRevision != revision || failedSpace != space || failedSize != size),
+            queued: queued);
+        queued = admission.Queued;
+        if (admission.Work == PreviewWork.Drag)
         {
-            if (pendingDraft is null && lastDraftRevision != inputRevision && getSettings() is { } draftLook)
+            if (source is { } liveSource && getSettings() is { } draftLook)
                 await RefreshDraftAsync(selectedVariant, revision, liveSource, selectedSpace, encoding, draftLook, size, dragEdge);
             return;
         }
-        if (pending is not null)
+        if (admission.Work == PreviewWork.Wait)
             return;
-        if (needsSource && (failedRevision != revision || failedSpace != space || failedSize != size))
-            queued = true;
 
-        if (!queued || getSettings() is not { } look)
+        if (admission.Work != PreviewWork.Settled || getSettings() is not { } look)
         {
             if (viewerFrame is not null)
                 ShowFrame(selectedVariant, viewerFrame, refreshPresentation: cropReused);
@@ -2106,23 +2110,19 @@ internal sealed class SpatialPreview : IDisposable
                 output = display;
             }
             job.Token.ThrowIfCancellationRequested();
-            if (settingsVersion != inputRevision)
+            var publication = RenderCoordination.AssessPreviewResult(settingsVersion == inputRevision,
+                () => input.Description is { } description
+                    && HostImageSource.IsCurrentAvailableSource(window, selectedVariant, description.Source.AdjustmentKey),
+                retrySourceChange: true);
+            if (publication == PreviewPublication.RetrySource) queued = true;
+            if (publication != PreviewPublication.Present || input.Description is not { } publishedSource)
                 return;
-            if (input.Description is not { } publishedSource
-                || !HostImageSource.IsCurrentAvailableSource(window, selectedVariant, publishedSource.Source.AdjustmentKey))
-            {
-                queued = true;
-                return;
-            }
-            viewerFrame = output;
-            frameCurrent = true;
-            showSource.IsEnabled = true;
-            previewDetail = comparing ? "Source preview" : automatic ? "Auto Viewer" : "Live Viewer";
-            viewer.TrackFirstPaint(output, new ViewerFrameTiming(started, Stopwatch.GetTimestamp(), settingsVersion, size, automatic,
+            var timing = new ViewerFrameTiming(started, Stopwatch.GetTimestamp(), settingsVersion, size, automatic,
                 input.BitDepth, publishedSource.Source.SourceFormat, publishedSource.Source.HostVersion,
                 publishedSource.Source.HostAssemblySha256, selectedSpace.Id, encoding.Id, strength > 0,
-                nativeDevelopmentMs, filmRenderMs, bitmapMs, renderReceipt));
-            ShowFrame(selectedVariant, output, refreshPresentation: cropReused);
+                nativeDevelopmentMs, filmRenderMs, bitmapMs, renderReceipt);
+            PublishFrame(selectedVariant, output, ViewerFrameStage.Settled,
+                comparing ? "Source preview" : automatic ? "Auto Viewer" : "Live Viewer", timing, refreshPresentation: cropReused);
             offered = true;
         }
         catch (OperationCanceledException)
@@ -2234,15 +2234,15 @@ internal sealed class SpatialPreview : IDisposable
                 : ViewerDisplayBitmap.Convert(frame, pixels, strength, inputColor.Space, encoding.Id, stop), stop);
             var bitmapMs = Stopwatch.GetElapsedTime(bitmapStarted).TotalMilliseconds;
             stop.ThrowIfCancellationRequested();
-            if (version != inputRevision || DragLongEdge != dragEdge || OutputRenderActive
-                || !HostImageSource.IsCurrentAvailableSource(window, variant, revision))
+            var publication = RenderCoordination.AssessPreviewResult(
+                version == inputRevision && DragLongEdge == dragEdge && !OutputRenderActive,
+                () => HostImageSource.IsCurrentAvailableSource(window, variant, revision));
+            if (publication != PreviewPublication.Present)
                 return;
-            viewerFrame = display;
-            frameCurrent = false;
-            previewDetail = "Loading Viewer preview";
-            TrackBriefPaint(display, frame, ViewerFrameStage.Initial, started, version, Math.Min(dragEdge, InitialPreviewLongEdge), inputColor, encoding,
+            var timing = BriefPaintTiming(frame, ViewerFrameStage.Initial, started, version,
+                Math.Min(dragEdge, InitialPreviewLongEdge), inputColor, encoding,
                 strength, nativeDevelopmentMs, filmMs, bitmapMs, receipt);
-            ShowFrame(variant, display);
+            PublishFrame(variant, display, ViewerFrameStage.Initial, "Loading Viewer preview", timing);
             offered = true;
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested && stop.IsCancellationRequested) { }
@@ -2310,18 +2310,18 @@ internal sealed class SpatialPreview : IDisposable
                 : ViewerDisplayBitmap.Convert(frame, cached?.Pixels, look.Strength, inputColor.Space, encoding.Id, job.Token), job.Token);
             var bitmapMs = Stopwatch.GetElapsedTime(bitmapStarted).TotalMilliseconds;
             job.Token.ThrowIfCancellationRequested();
-            if (!WantsDragPreview || OutputRenderActive || activeVariant != selectedVariant || !ReferenceEquals(source, input)
-                || !ReferenceEquals(inputSpace.SelectedItem, inputColor) || !ReferenceEquals(outputSpace.SelectedItem, encoding)
-                || ViewerRenderSize != viewerSize || DragLongEdge != dragEdge
-                || !HostImageSource.IsCurrentAvailableSource(window, selectedVariant, revision))
+            // A brief frame may trail slider motion, as long as the gesture and its source are still current.
+            var publication = RenderCoordination.AssessPreviewResult(
+                WantsDragPreview && !OutputRenderActive && activeVariant == selectedVariant && ReferenceEquals(source, input)
+                && ReferenceEquals(inputSpace.SelectedItem, inputColor) && ReferenceEquals(outputSpace.SelectedItem, encoding)
+                && ViewerRenderSize == viewerSize && DragLongEdge == dragEdge,
+                () => HostImageSource.IsCurrentAvailableSource(window, selectedVariant, revision));
+            if (publication != PreviewPublication.Present)
                 return;
 
-            viewerFrame = output;
-            frameCurrent = false;
-            previewDetail = "Drag preview";
-            TrackBriefPaint(output, frame, ViewerFrameStage.Drag, started, version, dragEdge, inputColor, encoding,
+            var timing = BriefPaintTiming(frame, ViewerFrameStage.Drag, started, version, dragEdge, inputColor, encoding,
                 look.Strength, null, filmMs, bitmapMs, receipt);
-            ShowFrame(selectedVariant, output);
+            PublishFrame(selectedVariant, output, ViewerFrameStage.Drag, "Drag preview", timing);
             offered = true;
         }
         catch (OperationCanceledException) { }
@@ -2340,15 +2340,15 @@ internal sealed class SpatialPreview : IDisposable
         }
     }
 
-    private void TrackBriefPaint(BitmapSource image, HostImageSource.Frame source, ViewerFrameStage stage, long started,
+    private static ViewerFrameTiming? BriefPaintTiming(HostImageSource.Frame source, ViewerFrameStage stage, long started,
         int version, int requestedEdge, OpticalInput input, OpticalOption encoding, double strength,
         double? nativeMs, double? filmMs, double bitmapMs, OpticalRenderReceipt? receipt)
     {
-        if (source.Description is not { } description) return;
+        if (source.Description is not { } description) return null;
         var identity = description.Source;
-        viewer.TrackFirstPaint(image, new ViewerFrameTiming(started, Stopwatch.GetTimestamp(), version,
+        return new ViewerFrameTiming(started, Stopwatch.GetTimestamp(), version,
             requestedEdge.ToString(CultureInfo.InvariantCulture), false, source.BitDepth, identity.SourceFormat, identity.HostVersion,
-            identity.HostAssemblySha256, input.Id, encoding.Id, strength > 0, nativeMs, filmMs, bitmapMs, receipt, stage));
+            identity.HostAssemblySha256, input.Id, encoding.Id, strength > 0, nativeMs, filmMs, bitmapMs, receipt, stage);
     }
 
     private void TraceUnpublishedViewerWork(ViewerFrameStage stage, int version, long started, bool canceled) =>
@@ -2410,6 +2410,17 @@ internal sealed class SpatialPreview : IDisposable
         if (status.Text != message)
             StartupHook.Log(error.ToString());
         status.Text = message;
+    }
+
+    private void PublishFrame(Guid variant, BitmapSource frame, ViewerFrameStage stage, string detail,
+        ViewerFrameTiming? timing, bool refreshPresentation = false)
+    {
+        viewerFrame = frame;
+        frameCurrent = stage == ViewerFrameStage.Settled;
+        if (frameCurrent) showSource.IsEnabled = true;
+        previewDetail = detail;
+        if (timing is { } firstPaint) viewer.TrackFirstPaint(frame, firstPaint);
+        ShowFrame(variant, frame, refreshPresentation);
     }
 
     private void ShowFrame(Guid variant, BitmapSource frame, bool refreshPresentation = false)

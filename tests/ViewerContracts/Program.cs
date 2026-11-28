@@ -1230,6 +1230,28 @@ internal static partial class Program
 
     private static async Task TestScheduling()
     {
+        Check(RenderCoordination.AdmitPreview(true, true, true, false, true) == (PreviewWork.Drag, true),
+            "a current drag can render while settled work retires without consuming the queued settled request");
+        Check(RenderCoordination.AdmitPreview(true, false, false, false, true) == (PreviewWork.Wait, true),
+            "an already attempted drag revision waits instead of starting settled work mid-gesture");
+        Check(RenderCoordination.AdmitPreview(false, false, true, true, false) == (PreviewWork.Wait, false),
+            "a pending settled request owns its slot even when a replacement source is needed");
+        Check(RenderCoordination.AdmitPreview(false, false, false, true, false) == (PreviewWork.Settled, true),
+            "a changed source can trigger settled rendering without a slider event");
+        Check(RenderCoordination.AdmitPreview(false, false, false, false, true) == (PreviewWork.Settled, true),
+            "a queued edit renders with the retained source");
+        Check(RenderCoordination.AdmitPreview(false, true, false, false, false) == (PreviewWork.KeepFrame, false),
+            "an idle or already failed source preserves the available presentation");
+        Check(RenderCoordination.AssessPreviewResult(false, () => throw new InvalidOperationException("Obsolete native read"),
+                retrySourceChange: true) == PreviewPublication.Ignore,
+            "an obsolete render skips native validation and does not queue a retry");
+        Check(RenderCoordination.AssessPreviewResult(true, () => false, retrySourceChange: true) == PreviewPublication.RetrySource,
+            "settled rendering queues a fresh source when the native original changed");
+        Check(RenderCoordination.AssessPreviewResult(true, () => false) == PreviewPublication.Ignore,
+            "an invalid provisional frame cannot paint or queue settled work");
+        Check(RenderCoordination.AssessPreviewResult(true, () => true) == PreviewPublication.Present,
+            "a current eligible frame is delivered to the Viewer");
+
         var previewEnd=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationToken previewStop=default;
         var final=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
