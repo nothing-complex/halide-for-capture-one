@@ -244,7 +244,13 @@ public static partial class StartupHook
                 await TestConcurrentNativeCatalogs(panelAssembly!, hook!, hosted, panel, spatial, window, store, variant, catalog, otherCatalog);
                 return;
             }
-            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_CATALOG_ISOLATION") == "1")
+            var catalogIsolation = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_CATALOG_ISOLATION");
+            if (catalogIsolation == "look-clipboard")
+            {
+                await TestCrossCatalogLookClipboard(panel, store, catalog);
+                return;
+            }
+            if (catalogIsolation == "1")
             {
                 await TestCatalogIsolation(panelAssembly!, panel, spatial, window, store, variant, catalog);
                 return;

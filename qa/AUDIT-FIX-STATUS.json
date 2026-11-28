@@ -3591,7 +3591,9 @@
         "The verified native Clone Variant callback inherits an exact saved look when the original command selects one newly created variant for an unambiguous matching RAW. It uses the host's own affected-variant selector and requires a new unused destination UUID. New Variant and Reset belong to their own native callbacks.",
         "The earlier single-source-per-RAW implementation passed 24 licensed Clone, New Variant, Reset, same-RAW ambiguity and callback-detach assertions, then 22 after normal close and restart. Reopened native groups contain all eight exact original and newly created UUIDs, and each saved look or fresh default matches the fixture.",
         "On the exact verified 16.4.6 host and Core assembly, use Capture One's affected-variant order and its synchronous native append contract for same-RAW siblings. Require the unchanged preexisting variant sequence, one new selected UUID per source, and a matching RAW for every result. A source without a saved look still occupies its slot. A count or identity mismatch, a nested command or an unverified build leaves ambiguous clones untouched.",
-        "Pass 43 licensed lineage assertions at launch and 36 on reopen. Distinct native exposure markers independently identify two source-to-clone pairs. An equal-exposure group adds two distinct looks and one fresh default. A read-only SQLite and JSON check confirms all five pairs, 12 fixture variant UUIDs, 10 exact saved looks and source identities, and the donor hash. The runner's final clean close stalled after the restart assertions. A separate attempt stalled at the first close after 43 assertions, with an intact database and the same independently verified rows. Shelve another clean-close and relocation run. Pass 1,033 standalone state checks."
+        "Pass 43 licensed lineage assertions at launch and 36 on reopen. Distinct native exposure markers independently identify two source-to-clone pairs. An equal-exposure group adds two distinct looks and one fresh default. A read-only SQLite and JSON check confirms all five pairs, 12 fixture variant UUIDs, 10 exact saved looks and source identities, and the donor hash. The runner's final clean close stalled after the restart assertions. A separate attempt stalled at the first close after 43 assertions, with an intact database and the same independently verified rows. Shelve another clean-close and relocation run. Pass 1,033 standalone state checks.",
+        "Persist the explicitly copied Spektrafilm sections in one atomic per-user buffer outside catalog state. A rebuilt panel or a separate Capture One launch reads the same copy. Unchecked sections are absent from the serialized buffer and Apply intersects the recipient choices. Pass 40 checks across two licensed 16.4.6 catalog launches, plus 1,126 portable state checks. One or two approved destination variants change only their film section, native Undo restores the destination, and the source look, clipboard bytes and donor catalog verify.",
+        "Inspect the verified 16.4.6 native adjustment clipboard. Global Copy reads the native primary variant. Core Apply requires checked and active entries, while Copy and Apply first creates a temporary clipboard and applies its own checked selection through the progress and Undo route. The in-application commands are a separate integration surface from the tested Spektrafilm controls."
       ],
       "evidence_paths": [
         "NativePanel/SpektraFilmTool.cs",
@@ -3615,11 +3617,15 @@
         ".test-results/host-clone-ordered-siblings-20261128/independent-same-raw-clones.json",
         ".test-results/host-clone-ordered-siblings-20261128/restart.passed",
         ".test-results/host-clone-ordered-siblings-verified-20261128/independent-same-raw-clones.json",
-        ".test-results/clone-siblings-state-20261128.log"
+        ".test-results/clone-siblings-state-20261128.log",
+        "NativePanel/LookClipboard.cs",
+        ".test-results/host-cross-catalog-copy-20261128/host-smoke.log",
+        ".test-results/cross-catalog-copy-state-20261128.log",
+        ".test-results/clipboard-host-shape-20261128"
       ],
       "remaining_work": [
-        "Verify longer cross-catalog batch workflows and assess first-attach batch-history cost on slower storage. Group Undo uses Capture One’s current process history.",
-        "Probe native adjustment clipboard selection semantics and qualify ordered same-RAW cloning on additional host builds. Capture One owns the transaction that publishes newly created variant IDs to its catalog. An abrupt termination before that transaction can leave a durable look whose clone never reached the catalog."
+        "Assess first-attach batch-history cost on slower storage and longer cross-catalog campaigns with independent workspaces. Group Undo uses Capture One’s current process history.",
+        "Verify a first-class Spektrafilm item in Capture One's adjustment clipboard, including unchecked and cancelled cases, native progress handling and one Undo. Qualify ordered same-RAW cloning on additional host builds. Capture One owns the transaction that publishes newly created variant IDs to its catalog. An abrupt termination before that transaction can leave a durable look whose clone never reached the catalog."
       ],
       "original_acceptance_tests": [
         "clone versus reset/new variant semantics, selection changes mid-operation, 1,000-image apply, differing enable flags, error/rollback, native copy excludes unchecked sections, undo consistency."

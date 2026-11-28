@@ -463,6 +463,7 @@ internal static class SpektraFilmTool
         private readonly ComboBox film = new() { DisplayMemberPath = nameof(Stock.Label) };
         private readonly ComboBox paper = new() { DisplayMemberPath = nameof(Stock.Label) };
         private readonly PanelChoices panelChoices = new(Path.Combine(PanelPreferences.UserDataDirectory(), "Stock favourites and recent presets.json"), StartupHook.Log);
+        private readonly LookClipboard lookClipboard = new(Path.Combine(PanelPreferences.UserDataDirectory(), "Copied Spektrafilm settings.json"));
         private readonly ComboBox spectralMethod = new() { DisplayMemberPath = nameof(Stock.Label) };
         private readonly ComboBox filmPushPullMode = new() { DisplayMemberPath = nameof(Stock.Label) };
         private readonly CheckBox scanInvert = new() { Content = "Invert negative scan", Margin = new Thickness(0, 5, 0, 2),
@@ -918,26 +919,25 @@ internal static class SpektraFilmTool
             var enabled = AddChoice("Master switch");
             var actions = new WrapPanel { Margin = new Thickness(0, 4, 0, 1) };
             var load = Button("Load selected sections…", () => LoadPresetAsync(Selected()));
-            (LookPreset Preset, LookSections Included)? copied = null;
             var apply = Button("Apply copied settings", () =>
             {
                 try
                 {
-                    if (copied is { } entry && SyncSelection() && DisplayedVariant is { } variant)
-                        ApplyPresetSections(variant, entry.Preset, Selected() & entry.Included, "Apply Spektrafilm settings");
+                    if (ReadCopy() is { } entry && defaultLook is { } defaults && SyncSelection() && DisplayedVariant is { } variant)
+                        ApplyPresetSections(variant, entry.ToPreset(defaults), Selected() & entry.Sections, "Apply Spektrafilm settings");
                 }
                 catch (Exception error) { Report(error); }
                 return Task.CompletedTask;
             });
             var applyBatch = Button("Apply to selected variants…", async () =>
             {
-                if (copied is not { } entry) return;
                 try
                 {
-                    await ApplyCopiedToSelectionAsync(entry.Preset, Selected() & entry.Included, count =>
-                        MessageBox.Show($"Apply the copied Spektrafilm sections to {count:N0} selected variants?",
-                            StartupHook.ProductName, MessageBoxButton.OKCancel, MessageBoxImage.Question,
-                            MessageBoxResult.Cancel) == MessageBoxResult.OK);
+                    if (ReadCopy() is { } entry && defaultLook is { } defaults)
+                        await ApplyCopiedToSelectionAsync(entry.ToPreset(defaults), Selected() & entry.Sections, count =>
+                            MessageBox.Show($"Apply the copied Spektrafilm sections to {count:N0} selected variants?",
+                                StartupHook.ProductName, MessageBoxButton.OKCancel, MessageBoxImage.Question,
+                                MessageBoxResult.Cancel) == MessageBoxResult.OK);
                 }
                 catch (Exception error) { Report(error); }
             });
@@ -946,9 +946,13 @@ internal static class SpektraFilmTool
                 var sections = Selected();
                 if (sections != LookSections.None && SyncSelection() && enableSpektraFilm.IsEnabled && CaptureLook() is { } look)
                 {
-                    copied = (LookPreset.From(look), sections);
-                    status.Text = "Spektrafilm settings copied.";
-                    applyBatch.IsEnabled = apply.IsEnabled = true;
+                    try
+                    {
+                        lookClipboard.Write(look, sections);
+                        status.Text = "Spektrafilm settings copied.";
+                        applyBatch.IsEnabled = apply.IsEnabled = true;
+                    }
+                    catch (Exception error) { Report(error); }
                 }
                 return Task.CompletedTask;
             });
@@ -962,6 +966,12 @@ internal static class SpektraFilmTool
                 choice.Checked += (_, _) => RefreshButtons();
                 choice.Unchecked += (_, _) => RefreshButtons();
             }
+            controls.IsVisibleChanged += (_, _) => RefreshButtons();
+            controls.MouseEnter += (_, _) => RefreshButtons();
+            controls.IsKeyboardFocusWithinChanged += (_, args) =>
+            {
+                if (args.NewValue is true) RefreshButtons();
+            };
             RefreshButtons();
             return Section("preset-sections", "Select settings to copy or load", controls);
 
@@ -982,7 +992,26 @@ internal static class SpektraFilmTool
             {
                 var selected = Selected();
                 load.IsEnabled = copy.IsEnabled = selected != LookSections.None;
-                applyBatch.IsEnabled = apply.IsEnabled = copied is { } entry && (entry.Included & selected) != LookSections.None;
+                var available = LookSections.None;
+                if (selected != LookSections.None)
+                {
+                    try { available = lookClipboard.Read()?.Sections ?? LookSections.None; }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+                    {
+                        // An explicit Apply can report the error and retry the read.
+                        available = selected;
+                    }
+                }
+                applyBatch.IsEnabled = apply.IsEnabled = (available & selected) != LookSections.None;
+            }
+
+            CopiedLook? ReadCopy()
+            {
+                var entry = lookClipboard.Read();
+                if (entry is null) status.Text = "Copy Spektrafilm settings before applying them.";
+                else if ((entry.Sections & Selected()) != LookSections.None) return entry;
+                else status.Text = "Select a section included in the copied settings.";
+                return null;
             }
         }
 

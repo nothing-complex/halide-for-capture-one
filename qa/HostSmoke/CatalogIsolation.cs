@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -16,6 +17,103 @@ public static partial class StartupHook
 {
     private sealed record IsolationProbe(string Catalog, string DocumentType, Guid DocumentId, string CatalogKey, Guid Variant,
         string Source, string SourceSha256, string LookPath, double Exposure, double PreviewMean, double ExportMean);
+
+    private static async Task TestCrossCatalogLookClipboard(object panel, object store, string catalog)
+    {
+        var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
+        var copyPath = Path.Combine(folder, "Copied Spektrafilm settings.json");
+        var sourceReceipt = Path.Combine(folder, "copy-source.json");
+        var controls = PanelElements((DependencyObject)Field(panel, "fileControls")!).OfType<ContentControl>().ToArray();
+        T Control<T>(string label) where T : ContentControl => controls.OfType<T>().Single(control => Equals(control.Content, label));
+        var copy = Control<Button>("Copy selected settings");
+        var apply = Control<Button>("Apply copied settings");
+        var applyBatch = Control<Button>("Apply to selected variants…");
+        var film = Control<CheckBox>("Film and print");
+        var optics = Control<CheckBox>("Optics and colour spaces");
+        var grain = Control<CheckBox>("Staged Capture One grain");
+        var master = Control<CheckBox>("Master switch");
+        var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
+        var exposure = Field(panel, "exposure")!;
+        var selection = new FixtureSelection(panel);
+        var key = (string)Prop(store, "CatalogIdentity")!;
+        var primary = selection.Variants[0];
+        var secondary = selection.Variants[1];
+        var unselected = selection.Variants[2];
+        void SetExposure(double value) => exposure.GetType().GetProperty("Value", Flags)!.SetValue(exposure, value);
+        JsonNode? Saved(Guid id) => Call(store, "Read", id) is { } look ? JsonSerializer.SerializeToNode(look, look.GetType()) : null;
+        string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+        void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
+        if (phase == "A-first")
+        {
+            Check(!apply.IsEnabled && !applyBatch.IsEnabled && !File.Exists(copyPath), "a fresh profile has no copied look");
+            selection.Select(primary, primary);
+            SetExposure(.81);
+            toggle.IsChecked = true;
+            optics.IsChecked = grain.IsChecked = master.IsChecked = false;
+            Click(copy);
+            Check(apply.IsEnabled && applyBatch.IsEnabled, "copy makes the film section available for both Apply commands");
+            var copied = JsonNode.Parse(File.ReadAllText(copyPath))!.AsObject();
+            Check(JsonNode.DeepEquals(copied["Film"], Saved(primary)!["Look"])
+                && !copied.ContainsKey("Optics") && !copied.ContainsKey("Grain") && !copied.ContainsKey("Enabled"),
+                "only the checked film section is serialized");
+            var lookPath = (string)Call(store, "GetPath", primary)!;
+            File.WriteAllText(sourceReceipt, JsonSerializer.Serialize(new
+            {
+                catalog, key, primary, lookPath, copyHash = Hash(copyPath), lookHash = Hash(lookPath)
+            }));
+        }
+        else
+        {
+            var source = JsonNode.Parse(File.ReadAllText(sourceReceipt))!;
+            var filmCopy = JsonNode.Parse(File.ReadAllText(copyPath))!["Film"];
+            Check(source["catalog"]!.GetValue<string>() != catalog && source["key"]!.GetValue<string>() != key
+                && source["primary"]!.GetValue<Guid>() == primary && Saved(primary) is null,
+                "the destination catalog keeps its own look even when the native variant UUID is shared");
+            Check(apply.IsEnabled && applyBatch.IsEnabled, "the next Capture One process sees copied settings in its new panel");
+            film.IsChecked = false;
+            Check(!apply.IsEnabled && !applyBatch.IsEnabled, "checking only uncopied sections disables Apply");
+            film.IsChecked = true;
+            selection.Select(primary, primary);
+            SetExposure(-.45);
+            toggle.IsChecked = false;
+            var beforePrimary = Saved(primary)!;
+            Click(apply);
+            Check(OnlyFilmChanged(beforePrimary, Saved(primary), filmCopy), "the real Apply button copies only film into the destination catalog");
+            var undo = Field(panel, "nativeUndo")!;
+            var history = undo.GetType().GetInterfaces().Single(type => type.FullName == "P1.C1.ModelEntities.UndoInterfaces.IUndoManager");
+            void Undo() => history.GetMethod("Undo", new[] { typeof(bool) })!.Invoke(undo, new object[] { true });
+            Undo();
+            Check(JsonNode.DeepEquals(beforePrimary, Saved(primary)), "one native Undo restores the cross-catalog paste");
+            selection.Select(secondary, secondary);
+            SetExposure(.32);
+            var beforeSecondary = Saved(secondary)!;
+            var beforeUnselected = Saved(unselected);
+            selection.Select(primary, primary, secondary);
+            var clipboard = Field(panel, "lookClipboard")!;
+            var copied = Call(clipboard, "Read")!;
+            var preset = Call(copied, "ToPreset", Field(panel, "defaultLook"))!;
+            var sections = Prop(copied, "Sections")!;
+            var confirmed = 0;
+            var task = (Task<int>)Call(panel, "ApplyCopiedToSelectionAsync", preset, sections,
+                (Func<int, bool>)(count => { confirmed = count; return true; }))!;
+            Check(await task == 2 && confirmed == 2, "the recovered clipboard applies to exactly the approved two variants");
+            Check(OnlyFilmChanged(beforePrimary, Saved(primary), filmCopy) && OnlyFilmChanged(beforeSecondary, Saved(secondary), filmCopy)
+                && JsonNode.DeepEquals(beforeUnselected, Saved(unselected)), "batch paste changes only film on the selected destination variants");
+            Undo();
+            Check(JsonNode.DeepEquals(beforePrimary, Saved(primary)) && JsonNode.DeepEquals(beforeSecondary, Saved(secondary)),
+                "one native Undo restores both cross-catalog batch targets");
+            Check(Hash(copyPath) == source["copyHash"]!.GetValue<string>()
+                && Hash(source["lookPath"]!.GetValue<string>()) == source["lookHash"]!.GetValue<string>(),
+                "pasting leaves the persisted copy and source catalog look byte for byte");
+        }
+        File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native copied-look assertions for {phase}");
+
+        static bool OnlyFilmChanged(JsonNode baseline, JsonNode? saved, JsonNode? filmCopy) => saved is not null
+            && JsonNode.DeepEquals(saved["Look"], filmCopy)
+            && JsonNode.DeepEquals(saved["Optics"], baseline["Optics"])
+            && JsonNode.DeepEquals(saved["Grain"], baseline["Grain"])
+            && JsonNode.DeepEquals(saved["Enabled"], baseline["Enabled"]);
+    }
 
     private static async Task TestCatalogIsolation(Assembly assembly, object panel, object spatial, object window,
         object store, Guid variant, string catalog)

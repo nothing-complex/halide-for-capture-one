@@ -12,6 +12,7 @@ param(
     [switch] $DiscoverSavedLooks,
     [ValidateRange(-6,6)][double] $LatestLocalLookExposure,
     [switch] $CatalogIsolation,
+    [switch] $NativeLookClipboard,
     [switch] $ConcurrentCatalogs,
     [switch] $ViewerInactiveRetention,
     [switch] $SessionIsolation,
@@ -89,6 +90,14 @@ param(
     [string] $ResultsDirectory
 )
 $ErrorActionPreference='Stop'
+if ($NativeLookClipboard) {
+    $allowed=@('NativeLookClipboard','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'The copied-settings fixture needs two disposable catalogs and a verified preferences backup.'
+    }
+    $CatalogIsolation=$true
+    $ShowTool=$true
+}
 if ($CalibratedViewerAnalysis) {
     $allowed=@('CalibratedViewerAnalysis','CalibrationChart','SourceCatalog','CaptureOnePath','HostCompatibilityFixtureDirectory','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
     if (!$CalibrationChart -or !$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
@@ -960,7 +969,7 @@ try {
     $env:SPEKTRAFILM_EXPECTED_CONTROL_INVENTORY=Join-Path $root 'qa\panel-controls.json'
     $env:SPEKTRAFILM_SHOW_TOOL=if($ShowTool){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_PROOF_TEST=if($NativeSettingsConfig -and !$CatalogIsolation -and !$ViewerLayouts -and !$DurableSliderEdits -and !$MetadataFixtureRoot -and !$ViewerChurn -and !$ConcurrentCatalogs){'1'}else{$null}
-    $env:SPEKTRAFILM_HOST_CATALOG_ISOLATION=if($CatalogIsolation){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_CATALOG_ISOLATION=if($NativeLookClipboard){'look-clipboard'}elseif($CatalogIsolation){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_LAYOUTS=if($ViewerLayouts){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_FLOATING_WORKSPACE=if($FloatingWorkspaceLayout){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH=if($NativeWorkspaceSwitch){'1'}else{$null}
@@ -996,7 +1005,7 @@ try {
     $env:SPEKTRAFILM_HOST_NATIVE_DEVELOPMENT_DEADLINE=if($NativeDevelopmentDeadline){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_DEVELOPMENT_LEASE=if($DevelopmentLeaseFixtureDirectory){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_DEVICE_LOSS=if($DeviceLossFixtureDirectory){'1'}else{$null}
-    $phases=if($OrdinaryLaunchOnly){@()}elseif($CatalogIsolation){@('A-first','B-first','A-restart','B-restart')}elseif($NativeTabRemoval){@('first','restart','restore-tab')}elseif($SkipRestart -or $ViewerLayouts){@('first')}else{@('first','restart')}
+    $phases=if($OrdinaryLaunchOnly){@()}elseif($NativeLookClipboard){@('A-first','B-first')}elseif($CatalogIsolation){@('A-first','B-first','A-restart','B-restart')}elseif($NativeTabRemoval){@('first','restart','restore-tab')}elseif($SkipRestart -or $ViewerLayouts){@('first')}else{@('first','restart')}
     if (!$OrdinaryLaunchOnly -and !$SkipRestart -and !$CatalogIsolation -and !$ViewerLayouts -and !$DurableSliderEdits) { [IO.File]::WriteAllText((Join-Path $folder 'verify-grain-restart.marker'), 'test only') }
     foreach($phase in $phases){
         [IO.File]::WriteAllText((Join-Path $folder 'phase.txt'),$phase)

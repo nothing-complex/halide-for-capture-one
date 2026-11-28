@@ -740,6 +740,27 @@ var optionalSelected = optionalPreset.SelectSections(presetDestination, LookSect
 Check("new preset with absent sections preserves destination optics and both toggles",
     optionalSelected.Optics == presetDestination.Optics && optionalSelected.Enabled is null && optionalSelected.Grain is null);
 
+var clipboardPath = Path.Combine(scratch, "Copied Spektrafilm settings.json");
+var clipboard = new LookClipboard(clipboardPath);
+Check("a fresh preferences directory contains no copied film settings", clipboard.Read() is null);
+clipboard.Write(presetSource, LookSections.Film | LookSections.Enabled);
+var copiedLook = new LookClipboard(clipboardPath).Read()!;
+Check("a new panel reads only the settings explicitly copied", copiedLook.Sections == (LookSections.Film | LookSections.Enabled)
+    && copiedLook.Film?.Exposure == presetSource.Look.Exposure && copiedLook.Enabled == presetSource.Enabled
+    && copiedLook.Optics is null && copiedLook.Grain is null);
+var clipboardText = File.ReadAllText(clipboardPath);
+var clipboardJson = JsonNode.Parse(clipboardText)!.AsObject();
+Check("the copy file does not record unchecked settings", !clipboardJson.ContainsKey("Optics") && !clipboardJson.ContainsKey("Grain"));
+var selectedCopy = copiedLook.ToPreset(presetDestination).SelectSections(presetDestination, copiedLook.Sections & LookSections.Film);
+Check("the receiving choice can further narrow the copied sections", selectedCopy.Film.Exposure == presetSource.Look.Exposure
+    && selectedCopy.Optics == presetDestination.Optics && selectedCopy.Enabled is null && selectedCopy.Grain is null);
+Throws<InvalidDataException>("an empty copy cannot replace existing copied settings", () => clipboard.Write(presetSource, LookSections.None));
+Check("refusing an empty copy preserves the prior copy", File.ReadAllText(clipboardPath) == clipboardText);
+clipboard.Write(presetSource, LookSections.Optics);
+Check("another copy replaces the previous sections and leaves the destination film alone",
+    clipboard.Read() is { Sections: LookSections.Optics, Film: null, Optics: not null } opticsCopy
+    && opticsCopy.ToPreset(presetDestination).SelectSections(presetDestination, opticsCopy.Sections).Film == presetDestination.Look);
+
 var undoVariant = Guid.NewGuid();
 var undoFirst = Sample(0.2);
 var undoSecond = Sample(1.7);
