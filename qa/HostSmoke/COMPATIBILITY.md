@@ -1,6 +1,6 @@
 # Capture One compatibility QA
 
-The source fixture targets Windows x64 Capture One **16.7.8.3529**. It builds a separate panel gated to the candidate’s exact version and assembly fingerprint. The builder and runner also verify the executable fingerprint. The production launcher and package use the production host manifest. Viewer and export results come from a running, licensed copy.
+The source fixture targets Windows x64 Capture One **16.7.8.3529** and **16.9.1.3943**. It builds a separate panel gated to the candidate’s exact version and assembly fingerprint. The builder and runner also verify the executable fingerprint. The production launcher and package use the production host manifest. Viewer and export results come from a running, licensed copy.
 
 ## Inspect a new reference build
 
@@ -25,6 +25,27 @@ $dotnet10 = 'D:\QA\dotnet10\dotnet.exe'
 ```
 
 The two compiled panels share 850 native references. The 16.9.1 panel binds a different `INamingManager.RetrieveName` overload and `InspectorToolHeaderViewModel` constructor, which require the separate build output. The reference build emits one MSBuild warning about the host’s version of `System.Runtime.Serialization.Formatters`. The emitted panel contains no dependency on it. Test the real Viewer, both native Export routes, the Windows Source Filename token, settings reuse and restart on a licensed 16.9.1 installation with a disposable upgraded catalog before admission.
+
+## Run the first licensed 16.9.1 checks
+
+Use a licensed 16.9.1 installation with its own Windows QA profile, a disposable catalog upgraded in that version and the existing `16.9.1.3943\user.config`. The runner checks the full host fingerprint and backs up that preferences file before launch. Candidate recipe and workspace backups use `Recipes165` and `Workspaces130`. Both locations can be shared with other versions in the same account.
+
+Build the renderer and test hook as in the 16.7.8 instructions below. Set `$exe`, `$donor`, `$nativeSettings` and `$trial` to this candidate's paths, and `$dotnet10` to the .NET 10 SDK executable. Start with the Viewer tools and one bounded native multi-recipe Export run.
+
+```powershell
+.\qa\Build-HostCompatibilityFixture.ps1 -CaptureOnePath $exe -OutputDirectory "$trial\build" -DotnetPath $dotnet10
+$hostArgs = @{
+    CaptureOnePath = $exe
+    HostCompatibilityFixtureDirectory = "$trial\build\panel"
+    SourceCatalog = $donor
+    NativeSettingsConfig = $nativeSettings
+}
+
+.\qa\HostSmoke\Run-HostSmoke.ps1 @hostArgs -NativeViewerTools -ResultsDirectory "$trial\viewer-tools"
+.\qa\HostSmoke\Run-HostSmoke.ps1 @hostArgs -NativeMultiRecipeSmoke -ResultsDirectory "$trial\native-recipes"
+```
+
+The reference-only run verified the candidate-only manifest and confirmed that the runner stops before launch when the fixture is missing or the preferences come from 16.4.6. The licensed checks below still apply, including real Viewer paint and the native Export naming and recipe checks.
 
 ## Run licensed 16.7.8 checks
 

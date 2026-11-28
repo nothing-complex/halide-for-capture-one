@@ -482,13 +482,18 @@ if ($hostExecutable.PSIsContainer -or $hostExecutable.Name -cne 'CaptureOne.exe'
 }
 $CaptureOnePath=$hostExecutable.FullName
 $candidatePanel=$null
+$recipeFolderName='Recipes143'
+$workspaceFolderName='Workspaces130'
 if ($HostCompatibilityFixtureDirectory) {
     if (!$PSBoundParameters.ContainsKey('CaptureOnePath') -or !$NativeSettingsConfig -or $PackagedRuntime -or
         $DevelopmentLeaseFixtureDirectory -or $DeviceLossFixtureDirectory -or $ViewerNativeBaseline) {
         throw 'Candidate QA requires an explicit executable, matching preferences and its compatibility fixture with the source renderer.'
     }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'HostCompatibilityFixture.ps1')
-    $candidatePanel=Read-HostCompatibilityFixture $HostCompatibilityFixtureDirectory $hostExecutable.FullName
+    $compatibility=Read-HostCompatibilityFixture $HostCompatibilityFixtureDirectory $hostExecutable.FullName
+    $candidatePanel=$compatibility.Panel
+    $recipeFolderName=$compatibility.Candidate.RecipeFolder
+    $workspaceFolderName=$compatibility.Candidate.WorkspaceFolder
 } elseif (!$ViewerNativeBaseline) {
     $manifest=Get-Content -Raw -LiteralPath (Join-Path $root 'capture-one-hosts.json') | ConvertFrom-Json
     if ($hostVersion -cnotin $manifest.Hosts.FileVersion) {
@@ -721,8 +726,7 @@ function Get-ScopedNativeFolder([string] $name) {
     return $directory
 }
 if ($ApprovedConcurrentCatalogs -or $NativeBatchExport -or $NativeExportInterruption -in @('Published','PublishedNumbered') -or $NativeExportSelection -or $NativeOriginalReplacement -or $NativeDeliveryProfileApproval -or $NativeRetrySourceApproval -or $NativeEffectCompression -or $NativeEffectOutputProfiles -or $NativeEffectFolders -or $NativeEffectSourceRevision -or $NativeEffectMaskedSource -or $NativeEffectProfileSidecars -or $NativeEffectRecipeRestart -or $NativeEffectRecipeDestination -or $NativeMultiRecipeExport -or $NativeEffectInputSharpening -or $NativeEffectWatermark) {
-    # Capture One 16.7.8 ApplicationSettings uses Recipes165 and migrates Recipes143.
-    $recipeRoot=Get-ScopedNativeFolder $(if ($hostVersion -ceq '16.7.8.3529') { 'Recipes165' } else { 'Recipes143' })
+    $recipeRoot=Get-ScopedNativeFolder $recipeFolderName
     $nativeRecipes=$recipeRoot.FullName
     $recipeBackup=Join-Path $folder 'native-recipes-before-test'
     [void][IO.Directory]::CreateDirectory($recipeBackup)
@@ -769,7 +773,7 @@ $workspaceHashes=@{}
 $workspaceFixtureName=$null
 $workspaceFixtureNames=@()
 if ($NativeWorkspaceSwitch -or $NativeWorkspaceOrder -or $NativeTabRemoval) {
-    $workspaceRoot=Get-ScopedNativeFolder 'Workspaces130'
+    $workspaceRoot=Get-ScopedNativeFolder $workspaceFolderName
     $workspaceBackup=Join-Path $folder 'native-workspaces-before-test'
     [void][IO.Directory]::CreateDirectory($workspaceBackup)
     foreach ($item in Get-ChildItem -LiteralPath $workspaceRoot.FullName -Force) {

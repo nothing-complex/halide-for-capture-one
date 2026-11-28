@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $CaptureOnePath,
-    [Parameter(Mandatory)][string] $OutputDirectory
+    [Parameter(Mandatory)][string] $OutputDirectory,
+    [string] $DotnetPath = 'dotnet'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,14 +43,16 @@ $manifest = @{SchemaVersion = 1; Hosts = @(@{
 })} | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText((Join-Path $fixture 'capture-one-hosts.json'), $manifest)
 
-dotnet build (Join-Path $project 'NativePanel.csproj') -c Release --output $panelFolder "-p:CaptureOneDirectory=$($candidate.Directory)" --nologo --verbosity quiet
+& $DotnetPath build (Join-Path $project 'NativePanel.csproj') -c Release --output $panelFolder `
+    "-p:CaptureOneTargetFramework=$($candidate.TargetFramework)" "-p:CaptureOneDirectory=$($candidate.Directory)" --nologo --verbosity quiet
 if ($LASTEXITCODE) { throw 'The candidate fixture did not build.' }
 $panel = Join-Path $panelFolder 'NativePanel.dll'
 [ordered]@{
-    SchemaVersion = 1
+    SchemaVersion = 2
     Status = 'built-for-licensed-qa'
     HostVersion = $candidate.Version
     Architecture = 'x64'
+    TargetFramework = $candidate.TargetFramework
     ExecutableSha256 = $candidate.ExecutableSha256
     AssemblySha256 = $candidate.AssemblySha256
     PanelSha256 = (Get-FileHash -LiteralPath $panel).Hash
