@@ -15,7 +15,7 @@ using System.Windows.Media.Imaging;
 
 public static partial class StartupHook
 {
-    private static async Task TestNativeMultiRecipeExport(object bridge, object panel, object spatial, object window)
+    private static async Task TestNativeMultiRecipeExport(object bridge, object panel, object spatial, object window, bool recover)
     {
         var first = ReadSelectedRecipeForTest(bridge, out var suppress);
         var firstName = (string)Prop(first, "Name")!;
@@ -57,6 +57,11 @@ public static partial class StartupHook
                 .Select(item => (string)Prop(item, "Name")!).ToArray();
             Check(enabled.ToHashSet(StringComparer.Ordinal).SetEquals(new[] { firstName, secondName }),
                 "the native manager returns both enabled recipes");
+            if (recover)
+            {
+                await RunRecovery();
+                return;
+            }
             foreach (var id in variants)
             {
                 selection.Select(id, id);
@@ -239,6 +244,128 @@ public static partial class StartupHook
             return new { label, files, counter = value, jobs = entries.Select(entry => entry.GetProperty("JobId").GetGuid()).ToArray() };
         }
 
+        async Task RunRecovery()
+        {
+            const int reservedEnd = 47;
+            var output = Path.Combine(folder, "interrupted-recipes");
+            var evidence = Path.Combine(folder, "interrupted-recipe-set.json");
+            var journal = Field(spatial, "exportJobs")!;
+            var activity = Field(spatial, "exportActivity")!;
+            object? OpenPlan() => Call(journal, "ReadPendingBatch");
+            object[] Entries(object plan) => ((IEnumerable)Prop(plan, "Entries")!).Cast<object>().ToArray();
+            string? Stage(object plan, object item) => Call(journal, "ReadBatchItem", plan, item) is { } receipt
+                ? Prop(receipt, "Stage")?.ToString() : null;
+            int Value() => (int)counter.GetValue(document)!;
+            int Increment() => (int)step.GetValue(document)!;
+            var firstPhase = File.ReadAllText(Path.Combine(folder, "phase.txt")) == "first";
+            if (firstPhase)
+            {
+                foreach (var id in variants)
+                {
+                    selection.Select(id, id);
+                    toggle.IsChecked = true;
+                }
+                selection.Select(variants[0], variants);
+                Prepare(output, numberedStem, numberedStem);
+                var changed = activity.GetType().GetEvent("Changed", Flags)!;
+                Exception? failure = null;
+                Action interrupt = () =>
+                {
+                    try
+                    {
+                        // DevelopingSource is reported synchronously on the
+                        // dispatcher before the export starts native development.
+                        if (!Equals(Prop(activity, "Message"), "Developing export pixels in Capture One…")
+                            || OpenPlan() is not { } plan) return;
+                        var entries = Entries(plan);
+                        if (Stage(plan, entries[1]) != "DevelopingSource") return;
+                        var paths = entries.Select(item => (string)Prop(item, "Destination")!).ToArray();
+                        Check(Prop(plan, "Version") is 5 && Prop(Prop(plan, "Counter")!, "Reserved") is true && Value() == reservedEnd
+                            && entries.Length == 4 && Stage(plan, entries[0]) == "Completed"
+                            && Prop(Call(journal, "ReadBatchItem", plan, entries[1])!, "Publication") is null
+                            && !File.Exists(paths[1]) && Stage(plan, entries[2]) is null && Stage(plan, entries[3]) is null,
+                            "the second recipe is interrupted before producing a file, with the first recipe already committed");
+                        Check(Equals(Prop(entries[0], "VariantId"), Prop(entries[1], "VariantId"))
+                            && !Equals(Prop(entries[0], "RecipeName"), Prop(entries[1], "RecipeName")),
+                            "the interrupted and published files belong to different recipes of the same photo");
+                        var interrupted = new InterruptedRecipeSet((Guid)Prop(plan, "Id")!,
+                            entries.Select(item => (Guid)Prop(item, "JobId")!).ToArray(), paths,
+                            entries.Select(item => (string)Prop(item, "RecipeName")!).ToArray(), Digest(paths[0]), Environment.ProcessId);
+                        File.WriteAllText(evidence, JsonSerializer.Serialize(interrupted));
+                        File.WriteAllText(Path.Combine(folder, "validated-interruption"), $"PASS {checks} checks before multi-recipe publication");
+                        File.Move(Path.Combine(folder, "validated-interruption"), Path.Combine(folder, "first.passed"));
+                        using var process = Process.GetCurrentProcess();
+                        process.Kill();
+                    }
+                    catch (Exception error) { failure = error; }
+                };
+                changed.GetAddMethod(true)!.Invoke(activity, new object[] { interrupt });
+                try
+                {
+                    ExecuteNativeExportCommand(previous, multiple: true);
+                    var wait = Stopwatch.StartNew();
+                    while (Prop(bridge, "Busy") is true && wait.Elapsed < TimeSpan.FromSeconds(65)) await Task.Delay(40);
+                }
+                finally { changed.GetRemoveMethod(true)!.Invoke(activity, new object[] { interrupt }); }
+                throw failure ?? new InvalidOperationException("The multi-recipe batch never reached the pre-publication interruption.");
+            }
+
+            var opened = JsonSerializer.Deserialize<InterruptedRecipeSet>(File.ReadAllText(evidence))!;
+            Configure(0, Path.Combine(output, "first"), numberedStem);
+            Configure(1, Path.Combine(output, "second"), numberedStem);
+            var plan = OpenPlan() ?? throw new InvalidOperationException("The recipe set is missing on restart.");
+            var entries = Entries(plan);
+            var reopenedCounter = Value();
+            var reopenedStep = Increment();
+            bool CompletedStillExact() => Stage(plan, entries[0]) == "Completed" && Digest(opened.Paths[0]) == opened.FirstSha256;
+            Check(opened.Process != Environment.ProcessId && Equals(Prop(plan, "Id"), opened.Id)
+                && entries.Select(item => (Guid)Prop(item, "JobId")!).SequenceEqual(opened.Jobs)
+                && entries.Select(item => (string)Prop(item, "Destination")!).SequenceEqual(opened.Paths)
+                && entries.Select(item => (string)Prop(item, "RecipeName")!).SequenceEqual(opened.Recipes)
+                && CompletedStillExact() && Stage(plan, entries[1]) == "DevelopingSource" && !File.Exists(opened.Paths[1]),
+                "the fresh process loads the original recipe-specific destinations, job IDs and publication states");
+            Task<int> Resume(bool approve) => (Task<int>)Call(spatial, "ResumeExportBatchAsync", (Func<string, bool>)(_ => approve))!;
+            Check(await Resume(false) == 0 && Value() == reopenedCounter && !File.Exists(opened.Paths[1]),
+                "declining recovery keeps the unfinished file absent and the counter unchanged");
+
+            var changedRecipe = opened.Recipes[1] == firstName ? 0 : 1;
+            var (item, capturedFields) = originalValues[changedRecipe];
+            var profile = capturedFields["ColorProfilePath"].Property;
+            selectedRecipe.SetValue(manager, originalValues[1 - changedRecipe].Item);
+            profile.SetValue(item, deliveryProfiles[1 - changedRecipe]);
+            try
+            {
+                Check(await Resume(true).WaitAsync(TimeSpan.FromSeconds(80)) == 1
+                    && Stage(plan, entries[1]) == "DevelopingSource" && !File.Exists(opened.Paths[1])
+                    && Stage(plan, entries[2]) == "Completed" && Stage(plan, entries[3]) is null && CompletedStillExact()
+                    && Value() == Math.Max(reopenedCounter, reservedEnd) && Increment() == reopenedStep,
+                    "changing one recipe leaves only its files pending and reserves the saved number range once");
+            }
+            finally { profile.SetValue(item, deliveryProfiles[changedRecipe]); }
+            Check(await Resume(true).WaitAsync(TimeSpan.FromSeconds(80)) == 2 && OpenPlan() is null && CompletedStillExact()
+                && entries.All(entry => Stage(plan, entry) == "Completed") && Value() == Math.Max(reopenedCounter, reservedEnd)
+                && Increment() == reopenedStep,
+                "restoring the recipe re-renders the interrupted output and finishes under the same job IDs and numbers");
+            var (files, finalCounter) = await WaitForOutputs(output, 2);
+            var expectedProfiles = deliveryProfiles.Select(Digest).ToArray();
+            Check(files.Select(file => file.Path).ToHashSet(StringComparer.Ordinal)
+                .SetEquals(opened.Paths.Select(path => Path.GetRelativePath(output, path)))
+                && files.All(file => file.Icc == expectedProfiles[Path.GetDirectoryName(file.Path) == "first" ? 0 : 1]),
+                "recovered TIFFs and PNGs keep the exact approved paths and their individual ICC profiles");
+            File.WriteAllText(Path.Combine(folder, "multi-recipe-recovered.json"), JsonSerializer.Serialize(new
+            {
+                opened.Id, opened.Jobs, opened.Recipes, opened.FirstSha256, reopenedCounter, finalCounter, reopenedStep,
+                interrupted = opened.Paths[1], delivered = files,
+            }, new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(Path.Combine(folder, "restart.passed"), $"PASS {checks} licensed multi-recipe recovery assertions");
+        }
+
+        static string Digest(string path)
+        {
+            using var stream = File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(stream));
+        }
+
         static bool Complete(string path)
         {
             try { using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read); return stream.Length > 4096; }
@@ -248,4 +375,5 @@ public static partial class StartupHook
 
     private sealed record RecipeFile(string Path, int Width, int Height, string Icc);
     private sealed record RecipeExportObservation(string Label, RecipeFile[] Files, int Counter);
+    private sealed record InterruptedRecipeSet(Guid Id, Guid[] Jobs, string[] Paths, string[] Recipes, string FirstSha256, int Process);
 }
