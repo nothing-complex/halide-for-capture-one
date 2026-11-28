@@ -92,15 +92,15 @@ try {
 } finally { $held.Dispose() }
 
 $expectedNext=$same.Replace('-000007.cocatalogdb','-000008.cocatalogdb')
-$obstruction=$expectedNext+'.manifest.json'
+$obstruction=$expectedNext+'.spektrafilm.zip'
 [void][IO.Directory]::CreateDirectory($obstruction)
 [IO.File]::WriteAllText($look,'{"value":8}')
 try {
     $failure=$null
     try { $null=Save-CatalogBackup $db -Clock $clock } catch { $failure=$_.Exception.Message }
-    Assert ($null -ne $failure) 'A blocked manifest fails publication'
-    Assert ((Test-Path -LiteralPath $obstruction -PathType Container) -and !(Test-Path -LiteralPath ($expectedNext+'.spektrafilm.zip')) -and
-        !(Test-Path -LiteralPath $expectedNext)) 'Partial publication removes only the archive it created'
+    Assert ($null -ne $failure) 'A blocked archive fails publication'
+    Assert ((Test-Path -LiteralPath $obstruction -PathType Container) -and !(Test-Path -LiteralPath ($expectedNext+'.manifest.json')) -and
+        !(Test-Path -LiteralPath $expectedNext)) 'Partial publication removes only the manifest it created'
     Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.cocatalogdb' -File).Count -eq 5) 'Failed publication preserved all complete generations'
 } finally { Remove-Item -LiteralPath $obstruction }
 $verifiedBeforeFailure = @($databases | Get-FileHash -Algorithm SHA256 | ForEach-Object Hash)
@@ -129,33 +129,39 @@ Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.sftmp' -File).Count -eq 
     @(Compare-Object $goodHashes @((Get-FileHash -LiteralPath $goodParts -Algorithm SHA256).Hash)).Count -eq 0) 'A backup write failure clears staging and preserves the last good generation, including its look archive'
 
 $backupStop = Join-Path $root 'backup-stop.ps1'
-$backupMarker = Join-Path $root 'backup-stop.marker'
-$pause = $copyDatabase + '; [IO.File]::WriteAllText($backupMarker, $tempPath); [Threading.Thread]::Sleep(30000)'
 $childSource = @'
 param([string] $repo, [string] $userData, [string] $db, [string] $backupMarker)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $repo 'CatalogIntegrity.ps1')
 function Confirm-CatalogIsIdle([string] $path) { if ($path -ne $db) { throw 'Unexpected fixture catalog.' } }
 '@
-[IO.File]::WriteAllText($backupStop, ($childSource + "`r`nfunction New-LookBackup {" + (Get-Command New-LookBackup).Definition +
-    "}`r`nfunction Save-CatalogBackup {" + $saveDefinition.Replace($copyDatabase, $pause) + "}`r`n" + '$null = Save-CatalogBackup $db'))
-$start = New-Object Diagnostics.ProcessStartInfo
-$start.FileName = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-$start.WorkingDirectory = $root
-$start.UseShellExecute = $false
-$start.CreateNoWindow = $true
-$start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $backupStop + '" "' + $repo + '" "' +
-    $userData + '" "' + $db + '" "' + $backupMarker + '"'
-$child = [Diagnostics.Process]::Start($start)
-try {
-    $deadline = [DateTime]::UtcNow.AddSeconds(15)
-    while (!(Test-Path -LiteralPath $backupMarker) -and !$child.WaitForExit(50) -and [DateTime]::UtcNow -lt $deadline) {}
-    Assert (!$child.HasExited -and (Test-Path -LiteralPath $backupMarker -PathType Leaf)) 'Child reached the flushed backup staging write'
-} finally {
-    if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
-    $child.Dispose()
+function Stop-BackupChild([string] $phase, [string] $anchor, [string] $pause) {
+    $marker = Join-Path $root "$phase.marker"
+    Assert ($saveDefinition.Contains($anchor)) "Backup stop fixture found the $phase checkpoint"
+    $source = $childSource + "`r`nfunction New-LookBackup {" + (Get-Command New-LookBackup).Definition +
+        "}`r`nfunction Read-LookRecoveryManifest {" + (Get-Command Read-LookRecoveryManifest).Definition +
+        "}`r`nfunction Save-CatalogBackup {" + $saveDefinition.Replace($anchor, "$anchor; `n$pause") +
+        "}`r`n" + '$null = Save-CatalogBackup $db'
+    [IO.File]::WriteAllText($backupStop, $source)
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    $start.WorkingDirectory = $root
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $backupStop + '" "' + $repo + '" "' +
+        $userData + '" "' + $db + '" "' + $marker + '"'
+    $child = [Diagnostics.Process]::Start($start)
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while (!(Test-Path -LiteralPath $marker) -and !$child.WaitForExit(50) -and [DateTime]::UtcNow -lt $deadline) {}
+        Assert (!$child.HasExited -and (Test-Path -LiteralPath $marker -PathType Leaf)) "Child reached the $phase checkpoint"
+    } finally {
+        if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
+        $child.Dispose()
+    }
+    [IO.File]::ReadAllText($marker)
 }
-$interrupted = [IO.File]::ReadAllText($backupMarker)
+$interrupted = Stop-BackupChild 'database-staging' $copyDatabase '[IO.File]::WriteAllText($backupMarker, $tempPath); [Threading.Thread]::Sleep(30000)'
 Assert ((Split-Path -Parent $interrupted) -eq $folder -and (Get-Item -LiteralPath $interrupted).Length -eq $bytes.Length) 'Hard termination leaves the temporary database in its own backup folder'
 $unowned = Join-Path $folder 'unrelated.sftmp'
 [IO.File]::WriteAllText($unowned, 'preserve')
@@ -166,6 +172,32 @@ try {
         @(Compare-Object $goodHashes @((Get-FileHash -LiteralPath $goodParts -Algorithm SHA256).Hash)).Count -eq 0) 'The next backup reclaims its interrupted staging file and reuses the exact last verified generation'
 } finally {
     Remove-Item -LiteralPath $unowned
+}
+
+[IO.File]::WriteAllText($look,'{"value":8}')
+$incomplete = Stop-BackupChild 'companions-published' '$published.Add($part[1])' @'
+if ($part[1] -ceq ($destination + '.spektrafilm.zip')) {
+    [IO.File]::WriteAllText($backupMarker, $destination)
+    [Threading.Thread]::Sleep(30000)
+}
+'@
+$companionPaths = @(($incomplete + '.spektrafilm.zip'), ($incomplete + '.manifest.json'))
+Assert ((Split-Path -Parent $incomplete) -eq $folder -and !(Test-Path -LiteralPath $incomplete) -and
+    @(Get-Item -LiteralPath $companionPaths).Count -eq 2 -and
+    @(Compare-Object $goodHashes @((Get-FileHash -LiteralPath $goodParts -Algorithm SHA256).Hash)).Count -eq 0) 'Stopping after companion publication leaves the last committed generation byte-exact'
+$untouched = $incomplete -replace '-\d{6}\.cocatalogdb$', '-900000.cocatalogdb'
+Copy-Item -LiteralPath $companionPaths[1] -Destination ($untouched + '.manifest.json')
+[IO.File]::WriteAllText($untouched + '.spektrafilm.zip', 'unrelated archive bytes')
+try {
+    [IO.File]::WriteAllText($look,'{"value":7}')
+    Assert ((Save-CatalogBackup $db -Clock $clock) -eq $same -and
+        !(Test-Path -LiteralPath $companionPaths[0]) -and !(Test-Path -LiteralPath $companionPaths[1]) -and
+        @(Get-ChildItem -LiteralPath $folder -Filter '*.sftmp' -File).Count -eq 0 -and
+        @(Compare-Object $goodHashes @((Get-FileHash -LiteralPath $goodParts -Algorithm SHA256).Hash)).Count -eq 0) 'Reopening reclaims authenticated companions and keeps the previous generation intact'
+    Assert ((Test-Path -LiteralPath ($untouched + '.manifest.json')) -and
+        [IO.File]::ReadAllText($untouched + '.spektrafilm.zip') -eq 'unrelated archive bytes') 'Cleanup preserves an archive whose hash disagrees with the manifest'
+} finally {
+    Remove-Item -LiteralPath ($untouched + '.manifest.json'), ($untouched + '.spektrafilm.zip')
 }
 
 $originalDataRoot = $userData

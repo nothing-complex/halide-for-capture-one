@@ -3595,7 +3595,8 @@
         "Restore publishes verified scopes and then the full database under a flushed, serialized transaction. Retry verifies the original backup, recorded destination database and each staged or published scope. The suite force-terminates a separate restore process after the first saved-look scope, before full database publication, and after full database publication. All three resume with exact database and look bytes and a rebased pending edit. Changes to the published look and to the destination database block resumption without being overwritten. Both Windows shells pass 96 checks.",
         "The current-local recovery snapshot goes through the same verified staging and receipt. Force-stop after the first look scope, change the source pending file, then retry. It finishes the originally approved snapshot and preserves the later source bytes. The temporary source ZIP is delete-on-close. Both Windows shells pass 105 checks.",
         "The joint backup reads a catalog-bound generation pair under exclusive ownership. It stores the newest JSON and separately checksummed previous generation in the existing portable archive format. A hard stop can leave the old loose JSON or neither compatibility file. Both Windows shells pass 123 checks, including exact database and look restoration at a new path, deduplication using the projected state and refusal of conflicts, wrong catalog identity and a journal-only destination. Prior backups and original state are preserved.",
-        "Reclaim reserved GUID-named backup staging files under the catalog's exclusive backup lock, leaving complete generations, unrelated files and links alone. Terminate a real backup child after it flushes its staged database. The next backup cleans that staging file and reuses the byte-exact database, archive and manifest of its last complete generation. Inject the Windows disk-full error after a partial database write in backup and restore. The test verifies the original error, clean staging, exact prior generation and successful unmodified retry. Pass 149 joint checks each on Windows PowerShell 5.1 and PowerShell 7."
+        "Reclaim reserved GUID-named backup staging files under the catalog's exclusive backup lock, leaving complete generations, unrelated files and links alone. Terminate a real backup child after it flushes its staged database. The next backup cleans that staging file and reuses the byte-exact database, archive and manifest of its last complete generation. Inject the Windows disk-full error after a partial database write in backup and restore. The test verifies the original error, clean staging, exact prior generation and successful unmodified retry. Pass 149 joint checks each on Windows PowerShell 5.1 and PowerShell 7.",
+        "Publish the backup manifest first and the catalog database last. During the next backup, reclaim an uncommitted manifest for the same catalog and any archive matching its SHA-256, while holding the backup lock. Kill a real backup child after both companions are visible and before the catalog rename. Recovery removes its staging and both companions, preserves the previous generation byte-for-byte, and leaves a mismatched archive and manifest alone. Both Windows PowerShell 5.1 and PowerShell 7 pass 167 joint checks."
       ],
       "evidence_paths": [
         "Start-Spektrafilm.ps1",
@@ -3621,10 +3622,12 @@
         ".test-results/generation-catalog-backup-20261121/ps51-final.log",
         ".test-results/generation-catalog-backup-20261121/pwsh-final.log",
         ".test-results/i5/backup-ef310e57c4d84b1fb72bf9f64970eb87",
-        ".test-results/i7/backup-6d329b6b7aec416f80d425703eaec802"
+        ".test-results/i7/backup-6d329b6b7aec416f80d425703eaec802",
+        ".test-results/backup-publication-recovery/final-ps51/catalog-backup.log",
+        ".test-results/bpr7/catalog-backup.log"
       ],
       "remaining_work": [
-        "Process termination during backup staging and restore publication is verified. A physical power cut, a real full volume and a backup stop after companion publication remain open. Verify locked/open and stale SQLite sidecar handling across the host matrix and portable catalog identity."
+        "Process termination during backup staging, backup companion publication and restore publication is verified. A physical power cut and a real full volume remain open. An orphan archive from the old publication order without a manifest is preserved because its ownership cannot be verified. Verify locked/open and stale SQLite sidecar handling across the host matrix and portable catalog identity."
       ],
       "original_acceptance_tests": [
         "Restore into a different directory and verify native and film state for multiple variants.",

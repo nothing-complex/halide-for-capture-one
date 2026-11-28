@@ -1680,6 +1680,14 @@ Run `Run-HostSmoke.ps1 -SavedLooksBackup <backup> -DiscoverSavedLooks` with the 
 
 Evidence is in `.test-results/catalog-restore-resume-final-ps51-20261120.log`, `.test-results/catalog-restore-resume-final-ps7-20261120.log` and `.test-results/host-transactional-catalog-20261120`. The process interruption fixtures instrument only a disposable script copy and run all retries through the production script. This source checkpoint follows audit.35.
 
+## Interrupted catalog backup publication
+
+- [x] Publish the verified manifest, the look archive, then the catalog database. Before the next backup, reclaim companions for the same catalog whose database is absent. The manifest must identify the catalog, and any archive must match its SHA-256. The exclusive backup lock covers cleanup and publication.
+- [x] Force-stop a separate backup process after both companions are visible. The next backup removes the verified leftovers and private staging, keeps the prior database, manifest and archive byte-exact, and preserves a deliberately mismatched pair. The updated rollback test verifies that an obstructed archive preserves the obstruction and rolls back only the newly published manifest.
+- [ ] A physical power cut and a genuinely full volume still need independent coverage. Older unpaired archives without a manifest are preserved.
+
+Windows PowerShell 5.1 and PowerShell 7 each passed 167 checks. See `.test-results/backup-publication-recovery/final-ps51/catalog-backup.log` and `.test-results/bpr7/catalog-backup.log`. Use a short fixture results path on Windows. The longer PowerShell 7 path exceeded 260 characters in the SQLite identity check. This run used synthetic catalogs and wrote no images.
+
 ## Viewer pixel cache lifetime
 
 - [x] Limit reusable draft levels, renderer replies and display bitmaps to a shared 512 MiB across Viewers. The draft pyramid keeps its separate 128 MiB per-Viewer ceiling. Active jobs and the currently painted bitmap keep their own buffers. When the optional cache is full, render and paint at the selected quality with no cache entry. A later edit may need another render.

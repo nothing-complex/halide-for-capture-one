@@ -208,8 +208,9 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
     Confirm-CatalogIsIdle $path
     $restoreReceipt = Get-CatalogRestoreReceiptPath $userData $path
     if (Test-Path -LiteralPath $restoreReceipt) { throw 'Resume the interrupted catalog restore before backing up this catalog.' }
-    $key = (Get-CatalogKey $path).Substring(0, 20)
-    $folder = Join-Path (Join-Path $userData 'Catalog backups') $key
+    $catalogKey = Get-CatalogKey $path
+    $folder = Join-Path (Join-Path $userData 'Catalog backups') $catalogKey.Substring(0, 20)
+    $name = [IO.Path]::GetFileNameWithoutExtension($path)
     [System.IO.Directory]::CreateDirectory($folder) | Out-Null
     $tempPath = Join-Path $folder ([Guid]::NewGuid().ToString('N') + '.sftmp')
     $tempLooks = Join-Path $folder ([Guid]::NewGuid().ToString('N') + '.sftmp')
@@ -228,6 +229,26 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
                 ($scratch.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
             try { Remove-Item -LiteralPath $scratch.FullName -Force -ErrorAction Stop }
             catch { Write-Warning "Could not remove interrupted backup staging file $($scratch.Name)." }
+        }
+        # The database is the commit marker. A manifest published first also
+        # identifies any archive left behind when publication stopped early.
+        $manifestPattern = '^' + [Regex]::Escape($name) + '-\d{8}-\d{6}-\d{3}-\d{6}\.cocatalogdb\.manifest\.json$'
+        foreach ($index in Get-ChildItem -LiteralPath $folder -File -Force -Filter '*.manifest.json') {
+            if ($index.Name -notmatch $manifestPattern) { continue }
+            $uncommittedDb = $index.FullName.Substring(0, $index.FullName.Length - '.manifest.json'.Length)
+            if (Test-Path -LiteralPath $uncommittedDb) { continue }
+            $orphan = Read-LookRecoveryManifest $index.FullName
+            if (!$orphan -or $orphan.catalogKey -cne $catalogKey -or $orphan.looksSha256 -notmatch '^[0-9a-f]{64}$') { continue }
+            try {
+                try { $archive = Get-Item -LiteralPath ($uncommittedDb + '.spektrafilm.zip') -Force -ErrorAction Stop }
+                catch [Management.Automation.ItemNotFoundException] { $archive = $null }
+                if ($archive) {
+                    if ($archive.PSIsContainer -or ($archive.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                        (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256 -ErrorAction Stop).Hash -ne $orphan.looksSha256) { continue }
+                    Remove-Item -LiteralPath $archive.FullName -ErrorAction Stop
+                }
+                Remove-Item -LiteralPath $index.FullName -ErrorAction Stop
+            } catch { Write-Warning "Could not remove interrupted backup files for $($index.Name)." }
         }
         try {
             $inputDb = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
@@ -251,7 +272,6 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
         } finally {
             $inputDb.Dispose()
         }
-        $name = [IO.Path]::GetFileNameWithoutExtension($path)
         Confirm-CatalogIsIdle $path
         $existing = @(Get-ChildItem -LiteralPath $folder -Filter '*.cocatalogdb' -File | Sort-Object LastWriteTimeUtc, Name -Descending)
         $previousState = $null
@@ -292,13 +312,16 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
         } finally { $manifestStream.Dispose() }
         $published = [Collections.Generic.List[string]]::new()
         try {
-            foreach ($part in @(@($tempLooks, ($destination + '.spektrafilm.zip')),
-                @($tempManifest, ($destination + '.manifest.json')), @($tempPath, $destination))) {
+            foreach ($part in @(@($tempManifest, ($destination + '.manifest.json')),
+                @($tempLooks, ($destination + '.spektrafilm.zip')), @($tempPath, $destination))) {
                 [IO.File]::Move($part[0], $part[1])
                 $published.Add($part[1])
             }
         } catch {
-            foreach ($part in $published) { Remove-Item -LiteralPath $part -ErrorAction SilentlyContinue }
+            for ($i = $published.Count - 1; $i -ge 0; $i--) {
+                try { Remove-Item -LiteralPath $published[$i] -ErrorAction Stop }
+                catch { break }
+            }
             throw
         }
         foreach ($older in @($existing | Select-Object -Skip 4)) {
