@@ -20,7 +20,7 @@ internal sealed class ExportHook : IDisposable
     private readonly Forms.Form window;
     private readonly ICaptureOneDocument document;
     private readonly HostDocumentAccess.Manager manager;
-    private readonly PropertyInfo exportWindow;
+    private readonly NativeExportDialog<ExportDialogFactory, ExportDialog> exportWindow;
     private readonly Func<IDestinationDocumentManager> destinations;
     private readonly Func<bool> isActive;
     private readonly Func<Guid, bool> wouldLoseSavedLook;
@@ -45,7 +45,7 @@ internal sealed class ExportHook : IDisposable
         this.reportUnavailable = reportUnavailable;
         manager = HostDocumentAccess.Current()
             ?? throw new InvalidOperationException("Capture One’s document manager is unavailable.");
-        exportWindow = FindProperty(window, "ExportDialogWindow");
+        exportWindow = new(window.GetType());
         document = FindProperty(window, "Document").GetValue(window) as ICaptureOneDocument
             ?? throw new InvalidOperationException("The selected catalog is unavailable.");
         if (!IsApprovedDocument())
@@ -224,23 +224,23 @@ internal sealed class ExportHook : IDisposable
 
     private ExportDialogFactory PrepareDialog(bool editMultiple)
     {
-        if (exportWindow.GetValue(window) is not null)
-            throw new InvalidOperationException("Close Capture One’s other Export window before exporting with Spektrafilm.");
+        exportWindow.RequireAvailable(window);
         var offered = CaptureOffer(editMultiple);
         var factory = new ExportDialogFactory(document, MessageBusProvider.DefaultInstance, editMultiple);
+        var owner = exportWindow.Read(factory);
         try
         {
             confirmation = BindConfirmation(factory.DialogVM.ExportCommand, editMultiple, offered);
-            dialog = factory.ExportDialogWindow;
+            dialog = owner;
             dialog.Title += " – " + StartupHook.ProductName;
-            exportWindow.SetValue(window, dialog);
+            exportWindow.Register(window, owner);
             StartupHook.Log("Spektrafilm bound the native Export confirmation button.");
             return factory;
         }
         catch
         {
             try { ReleaseDialog(); }
-            finally { factory.ExportDialogWindow.Close(); }
+            finally { owner.Close(); }
             throw;
         }
     }
@@ -254,8 +254,8 @@ internal sealed class ExportHook : IDisposable
         try { binding?.Dispose(); }
         finally
         {
-            if (owner is not null && !window.IsDisposed && ReferenceEquals(exportWindow.GetValue(window), owner))
-                exportWindow.SetValue(window, null);
+            if (owner is not null && !window.IsDisposed)
+                exportWindow.Release(window, owner);
         }
     }
 

@@ -71,6 +71,43 @@ internal static class NativeHostShapeContracts
         check("current bitmap destination carries a live empty author with signing disabled and 16-bit depth",
             currentMetadata.RequiresAuthor && ReferenceEquals(output.c2paAuthor, author) && !author.IsClosed
             && !output.c2paSign && !output.c2paWithEdits && output.bits == 16);
+
+        var form = new LegacyForm();
+        var own = new Dialog();
+        var unrelated = new Dialog();
+        var legacyWindow = new NativeExportDialog<LegacyFactory, Dialog>(typeof(LegacyForm));
+        check("legacy binding reads the actual factory dialog", ReferenceEquals(legacyWindow.Read(new LegacyFactory(own)), own));
+        legacyWindow.Register(form, own);
+        check("legacy binding exposes the actual dialog in the main form", ReferenceEquals(form.ExportDialogWindow, own));
+        legacyWindow.Release(form, own);
+        check("legacy release clears the registered dialog", form.ExportDialogWindow is null);
+        form.ExportDialogWindow = unrelated;
+        var refused = false;
+        try { legacyWindow.Register(form, own); }
+        catch (InvalidOperationException) { refused = true; }
+        legacyWindow.Release(form, own);
+        check("legacy binding refuses to replace or clear another modal", refused && ReferenceEquals(form.ExportDialogWindow, unrelated));
+
+        var factoryWindow = new NativeExportDialog<OwnedFactory, Dialog>(typeof(object));
+        var owned = new OwnedFactory(own);
+        var factoryOwner = new object();
+        factoryWindow.RequireAvailable(factoryOwner);
+        factoryWindow.Register(factoryOwner, own);
+        factoryWindow.Release(factoryOwner, own);
+        check("factory-owned binding retains the actual dialog without a form slot", ReferenceEquals(factoryWindow.Read(owned), own));
+        var unsupported = false;
+        try { _ = new NativeExportDialog<LegacyFactory, Dialog>(typeof(object)); }
+        catch (MissingMemberException) { unsupported = true; }
+        check("unsupported factory layout fails without changing host state", unsupported);
+    }
+
+    private sealed class Dialog;
+    private sealed class LegacyForm { public object? ExportDialogWindow { get; set; } }
+    private sealed class LegacyFactory(Dialog dialog) { public readonly Dialog ExportDialogWindow = dialog; }
+    private sealed class OwnedFactory(Dialog dialog)
+    {
+        private readonly Dialog m_exportDialogWindow = dialog;
+        public object Owner => m_exportDialogWindow;
     }
 
     private class CommandBase(Delegate action) { protected readonly Delegate m_actionToExecute = action; }
