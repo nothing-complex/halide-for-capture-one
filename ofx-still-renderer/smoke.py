@@ -551,6 +551,30 @@ def check_grain_prerequisites(exe, frame, base):
                 assert omitted != tuned, (mode, model, state, "active grain settings had no effect")
     print(f"Vulkan grain model and layer prerequisites verified in {len(replies)} renders over Print and both Scan outputs")
 
+    chart = frame[::3, ::3].copy()
+    synthesis = (f"{base} --grain-model synthesis --film-format super8 --enlarger-scale 12 "
+                 "--grain-final-blur 25 --grain-synthesis-observation 0")
+    options = [
+        "--grain-synthesis-amount 1 --grain-synthesis-samples 1",
+        "--grain-synthesis-amount 1 --grain-synthesis-samples 24 --grain-synthesis-radius-quantile .95",
+        "--grain-synthesis-amount 0 --grain-synthesis-samples 24",
+        "--grain-synthesis-amount 0 --grain-final-blur 0",
+    ]
+    env = {**os.environ, "SPEKTRAFILM_VULKAN_GRAIN_DENSITY_CACHE": "0",
+           "SPEKTRAFILM_VULKAN_TILE_MODE": "legacy"}
+    for stream, mode in (("native-preview", "print"), ("export", "scan_inverted")):
+        request = b"".join(frame_request(chart, f"{synthesis} --mode {mode} {extra}") + b"METRICS\n"
+                           for extra in options)
+        replies = run_stream(exe, request, mode=f"--{stream}-stream", env=env, timeout=30)
+        assert len(replies) == 8 and all(status == 0 for status, _ in replies), (stream, mode)
+        pixels = [data for _, data in replies[::2]]
+        metrics = [json.loads(data) for _, data in replies[1::2]]
+        assert all(len(data) == chart.nbytes for data in pixels), (stream, mode)
+        assert pixels[0] == pixels[1], (stream, mode, "fixed radius and observation ignore their dormant options")
+        assert pixels[1] != pixels[2] != pixels[3], (stream, mode, "synthesis and final blur are independent")
+        assert metrics[1]["passCount"] == metrics[2]["passCount"] + 6, (stream, mode, "zero synthesis skips six dispatches")
+    print("Vulkan fixed observation and zero-amount Grain Synthesis verified in Viewer and export streams")
+
 
 def check_negative_density_cache(exe, frame, base):
     height, width = 259, 521

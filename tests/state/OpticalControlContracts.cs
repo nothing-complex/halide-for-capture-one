@@ -148,6 +148,26 @@ internal static class OpticalControlContracts
                 && Send("grain-synthesis-layer-scale-0") == (synthesis && layered));
         }
 
+        var synthesisNumbers = new Dictionary<string, double>
+        {
+            ["grain-synthesis-samples"] = 64,
+            ["grain-synthesis-radius-quantile"] = .96,
+            ["grain-synthesis-observation"] = 0,
+            ["grain-synthesis-radius-sd"] = .000001,
+        };
+        var synthesisSettings = new SpatialPreview.Settings(synthesisNumbers, new() { ["grain-model"] = "synthesis" }, new());
+        var synthesisLook = new LookSettings("kodak_portra_400", "kodak_portra_endura", 0, 0, 1, "print", "hanatos2025", false, []);
+        string[] GrainOptions(bool export) => LookRendererOptions.Build(synthesisLook, "srgb", "srgb", export, false,
+            synthesisSettings, fastSynthesis: false);
+        check("fixed observation and radius omit dormant controls from live and frozen export arguments",
+            new[] { false, true }.All(export => !GrainOptions(export).Contains("--grain-synthesis-samples")
+                && !GrainOptions(export).Contains("--grain-synthesis-radius-quantile")));
+        synthesisNumbers["grain-synthesis-observation"] = 1;
+        synthesisNumbers["grain-synthesis-radius-sd"] = .000002;
+        check("variable observation and radius restore staged values in export arguments",
+            GrainOptions(true).Contains("--grain-synthesis-samples") && GrainOptions(true).Contains("64")
+            && GrainOptions(true).Contains("--grain-synthesis-radius-quantile") && GrainOptions(true).Contains("0.96"));
+
         VerifyNumericStages(check);
         VerifyFilmStages(check);
         VerifySpectralCompression(check);

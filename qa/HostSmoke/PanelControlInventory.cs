@@ -567,6 +567,27 @@ public static partial class StartupHook
                 && Matches(synthesis, "grain-final-blur", true) && Matches(synthesis, "grain-uniformity-r", false)
                 && Matches(synthesis, "grain-sublayer-count", false) && Matches(synthesis, "grain-amount", false),
                 "Synthesis retains shared emulsion effects and uses its own amount and layer tuning");
+            void Adjust(string key, double value)
+            {
+                var knob = knobs[key]!;
+                knob.GetType().GetProperty("Value", Flags)!.SetValue(knob, value);
+            }
+            Adjust("grain-synthesis-samples", 64);
+            Adjust("grain-synthesis-radius-quantile", .96);
+            Adjust("grain-synthesis-observation", 0);
+            Adjust("grain-synthesis-radius-sd", 0);
+            var fixedPoint = OpticalWire(panel, spatial);
+            Check(Matches(fixedPoint, "grain-synthesis-samples", false)
+                && Matches(fixedPoint, "grain-synthesis-radius-quantile", false),
+                "zero observation width and fixed radius disable their unused grain controls");
+            Adjust("grain-synthesis-observation", 1);
+            Adjust("grain-synthesis-radius-sd", .1);
+            var variable = OpticalWire(panel, spatial);
+            Check(Matches(variable, "grain-synthesis-samples", true)
+                && Matches(variable, "grain-synthesis-radius-quantile", true)
+                && variable["grain-synthesis-samples"] == "64" && variable["grain-synthesis-radius-quantile"] == "0.96",
+                "re-enabling observation and radius variation restores the staged grain values");
+
             var scale = knobs["grain-synthesis-layer-scale-0"]!;
             scale.GetType().GetProperty("Value", Flags)!.SetValue(scale, 4.5d);
             layered.IsChecked = false;

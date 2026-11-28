@@ -2256,7 +2256,8 @@
         "Admit calibrated reconstruction per film stock and method, retaining prior Hanatos 2025 settings for supported films. One missing flag no longer hides the method for every film. Unavailable saved pairs fail visibly before changing controls and before native batch source capture. The state and recovery suite passes 1,033 checks, and its compiled contract verifies an available method for every public film stock.",
         "The physical Vulkan worker replays native panel commands with their 29 inactive numeric options restored. Omitting the inactive options preserves every output byte across packed preview, float preview and float export. Re-enabling the stages changes all three replies. The panel and frozen export use the same state without rewriting the archived values.",
         "The two preflash colour options and fourteen DIR inhibition and optical options are omitted when their stage is bypassed. Both stage drivers use the value admitted by the six-decimal command formatter. Separate GPU tests for preflash and DIR show exact bypass parity across packed preview, float preview and float export, and an output change with each stage enabled.",
-        "Verify input spectral gamut compression on the physical Vulkan worker with 54 in-memory ProPhoto chart renders. Omitting the option or setting either boolean yields byte-identical Mallett preview and export across Print Simulation and both Scan Negative outputs. Both Hanatos methods change their pixels when the switch changes. The native UI and shared request builder follow that distinction and restore the archived choice when the user switches back."
+        "Verify input spectral gamut compression on the physical Vulkan worker with 54 in-memory ProPhoto chart renders. Omitting the option or setting either boolean yields byte-identical Mallett preview and export across Print Simulation and both Scan Negative outputs. Both Hanatos methods change their pixels when the switch changes. The native UI and shared request builder follow that distinction and restore the archived choice when the user switches back.",
+        "Grain Synthesis disables Samples at zero Observation width and Radius quantile at the fixed-radius cutoff. The native controls and shared Viewer and Export arguments use the same worker thresholds and restore staged settings when the stage becomes active. Pass 121 licensed control assertions and 1,151 state and recovery assertions."
       ],
       "evidence_paths": [
         "stocks.json",
@@ -2292,10 +2293,13 @@
         ".test-results/host-film-stage-prerequisites-20261128/native-dir-stage-vectors.json",
         ".test-results/spectral-input-compression-20261129/gpu.json",
         ".test-results/spectral-input-compression-20261129/probe.py",
-        ".test-results/host-spectral-input-compression-20261129/host-smoke.log"
+        ".test-results/host-spectral-input-compression-20261129/host-smoke.log",
+        ".test-results/host-grain-synthesis-shortcuts-20261129/host-smoke.log",
+        ".test-results/grain-synthesis-shortcuts-20261129/state.log",
+        ".test-results/grain-synthesis-shortcuts-20261129/vulkan-smoke.log"
       ],
       "remaining_work": [
-        "Verify additional optional backend conditions beyond the tested print, optical, film-development and input spectral compression prerequisites. Preserve the verified v1 interpretation when adding subsequent appearance versions.",
+        "Verify additional optional backend conditions beyond the tested print, optical, film-development input spectral compression and Grain Synthesis prerequisites. Preserve the verified v1 interpretation when adding subsequent appearance versions.",
         "Check host colour generation against native reference probes on each supported host; a worker accepting an encoding does not prove the exact native RAW transform."
       ],
       "original_acceptance_tests": [
@@ -3147,7 +3151,8 @@
         "Across 62 paired benchmark replies, all hashes and scratch sizes match. With stacked optics on the RTX 3090, warm worker median/p95 falls from 22.91/23.22 ms to 16.09/16.39 ms at 2048 × 1365 and from 49.09/49.53 ms to 34.85/36.42 ms at 3000 × 2000. Capture One 16.4.6 passes 80 Viewer checks, including two cache hits from one DNG RGB16 source and an exact return to the original placed bitmap. Two native warm paints measured 61 and 127 ms without a paired native baseline.",
         "Reuse the ordinary scanner scratch after print/scan, paper glare and MTF, guarded by the exact upstream negative, grain, print and scanner inputs, output colour space and device buffer. Retain the corresponding unsharp blur for the same radius. Sharpening amount and final output gamut changes reuse both, while radius recomputes only the blur. New sources, dimensions, film, input or output colour space, paper, print optics, MTF and glare invalidate the matching data. The physical Vulkan suite adds 82 byte-identical float, packed and tiled comparisons with unchanged scratch.",
         "Verify 102 paired full-image SHA-256 replies with the same worker and scanner-only recomputation. At 2048 × 1365, median and p95 worker time move from 16.13/16.47 ms to 7.93/8.17 ms. At 3000 × 2000 they move from 34.95/36.36 ms to 16.86/17.14 ms. Warm full-frame sharpening amount requests reduce from 48 or 54 reported compute passes to one. Cached scratch is the same on every paired frame. The 6 MP median command-buffer time at the CPU fence falls from 19.75 to 1.76 ms.",
-        "The exact benchmark worker passes 84 licensed Capture One Viewer checks on launch and 84 after restart. The fixture changes real scanner amount, radius and MTF controls under a single RGB16 development and proves distinct reuse decisions. Returning to the original sharpening amount restores the actual painted bitmap byte-for-byte. The copied donor catalog retains its original hash. Both licensed native Export commands also pass the 89-check multi-recipe TIFF and PNG regression with applied film, 16-bit output, exact delivery profiles, an unchanged donor and nine verified recipe backups."
+        "The exact benchmark worker passes 84 licensed Capture One Viewer checks on launch and 84 after restart. The fixture changes real scanner amount, radius and MTF controls under a single RGB16 development and proves distinct reuse decisions. Returning to the original sharpening amount restores the actual painted bitmap byte-for-byte. The copied donor catalog retains its original hash. Both licensed native Export commands also pass the 89-check multi-recipe TIFF and PNG regression with applied film, 16-bit output, exact delivery profiles, an unchanged donor and nine verified recipe backups.",
+        "Skip six Vulkan Grain Synthesis dispatches at zero Amount while retaining the final density blur. Zero Observation width evaluates a single deterministic sample instead of repeating the same position. Compare 35 before-and-after replies byte for byte across packed Viewer, float Viewer and float export. The 128 by 86 synthetic Print cases cut Vulkan submit-to-fence medians from 29.61 to 0.12 ms at zero Amount and from 29.42 to 1.23 ms at zero Observation width. The positive-Amount, positive-width reference remains at 25.37 ms."
       ],
       "evidence_paths": [
         "upstream-ofx/src/SpektraVulkanRenderer.cpp",
@@ -3178,7 +3183,10 @@
         ".test-results/host-scanner-cache-20261128/native-scanner-cache.json",
         ".test-results/host-native-export-scanner-regression-20261128/first.passed",
         ".test-results/scanner-cache-20261128/vulkan-sync-diagnosis.log",
-        ".test-results/scanner-cache-20261128/validation/matrix.log"
+        ".test-results/scanner-cache-20261128/validation/matrix.log",
+        "upstream-ofx/shaders/vulkan/SpektraGrain.comp",
+        ".test-results/grain-synthesis-shortcuts-20261129/gpu-comparison.json",
+        ".test-results/grain-synthesis-shortcuts-20261129/vulkan-smoke.log"
       ],
       "remaining_work": [
         "Measure whether a separate post-print frame can benefit glare and MTF edits within the same memory budget. The negative, grained negative and pre-sharpen checkpoints are currently full-frame. The tiled routes use the measured pre-development halation peak.",

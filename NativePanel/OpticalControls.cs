@@ -154,12 +154,16 @@ internal static class OpticalControls
                 new OpticalSlider("grain-synthesis-amount", "Amount", 0, 3, 1, .05),
                 new OpticalSlider("grain-synthesis-sharpness", "Sharpness", .25, 4, 1, .05),
                 new OpticalSlider("grain-synthesis-quality", "Quality", .25, 4, 1, .05),
-                new OpticalSlider("grain-synthesis-samples", "Samples", 1, 2048, 128, 1, Integer: true),
+                new OpticalSection(null, "", [
+                    new OpticalSlider("grain-synthesis-samples", "Samples", 1, 2048, 128, 1, Integer: true),
+                ], Requires: new("Increase Observation width to adjust the sample count.", new("grain-synthesis-observation", Above: 0))),
                 new OpticalSlider("grain-synthesis-radius", "Mean radius (µm)", .05, 10, .25, .01),
                 new OpticalSlider("grain-synthesis-radius-sd", "Radius variation", 0, 1, 0, .01),
                 new OpticalSlider("grain-synthesis-observation", "Observation width (µm)", 0, 20, 1, .1),
                 new OpticalSlider("grain-synthesis-cell", "Cell size ratio", .25, 2, 1, .05),
-                new OpticalSlider("grain-synthesis-radius-quantile", "Radius quantile", .95, .9999, .999, .0001),
+                new OpticalSection(null, "", [
+                    new OpticalSlider("grain-synthesis-radius-quantile", "Radius quantile", .95, .9999, .999, .0001),
+                ], Requires: new("Increase Radius variation to adjust its upper quantile.", new("grain-synthesis-radius-sd", Above: 1e-6f))),
                 new OpticalSlider("grain-synthesis-epsilon", "Coverage tolerance", .000001, .01, .0001, .000001),
                 new OpticalSlider("grain-synthesis-cell-cap", "Max grains per cell", 1, 128, 32, 1, Integer: true),
                 .. Channels("grain-synthesis-radius-scale", "Radius scale", .01, 20, (1.2, 1, 2.5), .01),

@@ -712,7 +712,8 @@ float grainSynthesisLayerFromDensity(uvec3 gid, uint baseSeed) {
   }
 
   const bool fixedRadius = f(kFrameGrainSynthesisRadiusStdDevRatio) <= 1.0e-6;
-  const uint sampleCount = grainSynthesisAdaptiveSampleCount(targetCenterDensity, requestedSamples);
+  // With no observation spread every sample tests the same point in the same deterministic grain field.
+  const uint sampleCount = sigmaUm == 0.0 ? 1u : grainSynthesisAdaptiveSampleCount(targetCenterDensity, requestedSamples);
   GrainSynthesisEval eval = makeGrainSynthesisEval(layer, channel, fixedRadius);
   const uint sampleSeedBase = spektraHash(baseSeed ^ (channel * 0x85ebca6bu) ^ (layer * 0xc2b2ae35u));
 
@@ -733,7 +734,11 @@ float grainSynthesisLayerFromDensity(uvec3 gid, uint baseSeed) {
   return -log(max(1.0 - coverage, epsilon)) / 2.302585093;
 }
 
-vec3 resolveGrainSynthesisDensity(uint index) {
+vec3 resolveGrainSynthesisDensity(uint index, vec3 source) {
+  const float amount = clamp(f(kFrameGrainSynthesisAmount), 0.0, 3.0);
+  if (amount == 0.0) {
+    return max(source, vec3(0.0));
+  }
   vec3 density = vec3(0.0);
   if (u(kFrameIntGrainSynthesisLayered) == 0u) {
     density = vec3(
@@ -749,9 +754,7 @@ vec3 resolveGrainSynthesisDensity(uint index) {
     }
   }
   density *= max(loadMicroAPixel(index).rgb, vec3(0.0));
-  const vec4 source = loadSourcePixel(index);
-  const float amount = clamp(f(kFrameGrainSynthesisAmount), 0.0, 3.0);
-  return max(source.rgb + (density - source.rgb) * amount, vec3(0.0));
+  return max(source + (density - source) * amount, vec3(0.0));
 }
 
 float productionLayerParticleDensity(vec3 filmDensityCmy, uint layer, uint channel, vec2 filmUm, uint baseSeed) {
@@ -1156,7 +1159,7 @@ void main() {
 
   if (params.operation == kOpSynthesisResolveDensity) {
     const vec4 source = loadSourcePixel(index);
-    storeDestinationPixel(index, vec4(resolveGrainSynthesisDensity(index), source.a));
+    storeDestinationPixel(index, vec4(resolveGrainSynthesisDensity(index, source.rgb), source.a));
     return;
   }
 

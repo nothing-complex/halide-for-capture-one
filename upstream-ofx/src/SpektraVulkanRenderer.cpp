@@ -5174,6 +5174,9 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     grainFeatureEnabled &&
     params.grainModel == GrainModel::Production;
   const bool grainSynthesisPath = grainSynthesisRequested;
+  // Final density blur still applies when the synthesis blend is zero.
+  const float synthesisAmount = std::clamp(params.grainSynthesisAmount, 0.0f, 3.0f);
+  const bool synthesizeGrainLayers = grainSynthesisPath && synthesisAmount != 0.0f;
   const bool grainPath = previewGrainPath || productionGrainPath || grainSynthesisPath;
   const bool diffusionFeatureEnabled =
     envFlagEnabledOrDefault("SPEKTRAFILM_VULKAN_DIFFUSION_PASS", true);
@@ -5304,7 +5307,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   const uint32_t scannerPostExtraPassCount = scannerPostPath
     ? scannerBasePassCount + (scannerUnsharpPath ? 2u : 0u) + 1u : 0u;
   const uint32_t grainExtraPassCount =
-    previewGrainPath ? 1u : ((productionGrainPath || grainSynthesisPath) ? 10u : 0u);
+    previewGrainPath ? 1u : ((productionGrainPath || synthesizeGrainLayers) ? 10u : (grainSynthesisPath ? 4u : 0u));
   const uint32_t cameraDiffusionRadius = cameraDiffusionPath ? kVulkanSpatialEffectRadiusPx : 0u;
   const auto bounceSigmas = halationBounceSigmas(params, staticFilm.curves);
   const auto halationSupport = halationTileSupport(params, filmPixelSizeUm, bounceSigmas,
@@ -5686,7 +5689,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     const float grainSynthesisQuality = std::clamp(params.grainSynthesisQuality, 0.25f, 4.0f);
     const float grainSynthesisSize = std::clamp(params.grainSynthesisSize, 0.25f, 4.0f);
     const float grainSynthesisSharpness = std::max(params.grainSynthesisSharpness, 0.25f);
-    frameFloats[78] = std::clamp(params.grainSynthesisAmount, 0.0f, 3.0f);
+    frameFloats[78] = synthesisAmount;
     frameFloats[79] = params.grainSynthesisMeanRadiusUm * grainSynthesisSize;
     frameFloats[80] = params.grainSynthesisRadiusStdDevRatio;
     frameFloats[81] = params.grainSynthesisObservationSigmaUm / grainSynthesisSharpness;
@@ -6929,12 +6932,14 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       dispatchGrain(coreFrame.grainDescriptorSets[4], kGrainOpApplyControls, 1u);
       consumeSpatialRadius(grainRadius);
     } else if (grainSynthesisPath) {
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpSynthesisLayers, 9u);
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpLayerBlurX, 9u);
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpLayerBlurY, 9u);
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroSource, 1u);
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroBlurX, 1u);
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroBlurY, 1u);
+      if (synthesizeGrainLayers) {
+        dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpSynthesisLayers, 9u);
+        dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpLayerBlurX, 9u);
+        dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpLayerBlurY, 9u);
+        dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroSource, 1u);
+        dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroBlurX, 1u);
+        dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroBlurY, 1u);
+      }
       dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpSynthesisResolveDensity, 1u);
       dispatchGrain(coreFrame.grainDescriptorSets[2], kGrainOpDensityBlurX, 1u);
       dispatchGrain(coreFrame.grainDescriptorSets[3], kGrainOpDensityBlurY, 1u);
@@ -7414,12 +7419,14 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     addComputePass("spektrafilm_grain_density_blur_y");
     addComputePass("spektrafilm_grain_apply_controls");
   } else if (grainSynthesisPath && !reuseGrainDensity) {
-    addComputePassDepth("spektrafilm_grain_synthesis_layers_from_density", 9u);
-    addComputePassDepth("spektrafilm_grain_layer_blur_x", 9u);
-    addComputePassDepth("spektrafilm_grain_layer_blur_y", 9u);
-    addComputePass("spektrafilm_grain_microstructure_source");
-    addComputePass("spektrafilm_grain_micro_blur_x");
-    addComputePass("spektrafilm_grain_micro_blur_y");
+    if (synthesizeGrainLayers) {
+      addComputePassDepth("spektrafilm_grain_synthesis_layers_from_density", 9u);
+      addComputePassDepth("spektrafilm_grain_layer_blur_x", 9u);
+      addComputePassDepth("spektrafilm_grain_layer_blur_y", 9u);
+      addComputePass("spektrafilm_grain_microstructure_source");
+      addComputePass("spektrafilm_grain_micro_blur_x");
+      addComputePass("spektrafilm_grain_micro_blur_y");
+    }
     addComputePass("spektrafilm_grain_synthesis_resolve_density");
     addComputePass("spektrafilm_grain_density_blur_x");
     addComputePass("spektrafilm_grain_density_blur_y");
