@@ -218,9 +218,10 @@ public static partial class StartupHook
         private readonly Dictionary<Guid, object> variants;
         internal Guid[] Variants { get; }
 
-        internal FixtureSelection(object panel, int limit = 4) : this(Field(panel, "document")!, panel, limit) { }
+        internal FixtureSelection(object panel, int limit = 4, Func<string, bool>? sourceFilter = null)
+            : this(Field(panel, "document")!, panel, limit, sourceFilter) { }
 
-        internal FixtureSelection(object document, object? panel, int limit = 4)
+        internal FixtureSelection(object document, object? panel, int limit = 4, Func<string, bool>? sourceFilter = null)
         {
             this.panel = panel;
             var core = AppDomain.CurrentDomain.GetAssemblies().Single(assembly => assembly.GetName().Name == "P1.C1.Core");
@@ -241,7 +242,9 @@ public static partial class StartupHook
             var available = (IEnumerable)core.GetType("P1.C1.Core.ModelEntities.ISimpleCollection", true)!
                 .GetMethod("GetAllFilteredAndVisibleVariants")!.Invoke(collection, null)!;
             var initial = Selected();
-            variants = available.Cast<object>().Select(item => (Id: Identity(item), Item: item))
+            variants = available.Cast<object>()
+                .Where(item => sourceFilter is null || sourcePath.GetValue(coreImage.GetValue(item)!) is string path && sourceFilter(path))
+                .Select(item => (Id: Identity(item), Item: item))
                 .OrderByDescending(item => item.Id == initial).Take(limit).ToDictionary(item => item.Id, item => item.Item);
             Variants = variants.Keys.ToArray();
         }

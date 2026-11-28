@@ -344,7 +344,7 @@ if ($MetadataFixtureRoot) {
     if (!(Test-Path -LiteralPath (Join-Path $MetadataFixtureRoot 'metadata-fixture.marker') -PathType Leaf)) {
         throw 'The metadata fixture requires a dedicated copy of the catalog and RAW files.'
     }
-    $SkipRestart=$true
+    if (!$NativeBatchExportCrash) { $SkipRestart=$true }
 }
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).ProviderPath
 $tokens=$null
@@ -512,7 +512,14 @@ function Test-FixtureRawFiles([string] $root, $marker) {
         if ([IO.Path]::GetFileName($entry.Name) -cne $entry.Name -or $entry.Value -notmatch '^[0-9a-f]{64}$') {
             throw 'The metadata fixture contains an invalid RAW receipt.'
         }
-        $raw=Get-Item -LiteralPath (Join-Path (Join-Path $root 'Raw') $entry.Name)
+        $rawFolder=Join-Path $root 'Raw'
+        if ($marker.separate_raw_folders) {
+            $rawFolder=Join-Path $rawFolder ([IO.Path]::GetFileNameWithoutExtension($entry.Name))
+            if ((Get-Item -Force -LiteralPath $rawFolder).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'The fixture RAW folder must be private.'
+            }
+        }
+        $raw=Get-Item -LiteralPath (Join-Path $rawFolder $entry.Name)
         if ($raw.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The fixture RAW must be a private copy.' }
         if ((Get-FileHash -LiteralPath $raw.FullName).Hash -ne $entry.Value) { throw 'A metadata fixture RAW fingerprint changed.' }
     }
@@ -531,6 +538,9 @@ if([IO.Path]::GetExtension($source) -ine '.cocatalogdb'){throw 'A catalog databa
 foreach($suffix in '-wal','-shm','-journal'){if(Test-Path -LiteralPath ($source+$suffix)){throw 'Source catalog has transaction sidecars; close it cleanly first.'}}
 if ($MetadataFixtureRoot) {
     $metadataMarker=Get-Content -Raw -LiteralPath (Join-Path $MetadataFixtureRoot 'metadata-fixture.marker') | ConvertFrom-Json
+    if ($NativeBatchExportCrash -and !$metadataMarker.separate_raw_folders) {
+        throw 'Image-folder batch recovery needs private RAWs in separate directories.'
+    }
     if ((Split-Path -Parent $source) -ne $MetadataFixtureRoot -or (Get-FileHash -LiteralPath $source).Hash -ne $metadataMarker.catalog_sha256) {
         throw 'The closed source catalog must be the verified metadata fixture copy.'
     }

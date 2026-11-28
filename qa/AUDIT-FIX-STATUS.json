@@ -1781,7 +1781,8 @@
         "For a supported single-photo recipe with an exact existing destination and native filename, Capture One Export and Export with Previous Settings now use the recipe directly after capturing the source and recipe at confirmation. Keep explicit Save for omissions, unresolved destinations, substitutions, occupied overwrite targets and PSD recipes whose upper size estimate requires selecting PSB. Add Suffix and Skip preserve pre-existing files. The production command bindings, with no substituted Save callback, passed 31 licensed checks on 16.4. An independent reader checked 18 million RGB16 samples per TIFF, PNG and PSD, with all low-byte values and exact recipe ICC.",
         "Use the exact existing recipe folder for a supported native multi-selection when the folder is shared, filenames resolve without counters and the existing-file policy can be honored. Compare the recipe configuration captured at confirmation with each prepared variant. Both real native commands exported two variants directly on Capture One 16.4, retained exact ICC and 16-bit codes and preserved the occupied filename. Batch token paths that resolve to different folders and native counters remain open.",
         "Native Export resolves the Original Name token per image, creates the missing relative subfolders beneath the same existing recipe base after confirmation and saves separate RGB48 TIFFs without a folder picker. The 60-check licensed fixture uses actual native commands. Independent reopening verifies 16-bit output, all low-byte codes and the exact recipe ICC for both paths. A real junction is rejected before directory creation or write approval.",
-        "Both native single-photo commands can create a resolved missing relative subfolder beneath an existing recipe base. Reuse the batch path checks and pin the base directory identity through publication. The 71-check licensed 16.4 fixture verifies no directory before confirmation, direct RGB48 TIFF and RGBA64 PNG, exact ICC, preserved Skip bytes, and an unchanged source catalog and nine native recipes. Pass 12,646 Viewer and export checks. ImageMagick independently verifies exact dimensions, profile and all 256 low-byte values across 18 million RGB16 samples per new output. The first existing-folder TIFF differs from the existing-folder PNG and both new files. The cause remains unverified."
+        "Both native single-photo commands can create a resolved missing relative subfolder beneath an existing recipe base. Reuse the batch path checks and pin the base directory identity through publication. The 71-check licensed 16.4 fixture verifies no directory before confirmation, direct RGB48 TIFF and RGBA64 PNG, exact ICC, preserved Skip bytes, and an unchanged source catalog and nine native recipes. Pass 12,646 Viewer and export checks. ImageMagick independently verifies exact dimensions, profile and all 256 low-byte values across 18 million RGB16 samples per new output. The first existing-folder TIFF differs from the existing-folder PNG and both new files. The cause remains unverified.",
+        "Supported Image Folder batches can resolve and use multiple approved existing bases. Keep the exact token-expanded path and directory identity for each job through restart. The licensed Previous Settings fixture verified all four paths and identities before interruption, reopened the same plan and delivered a pending 3120 × 2080 RGB48 TIFF to its original folder after restart. Independent reopening verifies the recipe ICC and all 256 low-byte values. Pass 12,651 Windows Viewer and export assertions. Full restart coverage remains open under VE-13."
       ],
       "evidence_paths": [
         "NativePanel/SpektraFilmTool.cs",
@@ -1900,10 +1901,11 @@
         ".test-results/pinned-recipe-junction-20261121/result.json",
         ".test-results/host-single-recipe-subfolders-20261128/first.passed",
         ".test-results/host-single-recipe-subfolders-20261128/native-recipe-destination.json",
-        ".test-results/host-single-recipe-subfolders-20261128/independent-single-recipe-files.json"
+        ".test-results/host-single-recipe-subfolders-20261128/independent-single-recipe-files.json",
+        ".test-results/host-multi-root-restart-20261128/independent-multi-root-evidence.json"
       ],
       "remaining_work": [
-        "Batches with different base folders, missing base folders, counter-based batch filenames, the wider location token matrix, automatic Overwrite, tiling and other format and quality settings remain open.",
+        "Missing base folders, counter-based batch filenames, the wider location token matrix, automatic Overwrite, tiling and other format and quality settings remain open. Extend multi-folder checks to native confirmation, different filesystem and alias cases, and the outstanding interrupted retry in VE-13.",
         "Determine whether the first existing-folder TIFF's repeatability outlier has a reproducible cause. Preserve the November 28 comparison rather than repeating the unchanged fixture.",
         "Verify editable guides with a licensed Studio or Enterprise document and selected native PSB recipes on an admitted Capture One 16.7 host. Cover 16.7 mask export metadata, watermark tokens, output profiles, post-film Screen and Print sharpening, remaining delivery settings and sidecars. Explicit overwrite still requires Save approval."
       ],
@@ -3644,11 +3646,14 @@
         ".test-results/renderer-idle-reclamation-final-20261121.log",
         ".test-results/host-viewer-idle-gpu-verified-20261121/host-smoke.log",
         ".test-results/queued-viewer-residency-20261121/contention-room.json",
-        ".test-results/queued-viewer-residency-20261121/contention-pressure.json"
+        ".test-results/queued-viewer-residency-20261121/contention-pressure.json",
+        ".test-results/host-multi-root-recovery-selected-20261128/panel.log",
+        ".test-results/host-multi-root-restart-20261128/panel.log"
       ],
       "remaining_work": [
         "Finish admission across separate host processes. Collect a synchronized, unheld p50/p95 comparison using the managed scheduler across more GPUs, parent memory, tile allocations and cancellation stages. Verify the queue-stage change in the licensed Viewer and export routes.",
-        "Verify the naturally occurring in-development counter update as distinct from the earlier before-development wait, and measure normal, masked and sidecar source comparison overhead. Extend physical coverage to additional mask families, including luma and repair layers, and independently verify external profile-library changes and a same-ID LCC payload change. Pending edits, missing handles, unresolved local profiles, an unavailable lock and changed checksums keep the strict export guard."
+        "Verify the naturally occurring in-development counter update as distinct from the earlier before-development wait, and measure normal, masked and sidecar source comparison overhead. Extend physical coverage to additional mask families, including luma and repair layers, and independently verify external profile-library changes and a same-ID LCC payload change. Pending edits, missing handles, unresolved local profiles, an unavailable lock and changed checksums keep the strict export guard.",
+        "Shelved after recurrence. The audit.34 drain change and the normalized native-model comparison in audit.35 improved single-photo handling. The November 28 Image Folder batch attempts still observe a spontaneous high-resolution-only revision advance before the first native development and refuse publication. Keep the input checks and preserve the recorded evidence."
       ],
       "original_acceptance_tests": [
         "Instrument fake and real workers: maximum active high-cost jobs conforms to budget; warmup is lowest priority.",
@@ -4009,12 +4014,15 @@
         ".test-results/host-native-token-recovery-complete-20261121/first.passed",
         ".test-results/host-native-token-recovery-complete-20261121/restart.passed",
         ".test-results/host-native-token-recovery-complete-20261121/independent-token-recovery.json",
-        ".test-results/host-native-token-source-revision-20261121/first.passed"
+        ".test-results/host-native-token-source-revision-20261121/first.passed",
+        ".test-results/host-multi-root-restart-20261128/first.passed",
+        ".test-results/host-multi-root-restart-20261128/restart.failed",
+        ".test-results/host-multi-root-restart-20261128/independent-multi-root-evidence.json"
       ],
       "remaining_work": [
         "Extend verified retry tests to other mask families and external camera ICC files resolved through the native profile library. Verify a stop during native batch plan preparation ahead of the journal write and other native stages. Extend restart fingerprint coverage beyond the demonstrated metadata timestamp case. Verify re-rendering of the interrupted image after a changed film setting is restored. Measure descriptor preparation on large network-backed originals.",
         "Test genuine disk-full and OS/power interruption. The delete disposition covers the active Windows writer. Filesystems or permissions without disposition support, and the interval between releasing the flag and publishing the output, still need crash coverage. Verify native notification presentation across Windows focus and notification settings. Preflight errors remain modal before acceptance.",
-        "Complete licensed single-photo receipt reconciliation after publication and cover additional batch publication timing cases. The native token-path run now verifies batch reconciliation and retained Skip after its file was moved away."
+        "Complete licensed single-photo receipt reconciliation after publication and cover additional batch publication timing cases. The native token-path run verifies batch reconciliation and retained Skip after its file was moved away. The multi-folder run verifies independent restart rendering and the same retained Skip. The interruption before publication still fails its restored-look retry. Shelve that check after recurrence. The restored Nikon look has a matching delivery fingerprint and original RAW, while the native fingerprint differs and the field comparison identifies only highresProcessCounter."
       ],
       "original_acceptance_tests": [
         "Close dialog during each stage: documented continuation/cancellation and no dangling native command.",

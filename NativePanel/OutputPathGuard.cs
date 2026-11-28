@@ -31,6 +31,16 @@ internal static class OutputPathGuard
 
     internal sealed record DirectoryIdentity(string FinalName, FileIdentity? FileId);
 
+    internal static bool IsDirectDirectory(string path, DirectoryIdentity identity)
+    {
+        var finalName = identity.FinalName;
+        if (finalName.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            finalName = @"\\" + finalName[8..];
+        else if (finalName.StartsWith(@"\\?\", StringComparison.Ordinal))
+            finalName = finalName[4..];
+        return SamePath(Path.TrimEndingDirectorySeparator(path), Path.TrimEndingDirectorySeparator(finalName));
+    }
+
     internal static DirectoryIdentity CaptureDirectory(string path)
     {
         var info = Describe(path)!;

@@ -17,6 +17,8 @@ def main():
     parser.add_argument("catalog", type=Path)
     parser.add_argument("raw_samples", type=Path)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--separate-raw-folders", action="store_true",
+                        help="Give each RAW its own private folder for image-folder export recipes.")
     args = parser.parse_args()
     catalog = args.catalog.resolve(strict=True)
     raw_samples = args.raw_samples.resolve(strict=True)
@@ -44,19 +46,33 @@ def main():
                 source = (raw_samples / name).resolve(strict=True)
                 if source.parent != raw_samples:
                     raise ValueError("RAW sample resolved outside its designated source directory.")
-                target = raw / name
+                target = raw / Path(name).stem / name if args.separate_raw_folders else raw / name
                 if name not in copied:
+                    target.parent.mkdir(exist_ok=True)
                     shutil.copyfile(source, target)
                     copied[name] = sha(source)
                     if sha(target) != copied[name]:
                         raise ValueError("RAW fixture copy did not match the source.")
-            db.execute("UPDATE ZPATHLOCATION SET ZWINROOT=?,ZRELATIVEPATH=?,ZISRELATIVE=0 WHERE Z_PK=?",
-                       (raw.anchor, str(raw.relative_to(raw.anchor)), location))
+                if args.separate_raw_folders:
+                    image_folder = target.parent
+                    path = db.execute(
+                        "INSERT INTO ZPATHLOCATION (Z_ENT,ZWINROOT,ZMACROOT,ZRELATIVEPATH,ZISRELATIVE) "
+                        "SELECT Z_ENT,?,'',?,0 FROM ZPATHLOCATION WHERE Z_PK=?",
+                        (raw.anchor, str(image_folder.relative_to(raw.anchor)), location))
+                    if path.rowcount != 1:
+                        raise ValueError("Could not create the private RAW location.")
+                    db.execute("UPDATE ZIMAGE SET ZIMAGELOCATION=? WHERE ZIMAGELOCATION=? AND ZIMAGEFILENAME=?",
+                               (path.lastrowid, location, name))
+            if not args.separate_raw_folders:
+                db.execute("UPDATE ZPATHLOCATION SET ZWINROOT=?,ZRELATIVEPATH=?,ZISRELATIVE=0 WHERE Z_PK=?",
+                           (raw.anchor, str(raw.relative_to(raw.anchor)), location))
         if not copied or db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ValueError("Private metadata test catalog failed integrity or had no RAW samples.")
     if sha(catalog) != source_hash:
         raise ValueError("The original catalog changed during fixture preparation.")
-    (destination / "metadata-fixture.marker").write_text(json.dumps({"catalog_sha256": sha(copy), "raw_sha256": copied}), encoding="utf-8")
+    (destination / "metadata-fixture.marker").write_text(json.dumps({
+        "catalog_sha256": sha(copy), "raw_sha256": copied, "separate_raw_folders": args.separate_raw_folders
+    }), encoding="utf-8")
     print(copy)
 
 

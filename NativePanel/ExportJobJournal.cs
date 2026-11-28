@@ -45,16 +45,23 @@ internal sealed record ExportPublication(long Length, string Sha256, string? Del
     }
 }
 
+internal sealed record ExportBatchRoot(string Folder, OutputPathGuard.DirectoryIdentity Identity);
+
 internal sealed record ExportBatchEntry(Guid JobId, Guid ImageId, Guid VariantId, string OriginalPath, string Destination,
     ExportRetryDescriptor? Retry,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SkipExisting = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SkipExisting = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExportBatchRoot? RecipeRoot = null);
 
 internal sealed record ExportBatchPlan(int Version, Guid Id, DateTime AcceptedUtc, string Folder, ExportBatchEntry[] Entries,
     bool Closed = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OutputPathGuard.DirectoryIdentity? RootIdentity = null)
 {
     internal static ExportBatchPlan Create(string folder, ExportBatchEntry[] entries, OutputPathGuard.DirectoryIdentity? rootIdentity = null) =>
-        new(rootIdentity is null ? 1 : 2, Guid.NewGuid(), DateTime.UtcNow, folder, entries, RootIdentity: rootIdentity);
+        new(entries.Any(item => item.RecipeRoot is not null) ? 3 : rootIdentity is null ? 1 : 2,
+            Guid.NewGuid(), DateTime.UtcNow, folder, entries, RootIdentity: rootIdentity);
+
+    internal ExportBatchRoot? RootFor(ExportBatchEntry entry) =>
+        entry.RecipeRoot ?? (RootIdentity is { } identity ? new ExportBatchRoot(Folder, identity) : null);
 }
 
 internal sealed record ExportReceipt([property: JsonRequired] int Version, [property: JsonRequired] Guid JobId,
@@ -175,9 +182,9 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
 
     private static void ValidateBatch(ExportBatchPlan plan)
     {
-        if (plan.Version is not (1 or 2) || plan.Id == Guid.Empty || !Path.IsPathFullyQualified(plan.Folder)
-            || plan.Version == 1 && plan.RootIdentity is not null
-            || plan.Version == 2 && (plan.RootIdentity is not { } root || !Path.IsPathFullyQualified(root.FinalName))
+        if (plan.Version is not (1 or 2 or 3) || plan.Id == Guid.Empty || !Path.IsPathFullyQualified(plan.Folder)
+            || plan.Version != 2 && plan.RootIdentity is not null
+            || plan.Version == 2 && (plan.RootIdentity is not { } sharedRoot || !Path.IsPathFullyQualified(sharedRoot.FinalName))
             || plan.AcceptedUtc.Ticks > DateTime.MaxValue.Ticks - MaxBatchEntries
             || plan.Entries is not { Length: > 0 and <= MaxBatchEntries })
             throw new InvalidDataException("The saved export batch is invalid.");
@@ -188,12 +195,16 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         {
             if (item is null || item.JobId == Guid.Empty || !ids.Add(item.JobId) || item.VariantId == Guid.Empty || !variants.Add(item.VariantId)
                 || item.ImageId == Guid.Empty || !Path.IsPathFullyQualified(item.OriginalPath) || !Path.IsPathFullyQualified(item.Destination)
-                || item.Retry is { Valid: false } || item.SkipExisting && item.Retry is not null)
+                || item.Retry is { Valid: false } || item.SkipExisting && item.Retry is not null
+                || (plan.Version == 3) != (item.RecipeRoot is not null)
+                || item.RecipeRoot is { } approved && (!Path.IsPathFullyQualified(approved.Folder)
+                    || approved.Identity is null || !Path.IsPathFullyQualified(approved.Identity.FinalName)))
                 throw new InvalidDataException("A saved export batch item is invalid.");
             var destination = Path.GetFullPath(item.Destination);
             var parent = Path.GetDirectoryName(destination);
-            if (parent is null || (plan.RootIdentity is null ? !StringComparer.OrdinalIgnoreCase.Equals(parent, plan.Folder)
-                : !OutputPathGuard.AtOrBelow(parent, Path.GetFullPath(plan.Folder))))
+            var root = plan.RootFor(item);
+            if (parent is null || (root is null ? !StringComparer.OrdinalIgnoreCase.Equals(parent, plan.Folder)
+                : !OutputPathGuard.AtOrBelow(parent, Path.GetFullPath(root.Folder))))
                 throw new InvalidDataException("A saved export batch item is outside the approved folder.");
             if (!paths.TryAdd(destination, item.SkipExisting) && (!item.SkipExisting || !paths[destination]))
                 throw new InvalidDataException("Two batch items would write to the same destination.");

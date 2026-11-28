@@ -220,7 +220,9 @@ internal sealed class SpatialPreview : IDisposable
         stopExportBatch.Click += (_, _) => exportActivity.StopBatch();
         retryExport.Click += async (_, _) => await RetryInterruptedExportAsync(ChooseExportDestination);
         resumeExportBatch.Click += async (_, _) => await ResumeExportBatchAsync(plan =>
-            ConfirmBatch(resumeExportBatch, $"Resume pending exports in {plan.Folder}? Existing files are preserved."));
+            ConfirmBatch(resumeExportBatch, plan.Version == 3
+                ? "Resume pending exports in their original recipe folders? Existing files are preserved."
+                : $"Resume pending exports in {plan.Folder}? Existing files are preserved."));
         discardExportBatch.Click += (_, _) =>
         {
             if (interruptedBatch is { } plan && ConfirmBatch(discardExportBatch, "Discard this batch’s pending jobs? Existing files are preserved.")
@@ -771,14 +773,14 @@ internal sealed class SpatialPreview : IDisposable
             var policy = new SpektraExport.RecipeDelivery(batchRecipe.FormatId, batchRecipe.TiffBits, batchRecipe.CropMode, omissions,
                 HasPsdCropPath: recipes.All(recipe => recipe.CropPath is not null),
                 HasPsdGuides: recipes.Any(recipe => recipe.Guides is { Length: > 0 }));
-            var recipeDestination = confirmedRecipe is null ? null
-                : await Task.Run(() => ResolveBatchRecipeDestination(recipes, policy), token).WaitAsync(token);
+            var recipeRoots = confirmedRecipe is null ? null
+                : await Task.Run(() => ResolveBatchRecipeRoots(recipes, policy), token).WaitAsync(token);
             if (disposed || owner is { IsVisible: false } || exportActivity.BatchStopped)
             {
                 summary = "Batch export canceled.";
                 return saved;
             }
-            var destination = recipeDestination?.Folder;
+            var destination = recipeRoots is null ? null : recipeRoots[batchRecipe.Location.Root!].Folder;
             if (destination is null)
             {
                 var skipExisting = policy.CanSkipRecipeOutput && recipes.Any(recipe => recipe.SkipExistingOutput && recipe.SuggestedFilename is not null);
@@ -797,6 +799,7 @@ internal sealed class SpatialPreview : IDisposable
             var queue = new List<BatchExport>(sources.Count);
             var entries = new List<ExportBatchEntry>(sources.Count);
             var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var hasMultipleRoots = recipeRoots is { Count: > 1 };
             var prepared = 0;
             foreach (var item in sources)
             {
@@ -806,13 +809,15 @@ internal sealed class SpatialPreview : IDisposable
                 {
                     var recipe = item.Snapshot.Recipe!;
                     var name = SpektraExport.SuggestedOutputName(recipe.SuggestedFilename, item.Target.SourcePath, policy.Extension);
-                    var relative = recipeDestination is null ? null : recipe.Location.RelativeSubfolder;
-                    var output = relative is null ? folder : Path.Combine(folder, relative);
+                    var recipeRoot = recipeRoots is null ? null : recipeRoots[recipe.Location.Root!];
+                    var baseFolder = recipeRoot?.Folder ?? folder;
+                    var relative = recipeRoot is null ? null : recipe.Location.RelativeSubfolder;
+                    var output = relative is null ? baseFolder : Path.Combine(baseFolder, relative);
                     var requestedPath = Path.Combine(output, name);
                     var allowSkip = policy.CanSkipRecipeOutput && recipe.SkipExistingOutput && recipe.SuggestedFilename is not null
                         && !reserved.Contains(requestedPath);
-                    OutputPathGuard.ApprovedDestination Approve(string path) => recipeDestination is null ? item.Original.Approve(path)
-                        : item.Original.ApproveInBatch(path, folder, recipeDestination.Identity);
+                    OutputPathGuard.ApprovedDestination Approve(string path) => recipeRoot is null ? item.Original.Approve(path)
+                        : item.Original.ApproveInBatch(path, recipeRoot.Folder, recipeRoot.Identity);
                     var approved = await Task.Run(() =>
                     {
                         token.ThrowIfCancellationRequested();
@@ -820,10 +825,10 @@ internal sealed class SpatialPreview : IDisposable
                             return existing;
                         item.DeliveryProfile.VerifyFiles();
                         if (relative is not null)
-                            OutputPathGuard.PrepareRecipeSubfolder(folder, recipeDestination!.Identity, relative, token);
-                        if (recipeDestination is null || recipe.AddSuffixToExistingFileName)
+                            OutputPathGuard.PrepareRecipeSubfolder(baseFolder, recipeRoot!.Identity, relative, token);
+                        if (recipeRoot is null || recipe.AddSuffixToExistingFileName)
                             return ApproveNewBatchDestination(output, name, Approve, reserved, token,
-                                nativeSuffix: recipeDestination is not null);
+                                nativeSuffix: recipeRoot is not null);
                         var exact = Approve(requestedPath);
                         if (exact.AlreadyExists && allowSkip)
                             return exact;
@@ -835,7 +840,7 @@ internal sealed class SpatialPreview : IDisposable
                     var descriptor = approved.AlreadyExists ? null : await CaptureBatchDescriptorAsync(item, token).WaitAsync(token);
                     queue.Add(item with { Destination = approved });
                     entries.Add(new(Guid.NewGuid(), item.Target.ImageId, item.Target.VariantId, item.Target.SourcePath,
-                        approved.Path, descriptor, SkipExisting: approved.AlreadyExists));
+                        approved.Path, descriptor, SkipExisting: approved.AlreadyExists, RecipeRoot: hasMultipleRoots ? recipeRoot : null));
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
                 {
@@ -846,7 +851,8 @@ internal sealed class SpatialPreview : IDisposable
             if (queue.Count == 0)
                 return saved;
             token.ThrowIfCancellationRequested();
-            var plan = ExportBatchPlan.Create(folder, entries.ToArray(), recipeDestination?.Identity);
+            var sharedRoot = hasMultipleRoots || recipeRoots is null ? null : recipeRoots.Values.Single().Identity;
+            var plan = ExportBatchPlan.Create(folder, entries.ToArray(), sharedRoot);
             exportJobs.SaveBatch(plan, token);
             interruptedBatch = plan;
             exportActivity.PersistBatchStop = () => CloseBatchPlan(plan);
@@ -966,6 +972,7 @@ internal sealed class SpatialPreview : IDisposable
                 {
                     var previous = exportJobs.ReadBatchItem(plan, entry);
                     if (previous is { Finished: true }) continue;
+                    var approvedRoot = plan.RootFor(entry);
                     if (entry.SkipExisting)
                     {
                         RecordBatchSkip(plan, entry);
@@ -974,9 +981,9 @@ internal sealed class SpatialPreview : IDisposable
                     }
                     if (previous is { Publication: not null })
                     {
-                        if (plan.RootIdentity is { } publishedRoot)
+                        if (approvedRoot is not null)
                             await Task.Run(() => OutputPathGuard.VerifyBatchFolder(Path.GetDirectoryName(entry.Destination)!,
-                                plan.Folder, publishedRoot), token).WaitAsync(token);
+                                approvedRoot.Folder, approvedRoot.Identity), token).WaitAsync(token);
                         if (await CompletePublishedAsync(previous, token) is not null)
                         {
                             alreadySaved++;
@@ -984,8 +991,8 @@ internal sealed class SpatialPreview : IDisposable
                         }
                     }
                     var source = await CaptureBatchSourceAsync(HostProfile.RecoverSelection(window, document, entry), token);
-                    var approved = await Task.Run(() => plan.RootIdentity is { } root
-                        ? source.Original.ApproveInBatch(entry.Destination, plan.Folder, root)
+                    var approved = await Task.Run(() => approvedRoot is not null
+                        ? source.Original.ApproveInBatch(entry.Destination, approvedRoot.Folder, approvedRoot.Identity)
                         : source.Original.Approve(entry.Destination), token).WaitAsync(token);
                     token.ThrowIfCancellationRequested();
                     if (approved.AlreadyExists)
@@ -1052,14 +1059,20 @@ internal sealed class SpatialPreview : IDisposable
 
     private static long OverlayPixels(ExportOverlay? overlay) => overlay is null ? 0 : (long)overlay.Width * overlay.Height;
 
-    private sealed record BatchRecipeDestination(string Folder, OutputPathGuard.DirectoryIdentity Identity);
-
-    private static BatchRecipeDestination? ResolveBatchRecipeDestination(HostImageSource.RecipeInfo[] recipes, SpektraExport.RecipeDelivery policy)
+    private static Dictionary<string, ExportBatchRoot>? ResolveBatchRecipeRoots(HostImageSource.RecipeInfo[] recipes,
+        SpektraExport.RecipeDelivery policy)
     {
-        if (!policy.CanWriteRecipeDestination || recipes[0].Location.Root is not { } folder
-            || recipes.Any(recipe => !StringComparer.OrdinalIgnoreCase.Equals(recipe.Location.Root, folder)
+        if (!policy.CanWriteRecipeDestination || recipes.Any(recipe => recipe.Location.Root is null
                 || (!string.IsNullOrWhiteSpace(recipe.Subfolder) && recipe.Location.RelativeSubfolder is null)
                 || recipe.Naming is not { AdvanceCounter: null } || RequiresLargeDocument(recipe)))
+            return null;
+
+        var roots = recipes.Select(recipe => recipe.Location.Root!).Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(path => path, path => new ExportBatchRoot(Path.TrimEndingDirectorySeparator(path),
+                OutputPathGuard.CaptureDirectory(path)), StringComparer.OrdinalIgnoreCase);
+        // Keep collision decisions on one path per physical folder when the batch fans out.
+        if (roots.Count > 1 && roots.Values.Any(root => root.Identity.FileId is null
+            || !OutputPathGuard.IsDirectDirectory(root.Folder, root.Identity)))
             return null;
 
         if (!recipes[0].AddSuffixToExistingFileName)
@@ -1067,14 +1080,15 @@ internal sealed class SpatialPreview : IDisposable
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var recipe in recipes)
             {
-                var path = Path.Combine(folder, recipe.Location.RelativeSubfolder ?? "", recipe.SuggestedFilename! + policy.Extension);
+                var path = Path.Combine(roots[recipe.Location.Root!].Folder, recipe.Location.RelativeSubfolder ?? "",
+                    recipe.SuggestedFilename! + policy.Extension);
                 if (recipe.SkipExistingOutput && File.Exists(path))
                     continue;
                 if (!paths.Add(path) || File.Exists(path) || Directory.Exists(path))
                     return null;
             }
         }
-        return new(folder, OutputPathGuard.CaptureDirectory(folder));
+        return roots;
     }
 
     private static OutputPathGuard.ApprovedDestination ApproveNewBatchDestination(string folder, string filename,

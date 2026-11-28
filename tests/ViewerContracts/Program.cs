@@ -442,6 +442,38 @@ internal static partial class Program
         }
         catch (InvalidDataException) { rejected = true; }
         Check(rejected, "the batch journal rejects a path that only shares the approved folder prefix");
+
+        var other = Directory.CreateDirectory(approved + "-other").FullName;
+        var firstRoot = new ExportBatchRoot(approved, identity);
+        var otherRoot = new ExportBatchRoot(other, OutputPathGuard.CaptureDirectory(other));
+        var acrossRoots = new[]
+        {
+            nested with { RecipeRoot = firstRoot },
+            entries[1] with { RecipeRoot = otherRoot, Destination = Path.Combine(other, "Proofs", "second.tif") }
+        };
+        var multiRoot = ExportBatchPlan.Create(approved, acrossRoots);
+        writer.SaveBatch(multiRoot);
+        var recoveredRoots = reader.ReadPendingBatch();
+        Check(recoveredRoots is { Version: 3, RootIdentity: null }
+            && recoveredRoots.Entries.SequenceEqual(acrossRoots)
+            && recoveredRoots.RootFor(recoveredRoots.Entries[1]) == otherRoot,
+            "reopening a multi-folder recipe batch preserves every entry's root and destination");
+        foreach (var invalid in new[]
+        {
+            multiRoot with { Entries = new[] { acrossRoots[0], acrossRoots[1] with { RecipeRoot = firstRoot } } },
+            multiRoot with { Entries = new[] { acrossRoots[0], acrossRoots[1] with { RecipeRoot = null } } },
+            multiRoot with { Version = 2, RootIdentity = identity }
+        })
+        {
+            rejected = false;
+            try { writer.SaveBatch(invalid); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected && reader.ReadPendingBatch()?.Id == multiRoot.Id,
+                "invalid per-image root assignments cannot replace the last accepted batch");
+        }
+        Check(OutputPathGuard.IsDirectDirectory(approved, identity)
+            && !OutputPathGuard.IsDirectDirectory(approved, otherRoot.Identity),
+            "lexical root comparison recognizes Windows final paths and refuses redirected folders");
     }
 
     private static void TestExportJobJournal(string folder)

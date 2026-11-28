@@ -92,10 +92,15 @@ public static partial class StartupHook
                 TestNativeVariantLineage(hosted, panel, window, store);
                 return;
             }
+            var spatial = Field(panel, "opticalPreview")!;
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_BATCH_EXPORT") == "crash")
+            {
+                await TestNativeBatchRecovery(exportHook!, panel, spatial, window);
+                return;
+            }
             Call(panel, "SyncSelection");
             Check(Field(panel, "displayedVariant") is Guid, "selected image bound to panel");
             var variant = (Guid)Field(panel, "displayedVariant")!;
-            var spatial = Field(panel, "opticalPreview")!;
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE") == "1")
             {
                 await TestViewerCacheAllowance(panel, spatial);
@@ -121,11 +126,6 @@ public static partial class StartupHook
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_BATCH_EXPORT") == "1")
             {
                 await TestNativeBatchExport(exportHook!, panel, spatial, window);
-                return;
-            }
-            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_BATCH_EXPORT") == "crash")
-            {
-                await TestNativeBatchRecovery(exportHook!, panel, spatial, window);
                 return;
             }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_FLOATING_WORKSPACE") == "1")
