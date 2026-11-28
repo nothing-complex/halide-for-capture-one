@@ -247,7 +247,9 @@ internal sealed class SpatialPreview : IDisposable
         foreach (var control in printOnlyControls)
         {
             control.IsEnabled = printing;
-            control.ToolTip = printing ? null : OpticalControls.Binding.PrintOnlyHint;
+            var hint = printing ? null : OpticalControls.Binding.PrintOnlyHint;
+            control.ToolTip = hint;
+            AutomationProperties.SetItemStatus(control, hint ?? string.Empty);
         }
         RefreshOpticalAvailability();
     }

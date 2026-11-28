@@ -492,6 +492,7 @@ internal static class SpektraFilmTool
         private readonly Button restoreGrain;
         private static readonly GrainControls DefaultGrain = new(2, 25, 50);
         private readonly StackPanel printing = new();
+        private readonly Expander printSection;
         private readonly Dictionary<string, (NativeSlider Slider, double Default)> development = new();
         private readonly SpatialPreview opticalPreview;
         private readonly Button recoverSavedLook;
@@ -575,11 +576,11 @@ internal static class SpektraFilmTool
             });
             scanInvert.Checked += (_, _) => RefreshLook();
             scanInvert.Unchecked += (_, _) => RefreshLook();
+            AutomationProperties.SetAutomationId(scanInvert, "scan-invert");
             controls.Children.Add(scanInvert);
             AddStock(controls, "print-stock", "Print stock", paper);
             exposure = AddSlider(controls, FilmControls.Exposure);
             printExposure = AddSlider(controls, FilmControls.PrintExposure);
-            printExposure.ToolTip = "More light on the print stock makes the result darker.";
             strength = AddSlider(controls, FilmControls.Strength);
             strength.ValueChanged += (_, _) =>
             {
@@ -610,7 +611,8 @@ internal static class SpektraFilmTool
             controls.Children.Add(buttons);
             controls.Children.Add(status);
             controls.Children.Add(MakeFilmControls());
-            controls.Children.Add(MakePrintControls());
+            printSection = MakePrintControls();
+            controls.Children.Add(printSection);
             controls.Children.Add(MakeAdvancedControls());
             applyGrain = Button("Apply grain", ApplyNativeGrainAsync);
             restoreGrain = Button("Restore grain", RestoreNativeGrainAsync);
@@ -798,7 +800,7 @@ internal static class SpektraFilmTool
             return Section("film-development", "Film development", section);
         }
 
-        private FrameworkElement MakePrintControls()
+        private Expander MakePrintControls()
         {
             foreach (var definition in FilmControls.Printing)
             {
@@ -1959,7 +1961,16 @@ internal static class SpektraFilmTool
                 var films = options.Films.Where(stock => !inPrintMode || stock.Kind != "positive").ToArray();
                 film.ItemsSource = films;
                 film.SelectedItem = films.FirstOrDefault(stock => stock.Id == currentFilm) ?? films.FirstOrDefault(stock => stock.Id == DefaultFilm);
-                paper.IsEnabled = printExposure.IsEnabled = printing.IsEnabled = inPrintMode;
+                var printHint = inPrintMode ? null : OpticalControls.Binding.PrintOnlyHint;
+                paper.IsEnabled = printExposure.IsEnabled = printSection.IsEnabled = inPrintMode;
+                paper.ToolTip = printSection.ToolTip = printHint;
+                printExposure.ToolTip = printHint ?? "More light on the print stock makes the result darker.";
+                foreach (var item in new FrameworkElement[] { paper, printExposure, printSection })
+                {
+                    ToolTipService.SetShowOnDisabled(item, true);
+                    AutomationProperties.SetItemStatus(item, printHint ?? string.Empty);
+                }
+                printExposure.SetAvailabilityHint(printHint);
                 opticalPreview.SetPrintMode(inPrintMode);
                 SetScanOptions();
             }

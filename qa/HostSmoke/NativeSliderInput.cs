@@ -235,6 +235,8 @@ public static partial class StartupHook
                             TestPanelTabOrder((FrameworkElement)panel, "floating");
                         }
                         finally { floating.Close(); }
+                        await editor.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                        await TestScanTabOrder((FrameworkElement)panel);
                     }
                     finally
                     {

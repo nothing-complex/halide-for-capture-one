@@ -1272,7 +1272,7 @@
         "The optical definition supplies nested prerequisites and disabled-control hints as well as worker argument admission. Metering, both diffusion filters, scanner corrections and color adaptation use the same definition for live controls and frozen native batch arguments. The state suite passes 772 assertions.",
         "The same declarations now cover the four grain models and both layer switches. Conditions preserve the grain-synthesis dependence on shared particle blur and microstructure, and keep film format available independently. The managed suite passes 865 assertions, including the 16 model and switch combinations.",
         "Use the film development definitions to omit all 12 print-only arguments in Scan Negative while retaining every persisted control value. A legacy Developer exhaustion value only blocks the print path, where the panel still explains how to clear it. The state suite passes 965 checks, the 112-control compiled contract passes, and the updated licensed control fixture builds.",
-        "Use the same film and optical control definitions for stable Windows UI Automation IDs, labels and defaults. Expose disabled prerequisites through UI Automation while retaining staged values and default help. The licensed focus fixture verifies the Metering default and its automatic-exposure requirement independently."
+        "Use the same film and optical control definitions for stable Windows UI Automation IDs, labels and defaults. Expose disabled prerequisites through UI Automation while retaining staged values and default help. Licensed Scan Negative coverage verifies that print stock, the print section and print diffusion announce the Print Simulation prerequisite. The Metering default and its conditional help are independently verified in both states. The state and recovery suite passes 989 checks."
       ],
       "evidence_paths": [
         "NativePanel/LookStateValidation.cs",
@@ -1302,7 +1302,8 @@
         ".test-results/print-stage-20261121/state.log",
         ".test-results/print-stage-20261121/compiled-controls.log",
         ".test-results/print-stage-20261121/host-smoke-build.log",
-        ".test-results/host-panel-keyboard-controls-20261128/host-smoke.log"
+        ".test-results/host-panel-keyboard-controls-20261128/host-smoke.log",
+        ".test-results/host-panel-scan-focus-20261128/host-smoke.log"
       ],
       "remaining_work": [
         "Finish versioned look migration and extend availability checks to remaining backend conditions. Host-independent CI covers numeric look mutations and checks the tracked native inventory. The Windows panel build validates the actual compiled description; the public Windows CI jobs still need the actual compiled renderer matrix."
@@ -3556,7 +3557,8 @@
         "The real visible native numeric control exposes an editable Windows UI Automation Value pattern and carries accessible full label/reset instructions. Licensed editor accepted both ±8 EV limits, canceled an uncommitted 2.4 EV with Escape and rejected NaN, Infinity and malformed text without changing the committed bytes. First and restart passed 282/286 checks.",
         "The real numeric editor routes Up and Down at the 0.1 EV increment. Keyboard focus moves to the actual Defaults button and commits the pending number. Its Defaults action persists and restores the complete look through Capture One's native Undo and Redo. The first and restart general checks total 336 and 340.",
         "Give the actual focusable numeric editor its accessible name and displayed default, beyond the containing slider. The 58-check licensed fixture covers the editable Windows UI Automation peer, the three exposure/strength Tab stops with a durable focus-loss commit, narrow floating layout, both native wheel settings, Shift larger increments, Alt bypass, native wheel Undo/Redo and exact clamping. The test restored the changed preference and verified the source catalog was unchanged. Both reference builds match all 643 managed host references.",
-        "Restore keyboard focus for Capture One-styled checkboxes and section-header toggles. The licensed 16.4 fixture passes 146 checks, including exact Tab ordering for all 96 active controls in both docked and narrow floating Print Simulation layouts. Verify stable accessible identifiers, editable numeric values, default descriptions, a disabled prerequisite and native toggle/expand patterns. Windows Viewer and export contracts pass 12,651 checks. The source catalog hash verifies."
+        "Restore keyboard focus for Capture One-styled checkboxes and section-header toggles. The licensed 16.4 fixture passes 146 checks, including exact Tab ordering for all 96 active controls in both docked and narrow floating Print Simulation layouts. Verify stable accessible identifiers, editable numeric values, default descriptions, a disabled prerequisite and native toggle/expand patterns. Windows Viewer and export contracts pass 12,651 checks. The source catalog hash verifies.",
+        "The 238-check licensed 16.4 fixture verifies forward and reverse traversal of all 99 active Scan Negative controls with alternate optics enabled and all 87 active controls with Camera diffusion collapsed and metering and white-point correction disabled. Scan excludes the unavailable print section and exposes the reason through UI Automation. Restore the entire staged Print Simulation look and verify the donor catalog hash."
       ],
       "evidence_paths": [
         "NativePanel/NativeSlider.cs",
@@ -3575,10 +3577,13 @@
         ".test-results/host-panel-visible-tab-order-20261128/tab-order-docked.json",
         ".test-results/host-panel-keyboard-controls-20261128/tab-order-docked.json",
         ".test-results/host-panel-keyboard-controls-20261128/tab-order-floating.json",
-        ".test-results/host-panel-keyboard-controls-20261128/host-smoke.log"
+        ".test-results/host-panel-keyboard-controls-20261128/host-smoke.log",
+        ".test-results/host-panel-scan-focus-20261128/tab-order-scan-with-optics.json",
+        ".test-results/host-panel-scan-focus-20261128/tab-order-scan-collapsed.json",
+        ".test-results/host-panel-scan-focus-20261128/host-smoke.log"
       ],
       "remaining_work": [
-        "Extend the full focus trace to Scan and alternate optical prerequisites, verify actual screen-reader announcements and physical mixed-DPI behavior, and cover additional bounded manifest annotations under HS-11."
+        "Verify actual screen-reader announcements and physical mixed-DPI behavior, and cover additional bounded manifest annotations under HS-11."
       ],
       "original_acceptance_tests": [
         "Keyboard and pointer edit/reset/cancel sequences produce identical persisted values and one intended undo gesture.",
