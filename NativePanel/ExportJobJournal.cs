@@ -52,13 +52,33 @@ internal sealed record ExportBatchEntry(Guid JobId, Guid ImageId, Guid VariantId
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SkipExisting = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExportBatchRoot? RecipeRoot = null);
 
+internal enum ExportCounterAction { Reject, Reserve, Keep }
+
+internal sealed record ExportBatchCounter(int First, int Increment, string Recipe, string Template, bool Reserved = false)
+{
+    internal bool Valid(int count) => First >= 0 && Increment > 0 && count > 0
+        && (long)First + (long)count * Increment <= int.MaxValue
+        && Recipe is { Length: > 0 and <= 4096 } && Template is { Length: > 0 and <= 4096 };
+
+    internal int At(int index) => checked(First + index * Increment);
+
+    internal ExportCounterAction Action(int current, int step, int count, bool resuming)
+    {
+        if (resuming && current >= At(count))
+            return ExportCounterAction.Keep;
+        return !Reserved && current == First && step == Increment ? ExportCounterAction.Reserve : ExportCounterAction.Reject;
+    }
+}
+
 internal sealed record ExportBatchPlan(int Version, Guid Id, DateTime AcceptedUtc, string Folder, ExportBatchEntry[] Entries,
     bool Closed = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OutputPathGuard.DirectoryIdentity? RootIdentity = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OutputPathGuard.DirectoryIdentity? RootIdentity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExportBatchCounter? Counter = null)
 {
-    internal static ExportBatchPlan Create(string folder, ExportBatchEntry[] entries, OutputPathGuard.DirectoryIdentity? rootIdentity = null) =>
-        new(entries.Any(item => item.RecipeRoot is not null) ? 3 : rootIdentity is null ? 1 : 2,
-            Guid.NewGuid(), DateTime.UtcNow, folder, entries, RootIdentity: rootIdentity);
+    internal static ExportBatchPlan Create(string folder, ExportBatchEntry[] entries, OutputPathGuard.DirectoryIdentity? rootIdentity = null,
+        ExportBatchCounter? counter = null) =>
+        new(counter is not null ? 4 : entries.Any(item => item.RecipeRoot is not null) ? 3 : rootIdentity is null ? 1 : 2,
+            Guid.NewGuid(), DateTime.UtcNow, folder, entries, RootIdentity: rootIdentity, Counter: counter);
 
     internal ExportBatchRoot? RootFor(ExportBatchEntry entry) =>
         entry.RecipeRoot ?? (RootIdentity is { } identity ? new ExportBatchRoot(Folder, identity) : null);
@@ -182,11 +202,15 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
 
     private static void ValidateBatch(ExportBatchPlan plan)
     {
-        if (plan.Version is not (1 or 2 or 3) || plan.Id == Guid.Empty || !Path.IsPathFullyQualified(plan.Folder)
-            || plan.Version != 2 && plan.RootIdentity is not null
-            || plan.Version == 2 && (plan.RootIdentity is not { } sharedRoot || !Path.IsPathFullyQualified(sharedRoot.FinalName))
+        var sharedRoot = plan.RootIdentity;
+        var individualRoots = plan.Version == 3 || plan.Version == 4 && sharedRoot is null;
+        if (plan.Version is not (1 or 2 or 3 or 4) || plan.Id == Guid.Empty || !Path.IsPathFullyQualified(plan.Folder)
+            || plan.Version is (1 or 3) && sharedRoot is not null || plan.Version == 2 && sharedRoot is null
+            || sharedRoot is not null && !Path.IsPathFullyQualified(sharedRoot.FinalName)
             || plan.AcceptedUtc.Ticks > DateTime.MaxValue.Ticks - MaxBatchEntries
-            || plan.Entries is not { Length: > 0 and <= MaxBatchEntries })
+            || plan.Entries is not { Length: > 0 and <= MaxBatchEntries }
+            || (plan.Version == 4) != (plan.Counter is not null)
+            || plan.Counter is { } counter && !counter.Valid(plan.Entries.Length))
             throw new InvalidDataException("The saved export batch is invalid.");
         var ids = new System.Collections.Generic.HashSet<Guid>();
         var variants = new System.Collections.Generic.HashSet<Guid>();
@@ -196,7 +220,8 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
             if (item is null || item.JobId == Guid.Empty || !ids.Add(item.JobId) || item.VariantId == Guid.Empty || !variants.Add(item.VariantId)
                 || item.ImageId == Guid.Empty || !Path.IsPathFullyQualified(item.OriginalPath) || !Path.IsPathFullyQualified(item.Destination)
                 || item.Retry is { Valid: false } || item.SkipExisting && item.Retry is not null
-                || (plan.Version == 3) != (item.RecipeRoot is not null)
+                || individualRoots != (item.RecipeRoot is not null)
+                || plan.Counter is not null && !item.SkipExisting && item.Retry is null
                 || item.RecipeRoot is { } approved && (!Path.IsPathFullyQualified(approved.Folder)
                     || approved.Identity is null || !Path.IsPathFullyQualified(approved.Identity.FinalName)))
                 throw new InvalidDataException("A saved export batch item is invalid.");

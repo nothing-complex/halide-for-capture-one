@@ -67,7 +67,7 @@ internal static class HostImageSource
     internal sealed record ExportFrame(Frame Image, Rectangle Crop);
     internal sealed class DevelopmentDeadlineException(string message) : TimeoutException(message);
     internal sealed class ExportSourceChangedException(string message) : InvalidOperationException(message);
-    internal sealed record RecipeNaming(string Stem, Func<bool>? AdvanceCounter);
+    internal sealed record RecipeNaming(string Stem, Func<bool>? AdvanceCounter, Func<int, string?>? ForecastCounter = null);
     internal sealed record RecipeInfo(string Name, string FormatId, string ColorProfileName, string ColorProfilePath,
         string CropMode, string RootFolderMode, string CustomRootFolder, string Subfolder, string Filename,
         string Suffix, int TiffBits, int JpegQuality, int Width, int Height, double Scale, bool IgnoreCrop,
@@ -80,6 +80,7 @@ internal static class HostImageSource
         internal string? SuggestedFilename => Naming?.Stem;
         internal string? SuggestedDirectory => Location.Suggested;
         internal string? ExactDirectory => Location.Exact;
+        internal bool SubfolderUsesCounter => !string.IsNullOrWhiteSpace(Subfolder) && new DestinationName(Subfolder, null).HasCounter;
 
         internal bool MatchesBatchRecipe(RecipeInfo other) =>
             Name == other.Name && FormatId == other.FormatId && TiffBits == other.TiffBits && CropMode == other.CropMode
@@ -350,10 +351,10 @@ internal static class HostImageSource
             var variant = selection.Variant;
             var collectionName = collection.Name;
             var now = DateTime.Now;
-            string Resolve(bool increment) => naming.RetrieveName(
-                naming.CreateNamingCounterToken(NamingCounterType.Output, argIncrementCounter: increment),
+            string Resolve(NamingCounterToken token) => naming.RetrieveName(token,
                 variant.CoreImage, variant, recipe, collectionName, null, 0, null, null, now, null, format);
-            var name = Resolve(increment: false);
+            var observation = naming.CreateNamingCounterToken(NamingCounterType.Output, argIncrementCounter: false);
+            var name = Resolve(observation);
             var stem = SpektraExport.ValidRecipeStem(name);
             if (stem is null)
                 return null;
@@ -361,6 +362,7 @@ internal static class HostImageSource
             // A different step can leave the current filename unchanged.
             // Check both native counter settings before consuming the token.
             Func<bool>? advanceCounter = null;
+            Func<int, string?>? forecastCounter = null;
             if (new DestinationName(format, null).HasCounter)
             {
                 var document = selection.Document;
@@ -368,10 +370,24 @@ internal static class HostImageSource
                 var increment = document.OutputCounterIncrement;
                 advanceCounter = () => document.OutputCounter == counter && document.OutputCounterIncrement == increment
                     && StringComparer.Ordinal.Equals(format, recipe.DestinationFilename)
-                    && StringComparer.Ordinal.Equals(name, Resolve(increment: false))
-                    && StringComparer.Ordinal.Equals(name, Resolve(increment: true));
+                    && StringComparer.Ordinal.Equals(name, Resolve(naming.CreateNamingCounterToken(NamingCounterType.Output, argIncrementCounter: false)))
+                    && StringComparer.Ordinal.Equals(name, Resolve(naming.CreateNamingCounterToken(NamingCounterType.Output, argIncrementCounter: true)));
+                // A one-shot output token has a private cached value. Seeding
+                // a fresh observation bypasses catalog reads and increments
+                // while still using the host's own filename formatter.
+                var cached = observation.GetType().GetField("mCounterReadValue", BindingFlags.Instance | BindingFlags.NonPublic);
+                if (cached?.FieldType == typeof(int?) && !cached.IsInitOnly)
+                {
+                    forecastCounter = value =>
+                    {
+                        var token = naming.CreateNamingCounterToken(NamingCounterType.Output, argIncrementCounter: false);
+                        if (token.GetType() != observation.GetType()) return null;
+                        cached.SetValue(token, value);
+                        return SpektraExport.ValidRecipeStem(Resolve(token));
+                    };
+                }
             }
-            return new RecipeNaming(stem, advanceCounter);
+            return new RecipeNaming(stem, advanceCounter, forecastCounter);
         }
         catch (Exception error) when (error is TargetInvocationException or InvalidOperationException or ArgumentException)
         {

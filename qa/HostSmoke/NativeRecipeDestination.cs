@@ -296,13 +296,92 @@ public static partial class StartupHook
                 ConfirmBatch();
                 var createdBatchRoot = VerifyPair(nested[0], nested[1], newRoot);
                 var nativeCounters = await ObserveNativeCounters();
-                return new { native, previousSettings = previousPair, skipped = skipped.Length, tokenFolders, createdBatchRoot, nativeCounters };
+                var filmCounters = await VerifyFilmCounters();
+                return new { native, previousSettings = previousPair, skipped = skipped.Length, tokenFolders, createdBatchRoot, nativeCounters, filmCounters };
             }
             finally
             {
                 selection.Select(secondary, secondary);
                 toggle.IsChecked = previousSecondary;
                 selection.Select(primary, primary);
+            }
+
+            async Task<object> VerifyFilmCounters()
+            {
+                var document = Prop(window, "Document")!;
+                var counter = document.GetType().GetProperty("OutputCounter", Flags)!;
+                var step = document.GetType().GetProperty("OutputCounterIncrement", Flags)!;
+                var previousCounter = (int)counter.GetValue(document)!;
+                var previousStep = (int)step.GetValue(document)!;
+                var root = Directory.CreateDirectory(Path.Combine(folder, "spektrafilm-counter-output")).FullName;
+                var format = "Frame " + NativeNameToken("Counter");
+                Set("DestinationSubFolder", "");
+                Set("DestinationFilename", format);
+                step.SetValue(document, 3);
+                selection.Select(primary, primary, secondary);
+                try
+                {
+                    var rename = Prepare("Rename");
+                    var before = Receipts().Length;
+                    ShowNativeExportDialog(bridge, window, normal, () =>
+                    {
+                        if (Prop(bridge, "Dialog") is not Window { IsVisible: true } owner) return false;
+                        owner.Close();
+                        return true;
+                    }, multiple: true);
+                    Check((int)counter.GetValue(document)! == 41 && Receipts().Length == before
+                        && Directory.GetFiles(rename).Length == 1,
+                        "dismissing native Export leaves the Output Counter, files and journal unchanged");
+                    ConfirmBatch();
+                    var renamed = VerifyPair("Frame 041 1.tif", "Frame 044.tif", rename);
+                    VerifyRange(rename);
+
+                    var skip = Prepare("Skip");
+                    ExecuteNativeExportCommand(previous, multiple: true);
+                    var wait = Stopwatch.StartNew();
+                    while (Prop(bridge, "Busy") is true && wait.Elapsed < TimeSpan.FromSeconds(30)) await Task.Delay(40);
+                    Check(Prop(bridge, "Busy") is false, "native Previous Settings completes the numbered Skip batch");
+                    var skippedOutput = Path.Combine(skip, "Frame 041.tif");
+                    var secondOutput = Path.Combine(skip, "Frame 044.tif");
+                    var skipped = Receipts().Single(row => row.Path == skippedOutput);
+                    var saved = Receipts().Single(row => row.Path == secondOutput);
+                    Check(skipped.Stage == "Skipped" && skipped.Variant == primary && saved.Stage == "Completed"
+                        && saved.Variant == secondary && Directory.GetFiles(skip).Length == 2,
+                        "a skipped counter slot has its own receipt and the next selected image uses the next native number");
+                    _ = VerifyDepth(secondOutput, PixelFormats.Rgb48, icc);
+                    VerifyRange(skip);
+                    return new { renamed, skipped = skipped.Path, saved = saved.Path };
+                }
+                finally
+                {
+                    counter.SetValue(document, previousCounter);
+                    step.SetValue(document, previousStep);
+                }
+
+                string Prepare(string policy)
+                {
+                    var directory = Directory.CreateDirectory(Path.Combine(root, policy)).FullName;
+                    Set("DestinationCustomRootFolder", directory);
+                    Choose("FileOverwriteAction", policy);
+                    counter.SetValue(document, 41);
+                    File.WriteAllBytes(Path.Combine(directory, "Frame 041.tif"), fixture);
+                    return directory;
+                }
+
+                void VerifyRange(string directory)
+                {
+                    Check((int)counter.GetValue(document)! == 47 && (int)step.GetValue(document)! == 3
+                        && File.ReadAllBytes(Path.Combine(directory, "Frame 041.tif")).SequenceEqual(fixture),
+                        "numbered batch matches Capture One's final counter and preserves the occupied file");
+                    var path = Directory.GetFiles(Path.Combine(folder, "Export jobs"), "pending.json", SearchOption.AllDirectories).Single();
+                    using var data = JsonDocument.Parse(File.ReadAllBytes(path));
+                    var batch = data.RootElement;
+                    var range = batch.GetProperty("Counter");
+                    Check(batch.GetProperty("Version").GetInt32() == 4 && batch.GetProperty("Closed").GetBoolean()
+                        && range.GetProperty("First").GetInt32() == 41 && range.GetProperty("Increment").GetInt32() == 3
+                        && range.GetProperty("Reserved").GetBoolean(),
+                        "the native batch journal records the exact completed reservation for safe recovery");
+                }
             }
 
             async Task<object> ObserveNativeCounters()
@@ -340,15 +419,7 @@ public static partial class StartupHook
                     Check(Call(bridge, "RequiresSpektrafilm", true) is false,
                         "the numbered reference batch delegates to unmodified Capture One");
                     ExecuteNativeExportCommand(previous, multiple: true);
-                    var timer = Stopwatch.StartNew();
-                    string[] files = [];
-                    do
-                    {
-                        files = Directory.GetFiles(counterOutput, "*.tif").Where(FinishedFile)
-                            .Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal).ToArray();
-                        if (files.Length == 2 && Value() == 47) break;
-                        await Task.Delay(60);
-                    } while (timer.Elapsed < TimeSpan.FromSeconds(20));
+                    var files = await WaitForFiles(counterOutput, 2);
                     var primaryFirstNames = new[] { primaryFirst, secondarySecond }.Order(StringComparer.Ordinal).ToArray();
                     var secondaryFirstNames = new[] { secondaryFirst, primarySecond }.Order(StringComparer.Ordinal).ToArray();
                     Check(files.Length == 2 && Value() == 47
@@ -356,7 +427,9 @@ public static partial class StartupHook
                         "Capture One uses one counter step per selected photo and one value for both tokens in its filename");
                     foreach (var file in files)
                         _ = VerifyDepth(Path.Combine(counterOutput, file), PixelFormats.Rgb48, icc);
-                    return new { before = 41, increment = 3, after = Value(), files, primaryFirst = files.SequenceEqual(primaryFirstNames) };
+                    var rename = await ObserveCollision("Rename", 2);
+                    var skip = await ObserveCollision("Skip", 1);
+                    return new { before = 41, increment = 3, after = Value(), files, primaryFirst = files.SequenceEqual(primaryFirstNames), rename, skip };
                 }
                 finally
                 {
@@ -364,6 +437,39 @@ public static partial class StartupHook
                     toggle.IsChecked = true;
                     counter.SetValue(document, previousCounter);
                     step.SetValue(document, previousStep);
+                }
+
+                async Task<string[]> ObserveCollision(string action, int expectedCount)
+                {
+                    var directory = Directory.CreateDirectory(Path.Combine(counterOutput, action)).FullName;
+                    var occupied = Path.Combine(directory, "Frame 041.tif");
+                    File.WriteAllBytes(occupied, fixture);
+                    Set("DestinationCustomRootFolder", directory);
+                    Set("DestinationFilename", "Frame " + token);
+                    Choose("FileOverwriteAction", action);
+                    counter.SetValue(document, 41);
+                    ExecuteNativeExportCommand(previous, multiple: true);
+                    var results = await WaitForFiles(directory, expectedCount);
+                    File.AppendAllText(Path.Combine(folder, "counter-collision-reference.log"),
+                        action + " " + Value() + " " + string.Join(" | ", results) + Environment.NewLine);
+                    Check(results.Length == expectedCount && results.Contains("Frame 044.tif") && Value() == 47
+                        && File.ReadAllBytes(occupied).SequenceEqual(fixture),
+                        $"native {action} preserves the occupied first filename and uses its counter slot before the next photo");
+                    return results;
+                }
+
+                async Task<string[]> WaitForFiles(string directory, int count)
+                {
+                    var timer = Stopwatch.StartNew();
+                    string[] results;
+                    do
+                    {
+                        results = Directory.GetFiles(directory, "*.tif").Where(FinishedFile)
+                            .Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal).ToArray();
+                        if (results.Length == count && Value() == 47) break;
+                        await Task.Delay(60);
+                    } while (timer.Elapsed < TimeSpan.FromSeconds(15));
+                    return results;
                 }
 
                 string Forecast(int value)

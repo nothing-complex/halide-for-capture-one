@@ -500,6 +500,46 @@ internal static partial class Program
         Check(OutputPathGuard.IsDirectDirectory(approved, identity)
             && !OutputPathGuard.IsDirectDirectory(approved, otherRoot.Identity),
             "lexical root comparison recognizes Windows final paths and refuses redirected folders");
+        var counter = new ExportBatchCounter(41, 3, "Recipe", "Frame [Counter]");
+        var numbered = ExportBatchPlan.Create(approved, new[]
+        {
+            nested with { Retry = null, SkipExisting = true },
+            entries[1] with { Destination = Path.Combine(approved, "Frame 044.tif") },
+        }, identity, counter);
+        writer.SaveBatch(numbered);
+        var reopenedCounter = reader.ReadPendingBatch();
+        Check(reopenedCounter is { Version: 4 } && reopenedCounter.Counter == counter
+            && reopenedCounter.Entries.SequenceEqual(numbered.Entries) && reopenedCounter.RootIdentity == identity,
+            "numbered pending approval preserves paths, the original counter range and the skipped slot");
+        Check(counter.At(0) == 41 && counter.At(1) == 44 && counter.At(2) == 47
+            && counter.Action(41, 3, 2, resuming: false) == ExportCounterAction.Reserve
+            && counter.Action(41, 7, 2, resuming: false) == ExportCounterAction.Reject
+            && counter.Action(47, 3, 2, resuming: false) == ExportCounterAction.Reject,
+            "fresh approval checks the exact state and includes a step for a skipped photo");
+        Check(counter.Action(41, 3, 2, resuming: true) == ExportCounterAction.Reserve
+            && counter.Action(47, 3, 2, resuming: true) == ExportCounterAction.Keep
+            && counter.Action(90, 7, 2, resuming: true) == ExportCounterAction.Keep
+            && counter.Action(44, 3, 2, resuming: true) == ExportCounterAction.Reject,
+            "recovery distinguishes before-update, already-applied, newer, and overlapping counter states");
+        var committed = counter with { Reserved = true };
+        writer.SaveBatch(numbered with { Counter = committed });
+        Check(reader.ReadPendingBatch()?.Counter == committed
+            && committed.Action(41, 3, 2, resuming: true) == ExportCounterAction.Reject,
+            "reopening a marked reservation refuses to reset a counter that has moved backwards");
+        foreach (var invalid in new[]
+        {
+            numbered with { Counter = null },
+            numbered with { Counter = counter with { First = int.MaxValue } },
+            numbered with { RootIdentity = null },
+            numbered with { Entries = [.. numbered.Entries.Select(entry => entry with { Retry = null })] },
+        })
+        {
+            rejected = false;
+            try { writer.SaveBatch(invalid); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected && reader.ReadPendingBatch()?.Counter == committed,
+                "invalid numbered approval cannot replace the last durable reservation");
+        }
     }
 
     private static void TestExportJobJournal(string folder)
