@@ -1001,10 +1001,10 @@ internal sealed partial class SpatialPreview : IDisposable
     }
 
     private Task<ExportRetryDescriptor?> CaptureBatchDescriptorAsync(BatchExport item, CancellationToken token,
-        FileStream? held = null, string? originalSha256 = null)
+        FileStream? held = null, string? originalSha256 = null, ReadOnlyMemory<byte> runtimeDigests = default)
     {
         return CaptureRetryDescriptorAsync(item.Snapshot, item.RetryModel, item.Original, item.Arguments, item.Strength, item.Encoding,
-            item.DeliveryProfile, followRecipe: true, token, held, originalSha256);
+            item.DeliveryProfile, followRecipe: true, token, held, originalSha256, runtimeDigests);
     }
 
     private bool CloseBatchPlan(ExportBatchPlan plan)
@@ -1388,7 +1388,8 @@ internal sealed partial class SpatialPreview : IDisposable
 
     private async Task<bool> RunExportWithDestinationAsync(bool useRecipeSize, Window? owner,
         Func<SaveFileDialog, Window?, string?> chooseDestination, ExportReceipt? interrupted, BatchExport? batch = null,
-        bool useRecipeDestination = false, RecipeRenderReuse? sharedRecipeRender = null)
+        bool useRecipeDestination = false, RecipeRenderReuse? sharedRecipeRender = null,
+        ExportRuntimeFingerprint? approvedRuntime = null)
     {
         if (exportActivity.Active is not null || (batch is null && (disposed || !enabled || exportActivity.BatchActive)))
             return false;
@@ -1582,10 +1583,11 @@ internal sealed partial class SpatialPreview : IDisposable
                 Advance(ExportStage.DevelopingSource, "Developing export pixels in Capture One…");
                 var result = await Task.Run(async () =>
                 {
+                    if (strength > 0 && approvedRuntime is not null)
+                        approvedRuntime.VerifyPaths(Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT"), work.Token);
                     var reusableModel = sharedRecipeRender is not null && batch?.RetryModel is { } expectedModel
                         && snapshot.CanReuseExportFrame(expectedModel) ? expectedModel : null;
-                    var runtimeFingerprint = reusableModel is not null
-                        ? await ReadRecipeRenderRuntimeAsync(work.Token).ConfigureAwait(false) : null;
+                    var runtimeFingerprint = reusableModel is not null ? approvedRuntime?.CombinedSha256 : null;
                     var previous = sharedRecipeRender?.Previous;
                     var reused = previous is not null && previous.RuntimeFingerprint == runtimeFingerprint;
                     var developStarted = Stopwatch.GetTimestamp();
@@ -1810,7 +1812,7 @@ internal sealed partial class SpatialPreview : IDisposable
 
     private static async Task<ExportRetryDescriptor?> CaptureRetryDescriptorAsync(HostImageSource.Snapshot snapshot, string? model, OutputPathGuard.OriginalFile original,
         string[] filmArguments, double strength, string encoding, ExportColorProfile profile, bool followRecipe, CancellationToken token,
-        FileStream? heldSource = null, string? originalSha256 = null)
+        FileStream? heldSource = null, string? originalSha256 = null, ReadOnlyMemory<byte> runtimeDigests = default)
     {
         try
         {
@@ -1839,10 +1841,15 @@ internal sealed partial class SpatialPreview : IDisposable
                 delivery.AppendData(settings);
                 if (strength > 0)
                 {
-                    var root = Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT");
-                    if (root is null) return null;
-                    foreach (var relative in RuntimeAssets.RequiredFiles)
-                        delivery.AppendData(await HashFile(Path.Combine(root, relative), token).ConfigureAwait(false));
+                    if (runtimeDigests.IsEmpty)
+                    {
+                        var root = Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT");
+                        if (root is null) return null;
+                        foreach (var relative in RuntimeAssets.RequiredFiles)
+                            delivery.AppendData(await HashFile(Path.Combine(root, relative), token).ConfigureAwait(false));
+                    }
+                    else
+                        delivery.AppendData(runtimeDigests.Span);
                 }
                 var sourceHash = originalSha256;
                 if (sourceHash is null)

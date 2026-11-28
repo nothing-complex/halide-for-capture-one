@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
 using System.IO;
@@ -187,12 +188,23 @@ public static partial class StartupHook
             CheckRecipeSourcePlan();
             var previousSettings = await FilmRecipes("film-smoke-previous", native, numberedStem, numberedStem, useDialog: false, multiple: false);
             CheckRecipeSourcePlan();
-            var sourceReads = File.ReadLines(Path.Combine(folder, "panel.log")).Select(line => JsonDocument.Parse(line))
-                .Select(entry => { using (entry) return entry.RootElement.Clone(); })
+            var log = File.ReadLines(Path.Combine(folder, "panel.log")).Select(line => JsonDocument.Parse(line))
+                .Select(entry => { using (entry) return entry.RootElement.Clone(); }).ToArray();
+            var sourceReads = log
                 .Where(entry => entry.GetProperty("Message").GetString() == "export.recipe-source-fingerprint.v1")
                 .Select(entry => entry.GetProperty("Details").GetProperty("Bytes").GetInt64()).ToArray();
             Check(sourceReads.SequenceEqual(new[] { rawBytes, rawBytes }),
                 "both native commands hash the RAW once per approval across two independent delivery recipes");
+            var required = (IReadOnlyList<string>)panel.GetType().Assembly.GetType("RuntimeAssets", true)!
+                .GetProperty("RequiredFiles", Flags)!.GetValue(null)!;
+            var runtimeRoot = Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT")!;
+            var runtimeBytes = required.Sum(path => new FileInfo(Path.Combine(runtimeRoot, path)).Length);
+            var runtimeReads = log.Where(entry => entry.GetProperty("Message").GetString() == "export.recipe-runtime-fingerprint.v1")
+                .Select(entry => entry.GetProperty("Details"))
+                .Select(details => (Bytes: details.GetProperty("Bytes").GetInt64(), Files: details.GetProperty("Files").GetInt32()))
+                .ToArray();
+            Check(runtimeReads.SequenceEqual(new[] { (runtimeBytes, required.Count), (runtimeBytes, required.Count) }),
+                "both native commands hash each renderer asset once per approval and successfully render the approved film look");
             var comparisons = native.Files.Select(file =>
             {
                 var baseline = ReadSamples(Path.Combine(folder, native.Label, file.Path));
@@ -205,7 +217,8 @@ public static partial class StartupHook
             }).ToArray();
             File.WriteAllText(Path.Combine(folder, "native-multi-recipe-smoke.json"), JsonSerializer.Serialize(new
             {
-                enabled, native, confirmed, previousSettings, comparisons, sourceReads
+                enabled, native, confirmed, previousSettings, comparisons, sourceReads,
+                runtimeReads = runtimeReads.Select(read => new { read.Bytes, read.Files })
             }, new JsonSerializerOptions { WriteIndented = true }));
             File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} short native multi-recipe assertions");
 

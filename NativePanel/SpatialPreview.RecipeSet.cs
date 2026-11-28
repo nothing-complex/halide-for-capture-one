@@ -73,26 +73,6 @@ internal sealed partial class SpatialPreview
                 : null;
     }
 
-    private static async Task<string?> ReadRecipeRenderRuntimeAsync(CancellationToken token)
-    {
-        var root = Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT");
-        if (root is null) return null;
-        try
-        {
-            using var fingerprint = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            foreach (var path in RuntimeAssets.RequiredFiles)
-            {
-                await using var file = OpenForFingerprint(Path.Combine(root, path));
-                fingerprint.AppendData(await SHA256.HashDataAsync(file, token).ConfigureAwait(false));
-            }
-            return Convert.ToHexString(fingerprint.GetHashAndReset());
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
     internal async Task<int> ExportRecipeSetAsync(HostProfile.Selection[] selection, Window? owner,
         IDestinationProcessingSettings[] recipes)
     {
@@ -115,6 +95,7 @@ internal sealed partial class SpatialPreview
         var completed = 0;
         var skipped = 0;
         string? message = null;
+        ExportRuntimeFingerprint? runtime = null;
         try
         {
             var first = document.OutputCounter;
@@ -197,8 +178,18 @@ internal sealed partial class SpatialPreview
                         paths.Add(approved.Path);
                         if (source.RetryModel is not null)
                         {
+                            if (source.Strength > 0 && runtime is null)
+                            {
+                                var runtimeRoot = Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT")
+                                    ?? throw new IOException("The Spektrafilm renderer folder is unavailable.");
+                                runtime = await Task.Run(() => ExportRuntimeFingerprint.CaptureAsync(
+                                    runtimeRoot, RuntimeAssets.RequiredFiles, token), token);
+                                StartupHook.Log("export.recipe-runtime-fingerprint.v1",
+                                    new { Bytes = runtime.BytesHashed, Files = RuntimeAssets.RequiredFiles.Count });
+                            }
                             var originalSha256 = await sourceFingerprint.ReadAsync(source.Original, token);
-                            descriptor = await CaptureBatchDescriptorAsync(source, token, originalSha256: originalSha256).WaitAsync(token);
+                            descriptor = await CaptureBatchDescriptorAsync(source, token, originalSha256: originalSha256,
+                                runtimeDigests: runtime?.Digests ?? default).WaitAsync(token);
                         }
                         if (descriptor is null)
                             throw new InvalidOperationException("A recipe output could not be verified. Start Export again.");
@@ -209,6 +200,8 @@ internal sealed partial class SpatialPreview
                         Overwrite: overwrite, SkipApprovedEmpty: skipApprovedEmpty);
                 }
             }
+            if (runtime is not null)
+                await Task.Run(() => runtime.VerifyPaths(Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT"), token), token);
             token.ThrowIfCancellationRequested();
             if (disposed || owner is { IsVisible: false } || exportActivity.BatchStopped) return 0;
             if (needsCounter && document.OutputCounter != first)
@@ -255,7 +248,8 @@ internal sealed partial class SpatialPreview
                 retainedBytes -= previousRender?.Bytes ?? 0;
                 var useAgain = nextUse[index] >= 0;
                 var reuse = previousRender is not null || useAgain ? new RecipeRenderReuse(previousRender, useAgain) : null;
-                if (await RunExportWithDestinationAsync(true, null, ChooseExportDestination, null, source, sharedRecipeRender: reuse))
+                if (await RunExportWithDestinationAsync(true, null, ChooseExportDestination, null, source,
+                    sharedRecipeRender: reuse, approvedRuntime: runtime))
                 {
                     if (reuse?.Saved is { } saved && saved.Bytes <= RecipeRenderCacheLimit - retainedBytes)
                     {
@@ -283,6 +277,7 @@ internal sealed partial class SpatialPreview
         }
         finally
         {
+            runtime?.Dispose();
             var outcome = $"Saved {completed} of {total} recipe files · {skipped} skipped";
             exportActivity.EndBatch(message is null ? outcome : outcome + Environment.NewLine + message);
         }

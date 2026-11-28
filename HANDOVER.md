@@ -14,6 +14,8 @@ The short native Export check passed 42 licensed assertions on Windows 16.4.6. O
 
 The multi-recipe planner now reads the original once per photo while its verified file handle is held. The updated short native fixture passes 45 checks. Both native Export commands each read the 33,374,940-byte original once across two recipes, and the saved job receipts match an independent original digest and retain distinct delivery fingerprints. All nine recipe backups and the donor catalog verify. See `.test-results/host-recipe-source-fingerprint-20261128/native-multi-recipe-smoke.json`.
 
+Each native multi-recipe approval now reads the 17 required renderer assets once and holds read handles through export. Independent delivery fingerprints still include the original ordered asset digests, and restarted jobs recalculate them. The short licensed 16.4.6 fixture passes 46 checks. Both native Export commands each hashed 14,563,552 bytes of renderer assets once, and the four effect outputs reopen at 16 bits with the selected recipe ICC. The test produced six images totaling 151 MiB, including two native references. All nine recipe backups and the donor catalog verify. See `.test-results/host-export-runtime-fingerprint-20261128/native-multi-recipe-smoke.json`.
+
 Inside the standalone audit archive, use `CURRENT-IMPLEMENTATION.json`; repository-only `AGENTS.md` and `qa/` paths refer to the linked source checkout. The archive contains a copy of this handover, not the product or local test artifacts.
 
 ## Locations and revision identities
