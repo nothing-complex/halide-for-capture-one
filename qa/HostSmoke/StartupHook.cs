@@ -377,8 +377,14 @@ public static partial class StartupHook
             {
                 var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
                 var nativeGrain = panelAssembly!.GetType("NativeGrain", true)!;
+                if (phase == "first")
+                    ProbeNativeGrainNotifications(nativeGrain.Assembly, window, variant);
                 TestNativeGrain(nativeGrain, window, panel, store, variant, toggle, phase == "restart");
                 TestNativeGrainFaultBoundaries(nativeGrain, window, panel, store, variant);
+                TestNativeGrainOutsideEditRestart(nativeGrain, window, panel, store, variant, phase == "restart");
+                TestCollapsedGrainObservation(nativeGrain, window, panel, store, variant, phase == "restart");
+                if (phase == "first")
+                    SaveGrainFixtureImages(panel);
                 File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native grain recovery assertions");
                 return;
             }
@@ -1848,6 +1854,11 @@ public static partial class StartupHook
         var tuple = (System.Runtime.CompilerServices.ITuple)native;
         var settings = (Type)tuple[1]!;
         var amount = settings.GetProperty("FilmGrainAmount")!;
+        var exposure = settings.GetProperty("Exposure")!;
+        var startingExposure = (float)exposure.GetValue(tuple[0])!;
+        exposure.SetValue(tuple[0], startingExposure == 0 ? .55f : 0f);
+        exposure.SetValue(tuple[0], startingExposure);
+        Check(CanRestore(), "ordinary native exposure edits leave Spektrafilm grain ownership available");
         amount.SetValue(tuple[0], 52f);
         Check(!CanRestore(), "external native grain change invalidates ownership");
         Refresh();
@@ -1867,10 +1878,22 @@ public static partial class StartupHook
             amount.SetValue(tuple[0], 37f);
         }
         Refresh();
+        Check(!CanRestore() && !restoreButton.IsEnabled
+            && effective.Text.Contains("changed outside Spektrafilm", StringComparison.Ordinal),
+            "returning native grain to the exact applied values leaves Restore disabled");
+        var externalBaseline = Read();
+        Apply(41, 55);
+        Check(CanRestore(), "explicit Apply after an outside edit creates a new grain restore point");
+        Refresh();
         restoreButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, restoreButton));
-        Check(before.Equals(Read()) && !CanRestore(), "native grain restored exact earlier values and ownership cleared");
+        Check(externalBaseline.Equals(Read()) && !CanRestore(), "Restore now returns to the exact outside baseline");
         Check(!restoreButton.IsEnabled && Prop(stageImpact, "Value") is 37d && toggle.IsChecked == false,
             "Restore keeps the staged settings and works with the master switch off");
+        var typeProperty = settings.GetProperty("FilmGrainType")!;
+        typeProperty.SetValue(tuple[0], Enum.ToObject(typeProperty.PropertyType, (int)Prop(before, "Type")!));
+        settings.GetProperty("FilmGrainGranularity")!.SetValue(tuple[0], (float)(double)Prop(before, "Granularity")!);
+        amount.SetValue(tuple[0], (float)(double)Prop(before, "Impact")!);
+        Check(before.Equals(Read()), "the fixture resets the native grain to its pre-test values");
         Call(panel, "SetGrainControls", savedStage);
         Call(panel, "SaveLook");
         toggle.IsChecked = priorMaster;

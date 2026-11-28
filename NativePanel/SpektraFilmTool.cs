@@ -1455,7 +1455,7 @@ internal static class SpektraFilmTool
                 InvalidateLookSelection();
                 status.Text = string.Empty;
                 FlushLooks();
-                displayedImageForIdentity = ReadDisplayedImageIdentity(variant);
+                displayedImageForIdentity = CaptureSelectedVariantIdentity(variant);
                 try
                 {
                     var outcome = lookEdits.Load(variant, static () => Environment.TickCount64);
@@ -1492,13 +1492,15 @@ internal static class SpektraFilmTool
 
         private void SaveLook() => PersistLook("Spektrafilm settings");
 
-        private Guid? ReadDisplayedImageIdentity(Guid variant)
+        private Guid? CaptureSelectedVariantIdentity(Guid variant)
         {
             try
             {
                 var selected = HostProfile.ReadSelection(window);
-                return ReferenceEquals(selected.Document, document) && selected.Variant.UUID == variant
-                    ? selected.Variant.CoreImage?.UUID : null;
+                if (!ReferenceEquals(selected.Document, document) || selected.Variant.UUID != variant)
+                    return null;
+                NativeGrain.WatchExisting(selected, looks.GrainReceipts);
+                return selected.Variant.CoreImage?.UUID;
             }
             catch (InvalidOperationException) { return null; }
         }
@@ -1850,6 +1852,7 @@ internal static class SpektraFilmTool
                     NativeGrain.ReceiptState.MatchesApplied => "Matches the grain applied with Spektrafilm.",
                     NativeGrain.ReceiptState.MatchesOriginal => "Matches the original grain.",
                     NativeGrain.ReceiptState.Changed => "Capture One Grain changed. Restore is unavailable while these values differ.",
+                    NativeGrain.ReceiptState.OutsideEdit => "Capture One Grain changed outside Spektrafilm. Apply different grain settings to set a new restore point.",
                     NativeGrain.ReceiptState.DifferentTarget => "The saved grain record belongs to a different Capture One catalog or source image.",
                     _ => string.Empty,
                 };

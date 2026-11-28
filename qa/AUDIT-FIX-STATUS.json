@@ -4044,7 +4044,8 @@
         "The tool reads the durable grain receipt on restart and exposes whether the current values allow Restore. Native Undo, Redo and external mismatches immediately update the restore availability on refresh.",
         "Updated-catalog restores can omit only grain-only records for variants proved by the archived native document and absent in the related destination. The original receipts and both catalog databases are preserved. Both archived and latest-local restore paths pass 132 checks in Windows PowerShell and PowerShell 7. Native pre-clone and post-clone catalog snapshots with controlled receipts verify the missing-variant case independently.",
         "Bind new grain writes to the exact native document, variant and original image UUID. The real controls disable Apply and Restore for a foreign document or image even when the variant and grain values match. Both commands preserve the native values and original receipt bytes in that case. Existing version 1 receipts remain readable and are upgraded during a subsequent Apply. Capture One 16.4.6 passes 39 first-launch and 35 restart grain assertions, and portable state tests pass 1,119 assertions. The production backup and restore commands carry the licensed version 2 receipt byte for byte onto a moved catalog.",
-        "Add preview and explicit in-place archival for grain-only receipts on a closed catalog. Require an earlier verified joint backup from the exact path, a consistent native document and variant-to-image mapping, absence from the current database and an unchanged receipt. Move each eligible receipt into a content-hash archive under the catalog's recovery scope. Keep live, changed and film-bearing variants untouched. Later joint backups and restores carry the archived bytes. Both Windows shells pass 161 backup assertions. A separate offline test verifies two captured licensed catalog snapshots with a controlled receipt and confirms both databases and the backup ZIP are unchanged."
+        "Add preview and explicit in-place archival for grain-only receipts on a closed catalog. Require an earlier verified joint backup from the exact path, a consistent native document and variant-to-image mapping, absence from the current database and an unchanged receipt. Move each eligible receipt into a content-hash archive under the catalog's recovery scope. Keep live, changed and film-bearing variants untouched. Later joint backups and restores carry the archived bytes. Both Windows shells pass 161 backup assertions. A separate offline test verifies two captured licensed catalog snapshots with a controlled receipt and confirms both databases and the backup ZIP are unchanged.",
+        "Subscribe to exact native grain old/new transitions for variants with bound receipts. Preserve the original and applied values in a version 3 receipt that denies Restore after an observed outside edit. This catches a two-setter exact-value round trip without a panel refresh, works with the Grain controls collapsed, and survives a new process. Spektrafilm's own Apply, Restore, Undo and Redo retain their behavior. Applying different grain settings creates a new baseline from the current values. The licensed 16.4.6 fixture passes 45 first-launch and 42 restart checks after explicitly saving native dirty images, hashes the source catalog, and writes zero exports. State contracts pass 1,134, and both backup shells pass 161 including version 3 archival."
       ],
       "evidence_paths": [
         "NativePanel/GrainReceiptStore.cs",
@@ -4064,10 +4065,15 @@
         ".test-results/g2-port/verification.json",
         ".test-results/gaf5",
         ".test-results/gaf7",
-        ".test-results/ga-native/result.json"
+        ".test-results/ga-native/result.json",
+        "qa/HostSmoke/NativeGrainFaults.cs",
+        ".test-results/host-grain-observation-verified-20261128/host-smoke.log",
+        ".test-results/host-grain-observation-verified-20261128/native-grain-transitions.json",
+        ".test-results/grv5",
+        ".test-results/grv7"
       ],
       "remaining_work": [
-        "Prove a persistent native adjustment revision to distinguish unrelated changes that happen to return to exactly the same grain values."
+        "Find a persistent grain-specific revision for equal-values edits made in a different Capture One process or before the observer first attaches. The native high-resolution counter advances for sharpening as well as grain and cannot establish grain ownership. Captured catalog snapshots exposed the grain values and variant-wide counters, while the process history table was empty. The saved outside-edit record covers events observed by the running integration. If the receipt is unwritable, the observed edit blocks Restore in memory and may not persist through a hard stop."
       ],
       "original_acceptance_tests": [
         "apply/relaunch/restore, native edits between sessions, partial apply failure, duplicate catalog identity, old v1 state lacking receipt."

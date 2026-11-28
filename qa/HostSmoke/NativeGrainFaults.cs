@@ -1,12 +1,164 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows.Controls;
 
 public static partial class StartupHook
 {
+    private static void SaveGrainFixtureImages(object panel)
+    {
+        var document = Field(panel, "document")!;
+        var catalog = document.GetType().GetInterface("P1.C1.Core.ModelEntities.ICaptureOneDocument")!;
+        var save = catalog.GetMethod("SaveDirtyImages", Type.EmptyTypes)
+            ?? throw new MissingMethodException(catalog.FullName, "SaveDirtyImages()");
+        save.Invoke(document, null);
+    }
+
+    private static void ProbeNativeGrainNotifications(Assembly plugin, object window, Guid id)
+    {
+        var exportSource = plugin.GetType("HostImageSource", true)!;
+        var revision = exportSource.GetMethod("GetRevision", Flags)!;
+        string ReadRevision() => revision.Invoke(null, new[] { window, (object)id })!.ToString()!;
+        var profile = plugin.GetType("HostProfile", true)!;
+        var selection = profile.GetMethod("ReadSelection", Flags)!.Invoke(null, new[] { window })!;
+        var variant = Prop(selection, "Variant")!;
+        var core = variant.GetType().GetInterface("P1.C1.Core.ICoreVariant")!;
+        var settings = core.GetProperty("Settings")!.GetValue(variant)!;
+        var observation = core.GetInterfaces().Single(type => type.Name == "INotifyPropertyChangedWithOldNewChangeNotification");
+        var changed = observation.GetEvent("PropertyChangedOldNewVal")!;
+        var fromVariant = new NativePropertyTransitions();
+        var fromSettings = new NativePropertyTransitions();
+        var variantHandler = changed.EventHandlerType!;
+        var callback = typeof(NativePropertyTransitions).GetMethod(nameof(NativePropertyTransitions.Observe))!;
+        var variantListener = Delegate.CreateDelegate(variantHandler, fromVariant, callback);
+        var settingsListener = Delegate.CreateDelegate(variantHandler, fromSettings, callback);
+        changed.AddEventHandler(variant, variantListener);
+        try
+        {
+            changed.AddEventHandler(settings, settingsListener);
+            try
+            {
+                var grains = RoundTrip("FilmGrainAmount", low: 31f, high: 59f);
+                var exposure = RoundTrip("Exposure", low: -0.25f, high: 0.35f);
+                var granularity = RoundTrip("FilmGrainGranularity", low: 31f, high: 59f);
+                var sharpening = RoundTrip("UnsharpMaskAmount", low: 31f, high: 59f);
+                File.WriteAllText(Path.Combine(folder, "native-grain-transitions.json"), JsonSerializer.Serialize(new
+                {
+                    grains, exposure, granularity, sharpening,
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                Check(grains.OriginalValueRestored && exposure.OriginalValueRestored && granularity.OriginalValueRestored
+                    && sharpening.OriginalValueRestored,
+                    "native notification probe restores each independently observed setting");
+            }
+            finally { changed.RemoveEventHandler(settings, settingsListener); }
+        }
+        finally { changed.RemoveEventHandler(variant, variantListener); }
+
+        object Read(string name) => core.GetProperty(name)!.GetValue(variant)!;
+        NativePropertyRoundTrip RoundTrip(string name, float low, float high)
+        {
+            fromVariant.Changes.Clear();
+            fromSettings.Changes.Clear();
+            var property = core.GetProperty(name)!;
+            var original = (float)Read(name);
+            var before = ReadRevision();
+            string edited;
+            try
+            {
+                property.SetValue(variant, original == low ? high : low);
+                edited = ReadRevision();
+            }
+            finally { property.SetValue(variant, original); }
+            var returned = ReadRevision();
+            return new(Read(name).Equals(original), before, edited, returned, fromVariant.Changes.ToArray(), fromSettings.Changes.ToArray());
+        }
+    }
+
+    private sealed record NativePropertyRoundTrip(bool OriginalValueRestored, string Before, string Edited, string Returned,
+        string[] VariantEvents, string[] SettingsEvents);
+
+    private sealed class NativePropertyTransitions
+    {
+        internal List<string> Changes { get; } = new();
+        public void Observe(object sender, string name, object? oldValue, object? newValue)
+        {
+            Changes.Add($"{name}: {oldValue} -> {newValue}");
+        }
+    }
+
+    private static void TestNativeGrainOutsideEditRestart(Type grain, object window, object panel, object store,
+        Guid primary, bool restart)
+    {
+        var selection = new FixtureSelection(panel);
+        var variant = selection.Variants.First(id => id != primary);
+        selection.Select(variant, variant);
+        try
+        {
+            var reads = grain.GetMethod("Read", Flags)!;
+            var hasApplied = grain.GetMethod("HasApplied", Flags)!;
+            var receiptStore = Prop(store, "GrainReceipts")!;
+            var evidence = Path.Combine(folder, "grain-outside-values.json");
+            var current = reads.Invoke(null, new[] { window })!;
+            string Serialize(object values) => JsonSerializer.Serialize(values, values.GetType());
+            if (restart)
+            {
+                Check(Equals(Prop(Call(receiptStore, "Read", variant)!, "Version"), 3)
+                    && Serialize(current) == File.ReadAllText(evidence)
+                    && hasApplied.Invoke(null, new[] { window, store, (object)variant }) is false,
+                    "a fresh Capture One process refuses Restore at the exact same values after a recorded outside edit");
+                return;
+            }
+            grain.GetMethod("Apply", Flags)!.Invoke(null, new[] { window, store, (object)variant, 2, 43d, 61d });
+            var nativeVariant = grain.Assembly.GetType("HostProfile", true)!.GetMethod("ReadSelection", Flags)!
+                .Invoke(null, new[] { window })!;
+            var native = Prop(nativeVariant, "Variant")!;
+            var core = native.GetType().GetInterface("P1.C1.Core.ICoreVariant")!;
+            var amount = core.GetProperty("FilmGrainAmount")!;
+            var applied = reads.Invoke(null, new[] { window })!;
+            amount.SetValue(native, 63f);
+            amount.SetValue(native, 43f);
+            Check(Equals(Prop(Call(receiptStore, "Read", variant)!, "Version"), 3)
+                && Serialize(reads.Invoke(null, new[] { window })!) == Serialize(applied)
+                && hasApplied.Invoke(null, new[] { window, store, (object)variant }) is false,
+                "two external grain setters without a panel refresh durably revoke the restore receipt");
+            File.WriteAllText(evidence, Serialize(applied));
+        }
+        finally { selection.Select(primary, primary); }
+    }
+
+    private static void TestCollapsedGrainObservation(Type grain, object window, object panel, object store, Guid primary, bool restart)
+    {
+        var selection = new FixtureSelection(panel);
+        var variant = selection.Variants.Where(id => id != primary).Skip(1).First();
+        ((Expander)Field(panel, "nativeGrainSection")!).IsExpanded = false;
+        selection.Select(variant, variant);
+        try
+        {
+            if (!restart)
+            {
+                grain.GetMethod("Apply", Flags)!.Invoke(null, new[] { window, store, (object)variant, 2, 44d, 62d });
+                return;
+            }
+            var selectionInfo = grain.Assembly.GetType("HostProfile", true)!.GetMethod("ReadSelection", Flags)!
+                .Invoke(null, new[] { window })!;
+            var native = Prop(selectionInfo, "Variant")!;
+            var amount = native.GetType().GetInterface("P1.C1.Core.ICoreVariant")!.GetProperty("FilmGrainAmount")!;
+            var receipts = Prop(store, "GrainReceipts")!;
+            Check(Equals(Prop(Call(receipts, "Read", variant)!, "Version"), 2),
+                "the third variant has the previous session's active grain receipt");
+            var prior = (float)amount.GetValue(native)!;
+            amount.SetValue(native, prior == 54f ? 44f : 54f);
+            amount.SetValue(native, prior);
+            Check(Equals(Prop(Call(receipts, "Read", variant)!, "Version"), 3),
+                "selecting a variant observes its first outside edit with the Spektrafilm grain controls collapsed");
+        }
+        finally { selection.Select(primary, primary); }
+    }
+
     private static void TestNativeGrainReceiptIdentity(Type grain, object window, object panel, object store, Guid variant,
         Button apply, Button restore, TextBlock effective)
     {
@@ -94,6 +246,7 @@ public static partial class StartupHook
         }
         var receipts = Prop(store, "GrainReceipts")!;
         var baselineReceipt = Call(receipts, "Read", variant);
+        var observation = grain.GetMethod("Observe", Flags)!.Invoke(null, new[] { readSelection.Invoke(null, new[] { window }), receipts })!;
         var transaction = grain.Assembly.GetType("NativeAdjustmentTransaction", true)!;
         var execute = transaction.GetMethod("Execute", Flags)!;
         var step = transaction.GetNestedType("Step", BindingFlags.NonPublic)!;
@@ -131,12 +284,16 @@ public static partial class StartupHook
                 if (selection.Identity(Selected()) != variant)
                     throw new OperationCanceledException("The real primary variant changed during the native transaction.");
             };
-            try
+            Action change = () =>
             {
-                execute.Invoke(null, new object?[] { steps, closeWithFault, compensate, guard, null });
-                throw new InvalidOperationException("The native grain transaction lost its injected failure.");
-            }
-            catch (TargetInvocationException error) when (error.InnerException is IOException or OperationCanceledException) { }
+                try
+                {
+                    execute.Invoke(null, new object?[] { steps, closeWithFault, compensate, guard, null });
+                    throw new InvalidOperationException("The native grain transaction lost its injected failure.");
+                }
+                catch (TargetInvocationException error) when (error.InnerException is IOException or OperationCanceledException) { }
+            };
+            Call(observation, "RunOwned", change);
         }
 
         for (var index = 0; index < settings.Length; index++)

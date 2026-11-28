@@ -478,7 +478,7 @@ $sourceReceipts = Join-Path (Join-Path $userData 'Look recovery') $grainSourceKe
 [IO.File]::Copy($grain, (Join-Path $sourceReceipts '11111111111111111111111111111111.grain.json'))
 $deletedReceipt = Join-Path $sourceReceipts '33333333333333333333333333333333.grain.json'
 $deletedValues = Get-Content -LiteralPath $grain -Raw | ConvertFrom-Json
-$deletedValues.Version = 2
+$deletedValues.Version = 3
 $deletedValues.Variant = '33333333-3333-3333-3333-333333333333'
 $deletedValues | Add-Member NoteProperty Target @{Document='22222222-2222-2222-2222-222222222222';Image='55555555-5555-5555-5555-555555555555'}
 [IO.File]::WriteAllText($deletedReceipt, ($deletedValues | ConvertTo-Json -Depth 4 -Compress))

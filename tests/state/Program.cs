@@ -963,6 +963,14 @@ File.WriteAllText(grainFile, "{\"Version\":9}");
 Throws<JsonException>("future invalid receipt blocks reapply and remains recoverable", () => store.GrainReceipts.Prepare(grainId, grainTarget, grainSecond, grainFirst));
 Check("invalid grain data remains untouched", File.ReadAllText(grainFile) == "{\"Version\":9}");
 File.WriteAllBytes(grainFile, grainBytes);
+store.GrainReceipts.Save(nextReceipt with { Version = 3 });
+var revoked = new VariantLookStore(root, catalog).GrainReceipts.Read(grainId)!;
+Check("the durable outside-edit record preserves the historical values and rejects even exact matches",
+    revoked.OwnershipRevoked && revoked.Original == grainOriginal && revoked.Applied == grainSecond
+    && !revoked.Matches(grainSecond) && !revoked.Matches(grainFirst));
+var renewed = store.GrainReceipts.Prepare(grainId, grainTarget, grainSecond, grainFirst);
+Check("explicit apply takes the exact outside value as a fresh baseline after revocation",
+    renewed.Version == 2 && renewed.Original == grainSecond && renewed.Matches(grainFirst));
 var replacementReceipt = store.GrainReceipts.Prepare(grainId, grainTarget, grainSecond with { Impact = 53 }, grainFirst);
 Check("explicit apply after external changes takes the current native values as baseline", replacementReceipt.Original.Impact == 53);
 

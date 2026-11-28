@@ -164,10 +164,10 @@ function Move-VerifiedDeletedGrain([string] $backup, [string] $destination, [str
                 $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false, $true))
                 try { $grain = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
             } finally { $stream.Dispose() }
-            if ([Guid]$grain.Variant -ne $id -or $grain.Version -notin 1,2) {
+            if ([Guid]$grain.Variant -ne $id -or $grain.Version -notin 1,2,3) {
                 throw 'A grain receipt has an invalid version or variant identity.'
             }
-            if ($grain.Version -eq 2) {
+            if ($grain.Version -in 2,3) {
                 $proofs += [pscustomobject]@{ Variant=$id; Document=[Guid]$grain.Target.Document; Image=[Guid]$grain.Target.Image }
             }
             $candidates[$id] = [pscustomobject]@{ Source=$source; Hash=$hash }

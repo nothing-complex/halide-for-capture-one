@@ -19,7 +19,9 @@ internal sealed record GrainReceipt([property: JsonRequired] int Version, [prope
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GrainTarget? Target = null)
 {
     internal bool IsFor(GrainTarget target) => Version == 1 || Target == target;
-    internal bool Matches(GrainValues current) => current != Original && (current == Applied || current == PreviousApplied);
+    internal bool OwnershipRevoked => Version == 3;
+    internal bool Matches(GrainValues current) =>
+        !OwnershipRevoked && current != Original && (current == Applied || current == PreviousApplied);
 }
 
 internal sealed class GrainReceiptStore(string directory)
@@ -34,12 +36,12 @@ internal sealed class GrainReceiptStore(string directory)
         return receipt;
     }
 
-    internal GrainReceipt Prepare(Guid variant, GrainTarget target, GrainValues current, GrainValues next)
+    internal GrainReceipt Prepare(Guid variant, GrainTarget target, GrainValues current, GrainValues next, bool retainOriginal = true)
     {
         var previous = Read(variant);
         if (previous?.IsFor(target) == false)
             throw new InvalidOperationException("The saved grain record belongs to a different Capture One catalog or source image.");
-        var owned = previous?.Matches(current) == true;
+        var owned = retainOriginal && previous?.Matches(current) == true;
         var receipt = new GrainReceipt(2, variant, owned ? previous!.Original : current, next, owned ? current : null, target);
         Save(receipt);
         return receipt;
@@ -59,7 +61,7 @@ internal sealed class GrainReceiptStore(string directory)
         var targetValid = receipt.Version switch
         {
             1 => receipt.Target is null,
-            2 => receipt.Target is { IsValid: true },
+            2 or 3 => receipt.Target is { IsValid: true },
             _ => false,
         };
         if (variant == Guid.Empty || receipt.Variant != variant || !targetValid
