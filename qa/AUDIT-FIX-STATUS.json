@@ -725,7 +725,8 @@
         "Upgrades now acquire a destination lock and synchronously publish an identity-scoped recovery journal before moving either directory. Installer reruns restore the verified previous install and retain the abandoned candidate, including files written to it after interruption. The full Windows/Vulkan run passed 94 installer assertions, with actual installer child death on both sides of publication and tests for mismatched candidate receipt, concurrent lock and unrelated destination content.",
         "Published upgrades keep the prior runtime beside the active install with a generation-specific launch receipt. Cleanup requires a matching Ready response with native Export connected, the same current generation and verified copies of all custom previous files. Inert Windows tests exercised 101 assertions, including partial and stale status, custom changes introduced after publication and repeated acknowledgment after the missing copy was restored.",
         "An actual audit.12-to-audit.13 isolated update retained its byte-exact previous version through CheckOnly. The ordinary installed launcher retired it only after the supported licensed host reported Ready and Export Connected. The legacy nested look and independent per-user preset remained byte-exact. The audit.13 ZIP contains 153 verified files from clean 9c3c09b.",
-        "New preset dialogs default to the separate per-user Presets directory; a previous file or other user-selected location still works. Actual native save in the intended directory preserved the selected look and provenance. The current-source licensed first/restart checks passed 288 and 292 assertions."
+        "New preset dialogs default to the separate per-user Presets directory; a previous file or other user-selected location still works. Actual native save in the intended directory preserved the selected look and provenance. The current-source licensed first/restart checks passed 288 and 292 assertions.",
+        "Upgrade audit.35 to audit.36 in a private install with the real supported host. The in-runtime custom look and external preset retain their exact hashes. CheckOnly retains the prior runtime. The licensed launcher reports Ready and native Export Connected before retiring the exact prior runtime. The first fixture hit a log-read sharing failure after readiness. Allow the inherited writer when reading the launcher output and repeat only the upgrade fixture, which passes."
       ],
       "evidence_paths": [
         "Install-Spektrafilm.ps1",
@@ -740,7 +741,8 @@
         "qa/HostSmoke/InstalledUpgrade.ps1",
         "D:/Library AI testing/sf-native-ready-20261120/installed-upgrade-receipt.json",
         "D:/Library AI testing/sf-native-ready-20261120/proof-settings-receipt.json",
-        ".test-results/host-external-presets-20261120/host-smoke.log"
+        ".test-results/host-external-presets-20261120/host-smoke.log",
+        ".test-results/a36/upgrade-shared-log/installed-upgrade-receipt.json"
       ],
       "remaining_work": [],
       "original_acceptance_tests": [
@@ -3511,7 +3513,8 @@
         "The clean 0.2.0-audit.10 ZIP installed in a separate fixture with verified tool resources and shortcut. 152 package entries and 19 runtime entries verified. 24 GPU, 265 first-launch, 269 restart and 115 native RAW assertions passed. Both Windows contracts runs for the package commit succeeded.",
         "The clean audit.11 archive passed full manifest admission, generation and tamper checks, isolated install and shortcut check, 28 packaged GPU checks, 265/269 licensed host checks, 115 RAW checks and 27 exact-package native metadata checks.",
         "Clean audit.12 promoted the validated staged copy during a real isolated upgrade and passed 28 packaged GPU, 265/269 host, 115 RAW and 27 metadata assertions. Both Windows CI runs for the exact source commit succeeded.",
-        "Asset preparation now runs separately from linking for both CMake runtime targets. An incremental build replaced deliberately stale generated SPIR-V with the exact current shader in both locations without changing either executable timestamp. The compiler output and both adjacent copies shared the same SHA-256."
+        "Asset preparation now runs separately from linking for both CMake runtime targets. An incremental build replaced deliberately stale generated SPIR-V with the exact current shader in both locations without changing either executable timestamp. The compiler output and both adjacent copies shared the same SHA-256.",
+        "Build audit.36 in an isolated clean worktree from 17209a4. Verify the extracted 153-file package, 19 runtime entries, compiled controls and physical Vulkan smoke. The exact packaged panel and renderer pass 46 licensed 16.4.6 native Export assertions. Independent file headers confirm all four effects outputs are 16-bit TIFF or PNG with embedded ICC. A private upgrade passes and the 17 regular installed runtime file hashes verify."
       ],
       "evidence_paths": [
         "ReleaseManifest.ps1",
@@ -3536,7 +3539,10 @@
         ".test-results/audit10-package-verify-20261120/result.json",
         ".test-results/audit11-package-verify-20261120/result.json",
         ".test-results/audit12-package-verify-20261120/result.json",
-        ".test-results/optical-scratch-physical-20261120/incremental-assets.json"
+        ".test-results/optical-scratch-physical-20261120/incremental-assets.json",
+        ".test-results/a36/audit36-build.log",
+        ".test-results/a36/package.json",
+        ".test-results/a36/verified.json"
       ],
       "remaining_work": [],
       "original_acceptance_tests": [
@@ -4530,6 +4536,28 @@
     "original_test_catalog_hash_unchanged": true,
     "local_evidence_note": "Paths under .test-results/build/dist are ignored local artifacts and are not present in a public clone.",
     "latest_development_package": {
+      "version": "0.2.0-audit.36",
+      "archive": "dist/Spektrafilm-for-Capture-One-v0.2.0-audit.36-windows-x64.zip",
+      "sha256": "26a475e0cb54bfd05b19622d82ab1507088d49f759675ef1906cf86ccf7190ab",
+      "source": {
+        "commit": "17209a44a5404c74c16425dc7777cc3393775dde",
+        "dirty": false,
+        "treeDigest": "7c91c125e7b3bc53d823238f1e732f99c227d360e4839437d1fd260b4ea689eb"
+      },
+      "verified_package_entries": 153,
+      "verified_runtime_entries": 19,
+      "panel_sha256": "5c5cbbd6ee80f5caa16f58c90d45319ea7723df9e78724f83b7965b989d4068c",
+      "renderer_sha256": "bfa6a965b65e4e2e5d756690a8e249f7e971f8926f21ea8f2ce7b7097d868ee3",
+      "renderer_smoke": "passed",
+      "tested_host": "16.4.6.2414",
+      "native_multi_recipe_smoke_assertions": 46,
+      "native_multi_recipe_smoke_export_files": 6,
+      "native_multi_recipe_smoke_export_bytes": 158768393,
+      "receipt": ".test-results/a36/verified.json",
+      "private_upgrade_receipt": ".test-results/a36/upgrade-shared-log/installed-upgrade-receipt.json",
+      "package_scope": "Local development ZIP. Verified physical Vulkan, disposable native Export and private upgrade on Capture One 16.4.6.2414."
+    },
+    "previous_development_package": {
       "version": "0.2.0-audit.35",
       "archive": "dist/Spektrafilm-for-Capture-One-v0.2.0-audit.35-windows-x64.zip",
       "sha256": "ad372b46210f34b42a924787e5c94733defdd51218b4edda62ab283cf69079b7",
@@ -4555,7 +4583,7 @@
       "private_desktop_shortcut": "Spektrafilm for Capture One.lnk",
       "package_scope": "Local development ZIP tested in isolated Capture One 16.4 fixtures and a private upgrade. The regular installation and public release state are separate."
     },
-    "previous_development_package": {
+    "development_package_audit_34": {
       "version": "0.2.0-audit.34",
       "archive": "dist/Spektrafilm-for-Capture-One-v0.2.0-audit.34-windows-x64.zip",
       "sha256": "80e176f5badd17a14512a10cf4b7f20654c576c4ba0b269d4f93907cca640095",

@@ -94,9 +94,11 @@ function Test-NativeInstalledUpgrade([string] $previousPackage, [string] $curren
         }
         Clear-TestCrashMarkers $launchedAt 'installed-upgrade'
     }
-    # Capture One inherits the redirected native log handles. They are released
-    # only after closing the disposable process.
-    $output = [IO.File]::ReadAllText($stdout)
+    # The launcher has exited and flushed its output. A descendant may still
+    # hold the inherited write handle after Capture One closes.
+    $logStream = [IO.File]::Open($stdout, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    $reader = [IO.StreamReader]::new($logStream)
+    try { $output = $reader.ReadToEnd() } finally { $reader.Dispose() }
     if ($output -notmatch 'Spektrafilm panel ready\. Native Export: Connected\.' -or
         $output -notmatch 'retired the verified previous runtime') {
         throw "Installed launcher did not report readiness and retirement. See $stdout and $stderr."
