@@ -2035,9 +2035,21 @@ internal static partial class Program
     {
         var original = Path.Combine(folder, "metadata-input.raw");
         File.WriteAllBytes(original, new byte[] { 1, 2, 3 });
+        var cameraPacket = NativeRecipeMetadata.Read("""
+            <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+              <rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+                xmlns:aux="http://ns.adobe.com/exif/1.0/aux/" tiff:Make=" Camera &amp; Co " tiff:Model="Model 35"
+                tiff:Orientation="6" exif:ExposureTime="1/400" exif:FocalLength="183/10" exif:ExposureBiasValue="-1/3"
+                exif:GPSLatitude="55,42N" aux:Lens="18.3mm" aux:SerialNumber="private">
+                <exif:FNumber>50/10</exif:FNumber>
+                <exif:ISOSpeedRatings><rdf:Seq><rdf:li>100</rdf:li><rdf:li>-1</rdf:li></rdf:Seq></exif:ISOSpeedRatings>
+              </rdf:Description>
+            </rdf:RDF>
+            """, includeKeywords: false, includeCamera: true);
+        Check(cameraPacket.Camera is { } && cameraPacket.Keywords.Flat.Count == 0, "Camera packet imports only requested groups");
         var metadata = new ExportMetadata("Rights \u00A9 2026", "Luka \u017D", "K\u00F8benhavn \u65E5 & portrait",
             new DateTime(2025, 3, 14, 13, 27, 6), 4, new[] { "street", "L\u00FCbecker", "street" },
-            new[] { "People|street", "Places|L\u00FCbecker", "People|street" }, "Caption \u65E5", "City & people", "Spektrafilm for Capture One");
+            new[] { "People|street", "Places|L\u00FCbecker", "People|street" }, "Caption \u65E5", "City & people", "Spektrafilm for Capture One", cameraPacket.Camera);
         foreach (var extension in new[] { ".tif", ".png" })
         {
             var path = Path.Combine(folder, "metadata-output" + extension);
@@ -2082,7 +2094,7 @@ internal static partial class Program
                 && fields.Attributes().Single(attribute => attribute.Name.LocalName == "Headline").Value == metadata.Headline
                 && fields.Attributes().Single(attribute => attribute.Name.LocalName == "CreatorTool").Value == metadata.Software,
                 "Description, headline or software provenance changed");
-            var approvedKeywords = ExportKeywordSet.ReadNativeXmp(packet);
+            var approvedKeywords = NativeRecipeMetadata.Read(packet, includeKeywords: true, includeCamera: false).Keywords;
             Check(approvedKeywords.Flat.SequenceEqual(new[] { "street", "L\u00FCbecker" })
                 && approvedKeywords.Hierarchical.SequenceEqual(new[] { "People|street", "Places|L\u00FCbecker" }),
                 "Native keyword parsing changed approved flat and hierarchical subjects");
@@ -2095,6 +2107,13 @@ internal static partial class Program
             Check(properties[(exif, "DateTimeOriginal")] == "2025-03-14T13:27:06"
                 && properties[("http://ns.adobe.com/xap/1.0/", "Rating")] == "4"
                 && !properties.Keys.Any(key => key.LocalName.StartsWith("GPS", StringComparison.Ordinal)), "Capture date, rating or GPS policy changed");
+            Check(properties[(tiff, "Make")] == "Camera & Co" && properties[(tiff, "Model")] == "Model 35"
+                && properties[(exif, "ExposureTime")] == "1/400" && properties[(exif, "FNumber")] == "50/10"
+                && properties[(exif, "FocalLength")] == "183/10" && properties[(exif, "ExposureBiasValue")] == "-1/3"
+                && properties[("http://ns.adobe.com/exif/1.0/aux/", "Lens")] == "18.3mm"
+                && fields.Elements().Single(element => element.Name.LocalName == "ISOSpeedRatings").Value == "100"
+                && !packet.Contains("SerialNumber", StringComparison.Ordinal),
+                "Camera metadata did not round-trip its allowed scalar and ISO values");
             using var verification = File.OpenRead(path);
             var packetBytes = System.Text.Encoding.UTF8.GetBytes(packet);
             bool Verify() => extension == ".png" ? PngXmp.Contains(verification, packetBytes) : EncodedXmp.TiffContains(verification, packetBytes);

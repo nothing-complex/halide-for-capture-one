@@ -10,7 +10,7 @@ using System.Xml.Linq;
 
 internal sealed record ExportMetadata(string? Copyright, string? Creator, string? Title, DateTime? CaptureDate,
     int? Rating, IReadOnlyList<string> Keywords, IReadOnlyList<string>? HierarchicalKeywords = null,
-    string? Description = null, string? Headline = null, string? Software = null)
+    string? Description = null, string? Headline = null, string? Software = null, ExportCameraMetadata? Camera = null)
 {
     internal string CreateXmp(int width, int height)
     {
@@ -41,6 +41,7 @@ internal sealed record ExportMetadata(string? Copyright, string? Creator, string
             CaptureDate is { } date && date != DateTime.MinValue
                 ? new XAttribute(exif + "DateTimeOriginal", date.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture))
                 : null);
+        Camera?.WriteTo(data, rdf, tiff, exif);
         AddText(dc + "rights", Copyright);
         AddText(dc + "title", Title);
         AddText(dc + "description", Description);
@@ -87,9 +88,39 @@ internal sealed record ExportMetadata(string? Copyright, string? Creator, string
 internal sealed record ExportKeywordSet(IReadOnlyList<string> Flat, IReadOnlyList<string> Hierarchical)
 {
     internal static readonly ExportKeywordSet Empty = new(Array.Empty<string>(), Array.Empty<string>());
+}
 
-    // Extract only the recipe-approved keyword collections from the native packet.
-    internal static ExportKeywordSet ReadNativeXmp(string? packet)
+internal sealed record ExportCameraMetadata(string? Make, string? Model, string? Lens, string? ExposureTime,
+    string? Aperture, string? FocalLength, string? ExposureBias, IReadOnlyList<int> IsoRatings)
+{
+    internal static readonly XNamespace Auxiliary = "http://ns.adobe.com/exif/1.0/aux/";
+
+    internal void WriteTo(XElement data, XNamespace rdf, XNamespace tiff, XNamespace exif)
+    {
+        data.SetAttributeValue(tiff + "Make", Make);
+        data.SetAttributeValue(tiff + "Model", Model);
+        if (Lens is not null)
+        {
+            data.SetAttributeValue(XNamespace.Xmlns + "aux", Auxiliary);
+            data.SetAttributeValue(Auxiliary + "Lens", Lens);
+        }
+        data.SetAttributeValue(exif + "ExposureTime", ExposureTime);
+        data.SetAttributeValue(exif + "FNumber", Aperture);
+        data.SetAttributeValue(exif + "FocalLength", FocalLength);
+        data.SetAttributeValue(exif + "ExposureBiasValue", ExposureBias);
+        if (IsoRatings.Count != 0)
+            data.Add(new XElement(exif + "ISOSpeedRatings",
+                new XElement(rdf + "Seq", IsoRatings.Select(value => new XElement(rdf + "li", value)))));
+    }
+}
+
+internal sealed record NativeRecipeMetadata(ExportKeywordSet Keywords, ExportCameraMetadata? Camera)
+{
+    internal static readonly NativeRecipeMetadata Empty = new(ExportKeywordSet.Empty, null);
+
+    // Rebuild the approved fields from the native packet. Never carry through location,
+    // device identifiers, original geometry, or namespaces outside this allowlist.
+    internal static NativeRecipeMetadata Read(string? packet, bool includeKeywords, bool includeCamera)
     {
         if (string.IsNullOrWhiteSpace(packet)) return Empty;
         using var input = new StringReader(packet);
@@ -106,7 +137,37 @@ internal sealed record ExportKeywordSet(IReadOnlyList<string> Flat, IReadOnlyLis
         var descriptions = document.Descendants(rdf + "Description").ToArray();
         string[] Read(XName field) => descriptions.SelectMany(d => d.Elements(field)).Elements(rdf + "Bag")
             .Elements(rdf + "li").Where(value => !value.HasElements).Select(value => value.Value).ToArray();
-        return new(Read(dc + "subject"), Read(lightroom + "hierarchicalSubject"));
+        var keywords = includeKeywords
+            ? new ExportKeywordSet(Read(dc + "subject"), Read(lightroom + "hierarchicalSubject")) : ExportKeywordSet.Empty;
+        if (!includeCamera) return new(keywords, null);
+
+        XNamespace tiff = "http://ns.adobe.com/tiff/1.0/";
+        XNamespace exif = "http://ns.adobe.com/exif/1.0/";
+        XNamespace exifExtension = "http://cipa.jp/exif/1.0/";
+        string? Text(XName field) => descriptions.Select(description =>
+            description.Attribute(field)?.Value ?? description.Elements(field).FirstOrDefault(value => !value.HasElements)?.Value)
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+        string? Rational(XName field, bool positive = true)
+        {
+            var value = Text(field);
+            if (value is null) return null;
+            var parts = value.Split('/');
+            if (parts.Length != 2 || !long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var numerator)
+                || !long.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var denominator)
+                || denominator <= 0 || positive && numerator <= 0)
+                return null;
+            return FormattableString.Invariant($"{numerator}/{denominator}");
+        }
+
+        var ratings = descriptions.SelectMany(description => description.Elements(exif + "ISOSpeedRatings"))
+            .Elements(rdf + "Seq").Elements(rdf + "li")
+            .Select(value => int.TryParse(value.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var iso) ? iso : 0)
+            .Where(iso => iso > 0).ToArray();
+        var camera = new ExportCameraMetadata(Text(tiff + "Make"), Text(tiff + "Model"),
+            Text(ExportCameraMetadata.Auxiliary + "Lens") ?? Text(exifExtension + "LensModel"),
+            Rational(exif + "ExposureTime"), Rational(exif + "FNumber"), Rational(exif + "FocalLength"),
+            Rational(exif + "ExposureBiasValue", positive: false), ratings);
+        return new(keywords, camera);
     }
 }
 

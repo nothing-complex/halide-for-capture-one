@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
@@ -13,6 +14,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Xml.Linq;
 
 public static partial class StartupHook
 {
@@ -37,7 +39,8 @@ public static partial class StartupHook
         var oldStep = step.GetValue(document);
         var fields = new[] { "FileType", "TiffBits", "DestinationRootFolder", "DestinationCustomRootFolder", "DestinationSubFolder",
             "DestinationFilename", "FileOverwriteAction", "CropExportMethod", "WatermarkType", "SharpeningOutputControl",
-            "IncludeAnnotations", "IncludeOverlay", "IncludeGuides", "ColorProfilePath", "ScaleType", "ScaleUnit", "ScaleLongEdge" };
+            "IncludeAnnotations", "IncludeOverlay", "IncludeGuides", "ColorProfilePath", "ScaleType", "ScaleUnit", "ScaleLongEdge",
+            "MetadataIncludeCameraData" };
         var originalValues = additional.Prepend(first).Select(item => (Item: item, Fields: fields.Select(name => item.GetType().GetProperty(name, Flags)!)
             .ToDictionary(member => member.Name, member => (Property: member, Value: member.GetValue(item))))).ToArray();
         var selection = new FixtureSelection(panel);
@@ -176,11 +179,21 @@ public static partial class StartupHook
             var sourcePath = (string)Prop(target, "SourcePath")!;
             var firstTemplate = numberedStem;
             var currentName = Path.GetFileNameWithoutExtension(sourcePath);
+            var selected = hostProfile.GetMethod("ReadSelection", Flags)!.Invoke(null, new[] { window })!;
+            var variant = Prop(selected, "Variant")!;
+            var cameraMethod = variant.GetType().GetMethod("SerializeVariantInfoAsXmp", Flags)!;
+            var noKeywords = Enum.Parse(cameraMethod.GetParameters()[0].ParameterType, "None");
+            var cameraPacket = (string)cameraMethod.Invoke(variant,
+                new object[] { noKeywords, Array.Empty<string>(), false, false, false, true, false })!;
+            var expectedCamera = ReadCameraFields(XDocument.Parse(cameraPacket));
+            Check(expectedCamera["Model"] is not null && expectedCamera["ExposureTime"] is not null
+                && expectedCamera["FNumber"] is not null && expectedCamera["FocalLength"] is not null
+                && expectedCamera["ISOSpeedRatings"] is not null,
+                "the selected RAW supplies model, exposure, aperture, focal length and ISO in Capture One's native camera packet");
             string? recordedName = null;
             if (Enum.IsDefined(NativeNameTokenType(), "SourceFilename"))
             {
-                var selected = hostProfile.GetMethod("ReadSelection", Flags)!.Invoke(null, new[] { window })!;
-                var image = Prop(Prop(selected, "Variant")!, "CoreImage")!;
+                var image = Prop(variant, "CoreImage")!;
                 recordedName = Path.GetFileName(Prop(image, "SourceFilename") as string);
                 Check(!string.IsNullOrWhiteSpace(recordedName)
                     && !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileNameWithoutExtension(recordedName), currentName),
@@ -232,6 +245,21 @@ public static partial class StartupHook
                 .ToArray();
             Check(runtimeReads.SequenceEqual(new[] { (runtimeBytes, required.Count), (runtimeBytes, required.Count) }),
                 "both native commands hash each renderer asset once per approval and successfully render the approved film look");
+            var cameraMetadata = new List<object>();
+            foreach (var label in new[] { "film-smoke-confirmed", "film-smoke-previous" })
+            foreach (var file in native.Files)
+            {
+                var metadata = ReadEmbeddedXmp(Path.Combine(folder, label, file.Path));
+                var camera = ReadCameraFields(metadata);
+                var included = Path.GetDirectoryName(file.Path) == "first";
+                Check(included ? camera.OrderBy(field => field.Key).SequenceEqual(expectedCamera.OrderBy(field => field.Key))
+                    : camera.Values.All(value => value is null),
+                    $"{label}/{file.Path} honors the selected recipe's Camera Data toggle");
+                Check(!metadata.Descendants().Attributes().Any(field => field.Name.LocalName.Contains("GPS", StringComparison.Ordinal)
+                    || field.Name.LocalName.Contains("SerialNumber", StringComparison.Ordinal)),
+                    $"{label}/{file.Path} carries no GPS attributes or device serial numbers");
+                cameraMetadata.Add(new { label, file.Path, included, camera });
+            }
             var comparisons = native.Files.Select(file =>
             {
                 var baseline = ReadSamples(Path.Combine(folder, native.Label, file.Path));
@@ -244,7 +272,7 @@ public static partial class StartupHook
             }).ToArray();
             File.WriteAllText(Path.Combine(folder, "native-multi-recipe-smoke.json"), JsonSerializer.Serialize(new
             {
-                enabled, native, confirmed, previousSettings, comparisons, sourceReads, currentName, recordedName,
+                enabled, native, confirmed, previousSettings, comparisons, sourceReads, currentName, recordedName, cameraMetadata,
                 runtimeReads = runtimeReads.Select(read => new { read.Bytes, read.Files })
             }, new JsonSerializerOptions { WriteIndented = true }));
             File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} short native multi-recipe assertions");
@@ -294,6 +322,7 @@ public static partial class StartupHook
             {
                 Choose("ScaleType", "LongEdge");
                 Choose("ScaleUnit", "Pixel");
+                Set("MetadataIncludeCameraData", index == 0);
                 var edge = index == 0 ? SmokeExportLongEdge : 896;
                 Set("ScaleLongEdge", Convert.ChangeType(edge, set["ScaleLongEdge"].Property.PropertyType));
             }
@@ -834,6 +863,40 @@ public static partial class StartupHook
             try { using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read); return stream.Length > 4096; }
             catch (IOException) { return false; }
         }
+    }
+
+    private static XDocument ReadEmbeddedXmp(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        var start = bytes.AsSpan().IndexOf("<?xpacket begin="u8);
+        ReadOnlySpan<byte> marker = "<?xpacket end=\"w\"?>"u8;
+        var end = start >= 0 ? bytes.AsSpan(start).IndexOf(marker) : -1;
+        if (end < 0) throw new InvalidDataException("The Spektrafilm export has no complete XMP packet.");
+        return XDocument.Parse(Encoding.UTF8.GetString(bytes, start, end + marker.Length));
+    }
+
+    private static Dictionary<string, string?> ReadCameraFields(XDocument metadata)
+    {
+        XNamespace rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+        XNamespace tiff = "http://ns.adobe.com/tiff/1.0/";
+        XNamespace exif = "http://ns.adobe.com/exif/1.0/";
+        XNamespace auxiliary = "http://ns.adobe.com/exif/1.0/aux/";
+        var descriptions = metadata.Descendants(rdf + "Description").ToArray();
+        string? Scalar(XName name) => descriptions.Select(node => node.Attribute(name)?.Value ?? node.Element(name)?.Value)
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+        var iso = descriptions.SelectMany(node => node.Elements(exif + "ISOSpeedRatings")).Elements(rdf + "Seq")
+            .Elements(rdf + "li").Select(node => node.Value).ToArray();
+        return new()
+        {
+            ["Make"] = Scalar(tiff + "Make"),
+            ["Model"] = Scalar(tiff + "Model"),
+            ["Lens"] = Scalar(auxiliary + "Lens"),
+            ["ExposureTime"] = Scalar(exif + "ExposureTime"),
+            ["FNumber"] = Scalar(exif + "FNumber"),
+            ["FocalLength"] = Scalar(exif + "FocalLength"),
+            ["ExposureBiasValue"] = Scalar(exif + "ExposureBiasValue"),
+            ["ISOSpeedRatings"] = iso.Length != 0 ? string.Join(",", iso) : null,
+        };
     }
 
     private sealed record RecipeFile(string Path, int Width, int Height, string Icc);

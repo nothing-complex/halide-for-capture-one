@@ -425,23 +425,21 @@ internal static class HostImageSource
 
     private static ExportMetadata ReadRecipeMetadata(ICoreVariant variant, IDestinationProcessingSettings recipe)
     {
-        var keywordSet = ExportKeywordSet.Empty;
         var mode = recipe.MetadataIncludeKeywords;
-        if (mode is MetadataIncludeKeywordsMode.All or MetadataIncludeKeywordsMode.Whitelist)
+        var whitelist = Array.Empty<string>();
+        if (mode == MetadataIncludeKeywordsMode.Whitelist && recipe.MetadataSelectedLibrariesWhitelist is { Count: > 0 } libraries)
         {
-            var whitelist = Array.Empty<string>();
-            if (mode == MetadataIncludeKeywordsMode.Whitelist && recipe.MetadataSelectedLibrariesWhitelist is { Count: > 0 } libraries)
-            {
-                var manager = KeywordManagerProperty?.GetValue(null) as IKeywordLibraryManager
-                    ?? throw new InvalidOperationException("Capture One’s selected keyword libraries could not be read.");
-                whitelist = manager.GetKeywordsFromSharedLibraries(libraries.Select(item => item.UUID)).ToArray();
-            }
-            if (mode == MetadataIncludeKeywordsMode.All || whitelist.Length > 0)
-            {
-                var nativeKeywords = variant.SerializeVariantInfoAsXmp(mode, whitelist, false, false, false, false, false);
-                keywordSet = ExportKeywordSet.ReadNativeXmp(nativeKeywords);
-            }
+            var manager = KeywordManagerProperty?.GetValue(null) as IKeywordLibraryManager
+                ?? throw new InvalidOperationException("Capture One’s selected keyword libraries could not be read.");
+            whitelist = manager.GetKeywordsFromSharedLibraries(libraries.Select(item => item.UUID)).ToArray();
         }
+        var includeKeywords = mode == MetadataIncludeKeywordsMode.All || whitelist.Length > 0;
+        var includeCamera = recipe.MetadataIncludeCameraData;
+        var snapshot = includeKeywords || includeCamera
+            ? NativeRecipeMetadata.Read(variant.SerializeVariantInfoAsXmp(
+                includeKeywords ? mode : MetadataIncludeKeywordsMode.None, whitelist, false, false, false, includeCamera, false),
+                includeKeywords, includeCamera)
+            : NativeRecipeMetadata.Empty;
         var allOther = recipe.MetadataIncludeAllOther;
         var title = allOther ? variant.IptcStatusTitle : null;
         if (allOther && string.IsNullOrWhiteSpace(title)) title = variant.IptcHeadline;
@@ -449,12 +447,12 @@ internal static class HostImageSource
             recipe.MetadataIncludeCopyright ? variant.IptcCopyrightNotice : null,
             allOther ? variant.IptcCreator : null,
             title,
-            recipe.MetadataIncludeCameraData ? variant.CoreImage.DateTaken : null,
+            includeCamera ? variant.CoreImage.DateTaken : null,
             recipe.MetadataIncludeRating ? variant.Rating : null,
-            keywordSet.Flat, keywordSet.Hierarchical,
+            snapshot.Keywords.Flat, snapshot.Keywords.Hierarchical,
             Description: allOther ? variant.IptcDescription : null,
             Headline: allOther ? variant.IptcHeadline : null,
-            Software: StartupHook.ProductName);
+            Software: StartupHook.ProductName, Camera: snapshot.Camera);
     }
 
     private static HostProfile.Selection RequireSelection(object window, Guid variantId, bool forExport = false)
