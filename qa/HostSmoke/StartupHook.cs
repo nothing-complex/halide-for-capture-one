@@ -245,6 +245,11 @@ public static partial class StartupHook
                 return;
             }
             var catalogIsolation = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_CATALOG_ISOLATION");
+            if (catalogIsolation == "native-clipboard-model")
+            {
+                TestNativeAdjustmentClipboardModel(panelAssembly!, window);
+                return;
+            }
             if (catalogIsolation == "look-clipboard")
             {
                 await TestCrossCatalogLookClipboard(panel, store, catalog);

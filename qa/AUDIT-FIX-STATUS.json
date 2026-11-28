@@ -3593,7 +3593,8 @@
         "On the exact verified 16.4.6 host and Core assembly, use Capture One's affected-variant order and its synchronous native append contract for same-RAW siblings. Require the unchanged preexisting variant sequence, one new selected UUID per source, and a matching RAW for every result. A source without a saved look still occupies its slot. A count or identity mismatch, a nested command or an unverified build leaves ambiguous clones untouched.",
         "Pass 43 licensed lineage assertions at launch and 36 on reopen. Distinct native exposure markers independently identify two source-to-clone pairs. An equal-exposure group adds two distinct looks and one fresh default. A read-only SQLite and JSON check confirms all five pairs, 12 fixture variant UUIDs, 10 exact saved looks and source identities, and the donor hash. The runner's final clean close stalled after the restart assertions. A separate attempt stalled at the first close after 43 assertions, with an intact database and the same independently verified rows. Shelve another clean-close and relocation run. Pass 1,033 standalone state checks.",
         "Persist the explicitly copied Spektrafilm sections in one atomic per-user buffer outside catalog state. A rebuilt panel or a separate Capture One launch reads the same copy. Unchecked sections are absent from the serialized buffer and Apply intersects the recipient choices. Pass 40 checks across two licensed 16.4.6 catalog launches, plus 1,126 portable state checks. One or two approved destination variants change only their film section, native Undo restores the destination, and the source look, clipboard bytes and donor catalog verify.",
-        "Inspect the verified 16.4.6 native adjustment clipboard. Global Copy reads the native primary variant. Core Apply requires checked and active entries, while Copy and Apply first creates a temporary clipboard and applies its own checked selection through the progress and Undo route. The in-application commands are a separate integration surface from the tested Spektrafilm controls."
+        "Inspect the verified 16.4.6 native adjustment clipboard. Global Copy reads the native primary variant. Core Apply requires checked and active entries, while Copy and Apply first creates a temporary clipboard and applies its own checked selection through the progress and Undo route. The in-application commands are a separate integration surface from the tested Spektrafilm controls.",
+        "Demonstrate in the licensed 16.4.6 process that the native clipboard tree shows a key returned by its group builder and omits an equally active unfamiliar key. Supplying only the unfamiliar key as the include filter still gives no row. The isolated fixture uses an inert temporary list and leaves the in-application clipboard alone."
       ],
       "evidence_paths": [
         "NativePanel/SpektraFilmTool.cs",
@@ -3621,11 +3622,16 @@
         "NativePanel/LookClipboard.cs",
         ".test-results/host-cross-catalog-copy-20261128/host-smoke.log",
         ".test-results/cross-catalog-copy-state-20261128.log",
-        ".test-results/clipboard-host-shape-20261128"
+        ".test-results/clipboard-host-shape-20261128",
+        "qa/HostSmoke/NativeAdjustmentClipboardModel.cs",
+        ".test-results/host-native-clipboard-model-keys-20261128/host-smoke.log",
+        ".test-results/host-native-clipboard-model-keys-20261128/failed.txt",
+        ".test-results/host-native-clipboard-model-20261128/failed.txt"
       ],
       "remaining_work": [
         "Assess first-attach batch-history cost on slower storage and longer cross-catalog campaigns with independent workspaces. Group Undo uses Capture One’s current process history.",
-        "Verify a first-class Spektrafilm item in Capture One's adjustment clipboard, including unchecked and cancelled cases, native progress handling and one Undo. Qualify ordered same-RAW cloning on additional host builds. Capture One owns the transaction that publishes newly created variant IDs to its catalog. An abrupt termination before that transaction can leave a durable look whose clone never reached the catalog."
+        "Verify a first-class Spektrafilm item in Capture One's adjustment clipboard, including unchecked and cancelled cases, native progress handling and one Undo. Entry-list insertion alone is ruled out. The first tree fixture chose a Crop key that did not appear on this route. The second passed both visibility checks using a key from the real group list, then failed while trying an optional per-tree manual row because the row wrapper has multiple constructor overloads. Shelve another probe of this row until a supported tree insertion and an explicit native commit boundary are identified.",
+        "Qualify ordered same-RAW cloning on additional host builds. Capture One owns the transaction that publishes newly created variant IDs to its catalog. An abrupt termination before that transaction can leave a durable look whose clone never reached the catalog."
       ],
       "original_acceptance_tests": [
         "clone versus reset/new variant semantics, selection changes mid-operation, 1,000-image apply, differing enable flags, error/rollback, native copy excludes unchecked sections, undo consistency."

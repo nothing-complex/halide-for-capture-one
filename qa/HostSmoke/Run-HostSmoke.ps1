@@ -13,6 +13,7 @@ param(
     [ValidateRange(-6,6)][double] $LatestLocalLookExposure,
     [switch] $CatalogIsolation,
     [switch] $NativeLookClipboard,
+    [switch] $NativeAdjustmentClipboardModel,
     [switch] $ConcurrentCatalogs,
     [switch] $ViewerInactiveRetention,
     [switch] $SessionIsolation,
@@ -97,6 +98,13 @@ if ($NativeLookClipboard) {
     }
     $CatalogIsolation=$true
     $ShowTool=$true
+}
+if ($NativeAdjustmentClipboardModel) {
+    $allowed=@('NativeAdjustmentClipboardModel','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'The native clipboard model probe needs a disposable catalog and verified preferences backup.'
+    }
+    $SkipRestart=$true
 }
 if ($CalibratedViewerAnalysis) {
     $allowed=@('CalibratedViewerAnalysis','CalibrationChart','SourceCatalog','CaptureOnePath','HostCompatibilityFixtureDirectory','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
@@ -969,7 +977,7 @@ try {
     $env:SPEKTRAFILM_EXPECTED_CONTROL_INVENTORY=Join-Path $root 'qa\panel-controls.json'
     $env:SPEKTRAFILM_SHOW_TOOL=if($ShowTool){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_PROOF_TEST=if($NativeSettingsConfig -and !$CatalogIsolation -and !$ViewerLayouts -and !$DurableSliderEdits -and !$MetadataFixtureRoot -and !$ViewerChurn -and !$ConcurrentCatalogs){'1'}else{$null}
-    $env:SPEKTRAFILM_HOST_CATALOG_ISOLATION=if($NativeLookClipboard){'look-clipboard'}elseif($CatalogIsolation){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_CATALOG_ISOLATION=if($NativeLookClipboard){'look-clipboard'}elseif($NativeAdjustmentClipboardModel){'native-clipboard-model'}elseif($CatalogIsolation){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_LAYOUTS=if($ViewerLayouts){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_FLOATING_WORKSPACE=if($FloatingWorkspaceLayout){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH=if($NativeWorkspaceSwitch){'1'}else{$null}
