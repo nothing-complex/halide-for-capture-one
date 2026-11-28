@@ -2093,6 +2093,7 @@
       "status": "partial",
       "implemented": [
         "Suspend film painting while Capture One Recipe Proofing is enabled and explain how to resume. A proof-state change invalidates the real painter even when the film bitmap stays cached.",
+        "Pause Viewer render admission while native Recipe Proofing is active. Cancel in-flight Viewer work, retain settled buffers, and defer film changes until proofing is disabled. The licensed 16.4.6.2414 fixture passed 55 Viewer checks on launch and 55 after restart, verified the original catalog, and produced no image exports. It compared the live draw layer, confirmed reuse of the same bitmap when unchanged, confirmed that the renderer receipt stayed unchanged during a proofed edit, and confirmed that the film updated with the same developed source on exit.",
         "The exact Windows 16.4.6 host passed 201 assertions including inspection of the WPF drawing before, during and after native proofing. The opt-in fixture verifies backups and removes only its disposable recent catalog entry. The remaining two preference changes were Capture One's run counters.",
         "The support report identifies the published sRGB bitmap encoding, current native Recipe Proofing status and optional SHA-256 of the Windows ICC associated with the host window. The exact host passed 344 and 348 checks across first launch and restart. On the single available display, the report matched a separate GDI probe of the associated standard sRGB profile.",
         "An offscreen WPF DrawImage fixture compares 18 patches with no ICC tag, an attached alternate ICC and an explicit color conversion. The tag alone leaves all drawn codes unchanged with both bundled alternate profiles. The explicit ProPhoto and Linear Rec.2020 transforms change 16 patches each. Independent LittleCMS comparison agrees to one code for ProPhoto and shows two out-of-gamut red differences of 18 and 3 codes for Linear Rec.2020.",
@@ -2100,6 +2101,9 @@
       ],
       "evidence_paths": [
         "NativePanel/ViewerPreview.cs",
+        "NativePanel/SpatialPreview.cs",
+        "qa/HostSmoke/NativeViewerTools.cs",
+        ".test-results/host-proofing-pause-20261128/host-smoke.log",
         "NativePanel/DisplayProfileDiagnostic.cs",
         "qa/HostSmoke/Run-HostSmoke.ps1",
         "tests/ViewerContracts/DisplayProfilePatches.cs",

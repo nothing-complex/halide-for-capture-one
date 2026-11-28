@@ -1080,7 +1080,7 @@ public static partial class StartupHook
             "the actual stock pickers search their displayed names");
     }
 
-    static async Task TestProofing(object panel, object spatial)
+    static async Task TestProofing(object panel, object spatial, bool editWhileProofing = false)
     {
         if (!File.Exists(Path.Combine(folder, "Capture One user.config.before-proofing")))
             throw new InvalidOperationException("A verified Capture One preferences backup is required for the proofing fixture.");
@@ -1127,11 +1127,48 @@ public static partial class StartupHook
                 "native recipe proofing hides the Spektrafilm layer and explains the suspended Viewer");
             proofing.SetValue(settings, false);
             await WaitUntil(() => Prop(viewer, "HasPainted") is true && ImageLayers(painter)
-                    .Any(image => ReferenceEquals(image, Field(spatial, "viewerFrame"))),
-                "leaving native recipe proofing restores the current film overlay");
+                    .Any(image => ReferenceEquals(image, bitmap)),
+                "leaving native recipe proofing without edits repaints the same cached film bitmap");
+            if (editWhileProofing)
+                await CheckEditWhileProofing(bitmap);
         }
         finally { proofing.SetValue(settings, original); }
         Check(Equals(proofing.GetValue(settings), original), "native proofing preference restored after the disposable test");
+
+        async Task CheckEditWhileProofing(object? bitmap)
+        {
+            var exposure = Field(panel, "exposure")!;
+            var sliderValue = exposure.GetType().GetProperty("Value", Flags)!;
+            var before = (double)sliderValue.GetValue(exposure)!;
+            var edited = before > 0 ? before - .5 : before + .5;
+            var session = ViewerRenderState(spatial)!;
+            var source = Prop(session, "Source");
+            var renderer = Prop(session, "Renderer")!;
+            var receipt = Prop(renderer, "LastRender");
+            try
+            {
+                proofing.SetValue(settings, true);
+                await WaitUntil(() => Prop(viewer, "IsPausedForRecipeProofing") is true,
+                    "the Viewer pauses before accepting edits under Recipe Proofing");
+                sliderValue.SetValue(exposure, edited);
+                await Task.Delay(650);
+                Check(Field(spatial, "queued") is true && Field(spatial, "frameCurrent") is false
+                    && Prop(session, "Pending") is null && Prop(session, "PendingDraft") is null
+                    && ReferenceEquals(bitmap, Field(spatial, "viewerFrame")) && ReferenceEquals(source, Prop(session, "Source"))
+                    && ReferenceEquals(renderer, Prop(session, "Renderer")) && Equals(receipt, Prop(renderer, "LastRender")),
+                    "film edits under native proofing queue without redeveloping the source or rendering a new film frame");
+                proofing.SetValue(settings, false);
+                await WaitUntil(() => Prop(viewer, "HasPainted") is true && Field(spatial, "frameCurrent") is true
+                        && !ReferenceEquals(bitmap, Field(spatial, "viewerFrame")) && !Equals(receipt, Prop(renderer, "LastRender")),
+                    "leaving proofing renders and displays the deferred film edit");
+                Check(ReferenceEquals(source, Prop(session, "Source")), "the deferred film-only edit reuses the native developed source");
+            }
+            finally
+            {
+                proofing.SetValue(settings, false);
+                sliderValue.SetValue(exposure, before);
+            }
+        }
     }
 
     static System.Collections.Generic.IEnumerable<ImageSource> ImageLayers(Visual visual)

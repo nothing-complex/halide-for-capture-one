@@ -570,9 +570,10 @@ Evidence is under `.test-results/host-workspace-selection-20261120` and `.test-r
 
 - [x] Suppress the film drawing while native Recipe Proofing is active. Returning to the regular Viewer repaints the same film bitmap and retains the edit.
 - [x] Verify the exact WPF drawing in 201 licensed-host assertions. The opt-in fixture backs up native preferences and removes its exact recent catalog entry. The final profile comparison retained the two Capture One run counters that advanced during launch.
+- [x] Pause Viewer source development, film rendering and draft preparation during native Recipe Proofing. Keep the settled buffers and defer film edits until proofing ends. The licensed 16.4.6.2414 Viewer fixture passed 55 checks on first launch and 55 after restart. Unchanged looks repainted the same bitmap, edits made during proofing updated once regular viewing resumed, and film-only edits reused the developed source. The donor catalog verified and the run created no image exports.
 - [ ] Verify color-managed paint, separate recipe profiles, wide-gamut displays, custom proof and HDR against independent numerical patches.
 
-Evidence is under `.test-results/host-recipe-proofing-final-20261120`.
+Evidence is under `.test-results/host-proofing-pause-20261128` and `.test-results/host-recipe-proofing-final-20261120`.
 
 ## Physical blur baseline
 

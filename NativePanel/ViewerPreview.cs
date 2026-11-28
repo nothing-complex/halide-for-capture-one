@@ -24,7 +24,7 @@ internal sealed class ViewerPreview : IDisposable
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const string InactiveDocument = "Activate the selected catalog to resume the Spektrafilm preview.";
     private const string WaitingForGeometry = "Waiting for a visible image in the main Viewer.";
-    private const string RecipeProofing = "Turn off Capture One Recipe Proofing to show the Spektrafilm Viewer.";
+    private const string RecipeProofing = "Capture One is proofing the source image. Turn off Recipe Proofing to resume Spektrafilm.";
     private const string BeforeAfterUnavailable = "Switch to the Split View Slider or exit Before/After to see the live preview.";
     private static readonly FieldInfo? ComparisonView = typeof(CompareCapableVariantGridItem).GetField("CompareView", Instance);
     private static readonly PropertyInfo? ComparisonMode = typeof(CompareCapableVariantGridItem).GetProperty("CompareMode", Instance);
@@ -42,6 +42,7 @@ internal sealed class ViewerPreview : IDisposable
 
     internal ViewerPreview(object window) => this.window = window;
     internal string? UnavailableReason { get; private set; }
+    internal bool IsPausedForRecipeProofing => UnavailableReason == RecipeProofing;
     internal bool HasPainted => UnavailableReason is null && attachment is { HasDrawn: true } current
         && ReferenceEquals(current.PaintedBitmap, current.Bitmap) && Availability(current) is null;
     internal event Action? StatusChanged;
@@ -207,6 +208,20 @@ internal sealed class ViewerPreview : IDisposable
                 StartupHook.Log(ErrorMessage(error));
             return Unavailable(reason);
         }
+    }
+
+    internal bool PauseForRecipeProofing()
+    {
+        if (!ApplicationSettings.Default.IsProofingRecipeSettings)
+            return false;
+        ClearRegion();
+        DiscardUnpaintedFrame();
+        if (!IsPausedForRecipeProofing)
+        {
+            SetStatus(RecipeProofing);
+            if (attachment is { } current) Invalidate(current.View);
+        }
+        return true;
     }
 
     internal void Suspend(string reason = InactiveDocument)

@@ -143,7 +143,7 @@ public static partial class StartupHook
                 .Count(layer => layer.GetType().Name == "NativeViewerFilmLayer") == 1,
                 "reattachment leaves exactly one native film layer");
             await TestViewerHistogram(hook, spatial, phase == "restart");
-            await TestProofing(panel, spatial);
+            await TestProofing(panel, spatial, editWhileProofing: true);
             File.WriteAllText(Path.Combine(folder, phase + "-native-viewer-layers.json"),
                 JsonSerializer.Serialize(modes, new JsonSerializerOptions { WriteIndented = true }));
             File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native Viewer tool assertions");

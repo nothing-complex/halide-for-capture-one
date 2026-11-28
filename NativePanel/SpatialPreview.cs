@@ -2076,7 +2076,8 @@ internal sealed partial class SpatialPreview : IDisposable
         }
         if (OutputRenderActive || !renderSession.PreviewWorkersExited.IsCompletedSuccessfully)
             return;
-        if ((!queued || selectionUnavailable || originalUnavailable || renderSession.Pending is not null && !WantsDragPreview)
+        if ((!queued || selectionUnavailable || originalUnavailable || viewer.IsPausedForRecipeProofing
+                || renderSession.Pending is not null && !WantsDragPreview)
             && Environment.TickCount64 < nextViewerCheck)
             return;
         nextViewerCheck = Environment.TickCount64 + 350;
@@ -2136,6 +2137,19 @@ internal sealed partial class SpatialPreview : IDisposable
         {
             originalUnavailable = false;
             RequestRefresh();
+        }
+        if (viewer.PauseForRecipeProofing())
+        {
+            if (renderSession.Pending is { IsCancellationRequested: false } pending)
+            {
+                // Preserve the queued revision and reject even a late completion.
+                inputRevision++;
+                queued = true;
+                pending.Cancel();
+            }
+            renderSession.PendingDraft?.Cancel();
+            UpdateViewerStatus();
+            return;
         }
         var selectedSpace = (OpticalInput)inputSpace.SelectedItem;
         var space = selectedSpace.Space;
