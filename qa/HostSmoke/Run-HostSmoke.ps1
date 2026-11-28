@@ -114,7 +114,7 @@ if ($CalibratedViewerAnalysis) {
     }
 }
 if ($NativeViewerTools) {
-    $allowed=@('NativeViewerTools','SourceCatalog','CaptureOnePath','HostCompatibilityFixtureDirectory','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    $allowed=@('NativeViewerTools','SourceCatalog','CaptureOnePath','HostCompatibilityFixtureDirectory','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','SkipRestart')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
         throw 'The native Viewer tools fixture requires an isolated catalog and a verified preferences backup.'
     }

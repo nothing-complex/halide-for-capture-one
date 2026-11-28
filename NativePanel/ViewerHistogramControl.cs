@@ -18,7 +18,7 @@ internal sealed class ViewerHistogramControl : IDisposable
     private BitmapSource? frame;
     private bool source;
     private CancellationTokenSource? cancellation;
-    private Task scan = Task.CompletedTask;
+    private bool scanPending;
     private bool disposed;
 
     internal ViewerHistogramControl()
@@ -72,6 +72,7 @@ internal sealed class ViewerHistogramControl : IDisposable
     private void Refresh()
     {
         cancellation?.Cancel();
+        scanPending = false;
         graph.Show(null);
         ClippingChanged?.Invoke(null, null);
         var inspecting = !disposed && Section.IsVisible && Section.IsExpanded;
@@ -79,40 +80,45 @@ internal sealed class ViewerHistogramControl : IDisposable
         SetSample(null);
         if (!inspecting)
             return;
-        if (frame is not { } image)
+        if (frame is null)
         {
             detail.Text = "Waiting for a settled Viewer frame.";
             return;
         }
         detail.Text = "Reading Viewer pixels…";
-        var work = new CancellationTokenSource();
-        cancellation = work;
-        scan = ScanAsync(scan, image, source, markHighlights.IsChecked == true, work);
+        scanPending = true;
+        if (cancellation is null)
+            _ = ScanLatestAsync();
     }
 
-    private async Task ScanAsync(Task previous, BitmapSource image, bool showSource, bool showClipping, CancellationTokenSource work)
+    private async Task ScanLatestAsync()
     {
-        try
+        // Keep only the current scan and the latest frame. A queued replacement
+        // can be superseded without creating a task that owns its bitmap.
+        while (scanPending && frame is { } image)
         {
-            await previous;
-            var bins = await Task.Run(() => ViewerHistogram.Read(image, work.Token, showClipping), work.Token);
-            work.Token.ThrowIfCancellationRequested();
-            graph.Show(bins);
-            var frameName = showSource ? "sRGB source" : "sRGB film preview";
-            detail.Text = $"{frameName} · {bins.HighlightCount:N0} pixels with a channel at 255";
-            if (bins.HighlightMask is { } mask)
-                ClippingChanged?.Invoke(image, mask);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception error)
-        {
-            if (!work.IsCancellationRequested) detail.Text = "The current Viewer histogram is unavailable.";
-            StartupHook.Log("Viewer histogram: " + error.GetBaseException().Message);
-        }
-        finally
-        {
-            if (ReferenceEquals(cancellation, work)) cancellation = null;
-            work.Dispose();
+            scanPending = false;
+            var showSource = source;
+            var showClipping = markHighlights.IsChecked == true;
+            using var work = new CancellationTokenSource();
+            cancellation = work;
+            try
+            {
+                var bins = await Task.Run(() => ViewerHistogram.Read(image, work.Token, showClipping), work.Token);
+                work.Token.ThrowIfCancellationRequested();
+                graph.Show(bins);
+                var frameName = showSource ? "sRGB source" : "sRGB film preview";
+                detail.Text = $"{frameName} · {bins.HighlightCount:N0} pixels with a channel at 255";
+                if (bins.HighlightMask is { } mask)
+                    ClippingChanged?.Invoke(image, mask);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception error)
+            {
+                if (!work.IsCancellationRequested) detail.Text = "The current Viewer histogram is unavailable.";
+                StartupHook.Log("Viewer histogram: " + error.GetBaseException().Message);
+            }
+            finally { cancellation = null; }
         }
     }
 
@@ -124,6 +130,7 @@ internal sealed class ViewerHistogramControl : IDisposable
         Section.IsVisibleChanged -= OnVisibility;
         markHighlights.Checked -= OnExpansion;
         markHighlights.Unchecked -= OnExpansion;
+        scanPending = false;
         cancellation?.Cancel();
         frame = null;
         graph.Show(null);

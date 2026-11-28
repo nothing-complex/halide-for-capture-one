@@ -977,6 +977,21 @@ public static partial class StartupHook
             Check(((int[])Prop(film, "Red")!).Sum() == pixels && ((int[])Prop(film, "Green")!).Sum() == pixels
                 && ((int[])Prop(film, "Blue")!).Sum() == pixels, "real film histogram channel counts match the view dimensions");
 
+            if (!restart)
+            {
+                var superseded = QueueHistogramFrames(histogram, displayed);
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+                var retained = superseded.Count(reference => reference.TryGetTarget(out _));
+                Check(Field(histogram, "cancellation") is not null && retained <= 1,
+                    $"the running histogram keeps at most one of {superseded.Length} superseded bitmaps alive ({retained} retained)");
+                var latest = await WaitForHistogram();
+                Check(ReferenceEquals(Field(histogram, "frame"), displayed)
+                    && ((int[])Prop(latest, "Red")!).SequenceEqual((int[])Prop(film, "Red")!),
+                    "only the latest settled film frame publishes its exact histogram after a burst");
+                File.WriteAllText(Path.Combine(folder, "viewer-histogram-residency.json"),
+                    JsonSerializer.Serialize(new { Superseded = superseded.Length, Retained = retained, Width = 1024, Height = 768 }));
+            }
+
             marking.IsChecked = true;
             film = await WaitForHistogram();
             var mask = (BitmapSource)Prop(film, "HighlightMask")!;
@@ -1071,6 +1086,25 @@ public static partial class StartupHook
             marking.IsChecked = false;
             comparison.IsChecked = priorComparison;
             select.Invoke(null, new[] { palette, priorTab });
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference<BitmapSource>[] QueueHistogramFrames(object histogram, BitmapSource final)
+        {
+            const int width = 1024, height = 768;
+            var pixels = new byte[width * height * 4];
+            Array.Fill(pixels, (byte)255);
+            var references = new WeakReference<BitmapSource>[12];
+            var setFrame = histogram.GetType().GetMethod("SetFrame", Flags)!;
+            for (var index = 0; index < references.Length; index++)
+            {
+                var frame = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4);
+                frame.Freeze();
+                references[index] = new WeakReference<BitmapSource>(frame);
+                setFrame.Invoke(histogram, new object[] { frame, false });
+            }
+            setFrame.Invoke(histogram, new object[] { final, false });
+            return references;
         }
     }
 
