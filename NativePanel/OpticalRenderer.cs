@@ -298,6 +298,8 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
                 }
                 if (code == RendererProtocol.DeviceLost)
                     throw new RendererDeviceLostException(message);
+                if (RendererProtocol.IsRenderMemoryRefusal(message))
+                    throw new InsufficientMemoryException(message);
                 throw new InvalidOperationException(message);
             }
             var expectedSize = region is { } bounds ? checked(bounds.Width * bounds.Height * 4)

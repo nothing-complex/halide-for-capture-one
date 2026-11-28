@@ -261,6 +261,11 @@ internal static partial class Program
                 Check(trace.Count(l => l.Contains("HELLO")) == 1, "valid error keeps synchronized worker");
                 Check(trace.Count(l => l.Contains("FRAME ")) == 2, "valid error invalidates remembered source");
             }
+            {
+                Setup(scratch, "gpu-budget-refusal");
+                using var renderer = new OpticalRenderer(nativePreview: true);
+                await Throws<InsufficientMemoryException>(() => renderer.RenderAsync(1, 1, Pixels(1), [], default));
+            }
             foreach (var scenario in new[] { "hang", "hang-upload", "hang-reply" })
             {
                 var root = Setup(scratch, scenario);
@@ -1258,6 +1263,7 @@ internal static partial class Program
                 case "truncated": Reply(output, 0, [], pixels.Length, request); return;
                 case "truncated-header": Reply(output, 0, [], pixels.Length); return;
                 case "valid-error": Reply(output, 1, "Invalid stock"u8.ToArray(), request: request); break;
+                case "gpu-budget-refusal": Reply(output, 1, "Unable to allocate Vulkan buffer: VK_ERROR_OUT_OF_DEVICE_MEMORY"u8.ToArray(), request: request); break;
                 default: Reply(output, 0, verb.EndsWith('8') ? pixels[..(pixels.Length / 4)] : pixels, request: request); break;
             }
         }

@@ -794,6 +794,17 @@ internal static partial class Program
         quality.Reset();
         Check(!quality.Update(null, 1, null, 13000, firstFrame: true) && quality.LongEdge == 1600,
             "an unmeasurable cold Viewer holds the existing fallback");
+        quality.Update(4000, 1, null, 14000, firstFrame: true);
+        Check(quality.ReduceAfterMemoryRefusal() && quality.LongEdge == 2560 && quality.ReducedForMemory,
+            "a memory refusal requests a smaller automatic tier");
+        Check(!quality.ReduceAfterMemoryRefusal() && !quality.Update(4000, 1, null, 15000) && quality.LongEdge == 2560,
+            "a second refusal and sustained zoom demand cannot repeat the larger allocation");
+        quality.Reset();
+        Check(!quality.ReducedForMemory && quality.Update(4000, 1, null, 16000, firstFrame: true) && quality.LongEdge == 4096,
+            "a new automatic preview may readmit the original tier");
+        quality.Update(400, 1, null, 17000, firstFrame: true);
+        Check(!quality.ReduceAfterMemoryRefusal() && quality.LongEdge == 720,
+            "a refusal at the minimum tier can report failure immediately");
 
         var points = new[] { new PointF(5, 9), new PointF(1005, 9), new PointF(1005, 759), new PointF(5, 759) };
         var panned = points.Select(point => new PointF(point.X - 400, point.Y + 20)).ToArray();

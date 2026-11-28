@@ -187,6 +187,7 @@ internal sealed partial class SpatialPreview : IDisposable
         {
             if (!enabled || disposed || failedRevision is null) return;
             rendererRetry.Reset();
+            ResetViewportQuality();
             failedRevision = null;
             RequestRefresh();
         };
@@ -2346,14 +2347,23 @@ internal sealed partial class SpatialPreview : IDisposable
                 input.BitDepth, publishedSource.Source.SourceFormat, publishedSource.Source.HostVersion,
                 publishedSource.Source.HostAssemblySha256, selectedSpace.Id, encoding.Id, strength > 0,
                 nativeDevelopmentMs, filmRenderMs, bitmapMs, renderReceipt);
-            PublishFrame(selectedVariant, output, ViewerFrameStage.Settled,
-                comparing ? "Source preview" : automatic ? "Auto Viewer" : "Live Viewer", timing, refreshPresentation: cropReused);
+            var detail = comparing ? "Source preview" : !automatic ? "Live Viewer"
+                : viewportQuality.ReducedForMemory ? "Auto Viewer (memory limit)" : "Auto Viewer";
+            PublishFrame(selectedVariant, output, ViewerFrameStage.Settled, detail, timing, refreshPresentation: cropReused);
             offered = true;
         }
         catch (OperationCanceledException)
         {
             if (!job.IsCancellationRequested)
                 queued = true;
+        }
+        catch (InsufficientMemoryException) when (automatic && settingsVersion == inputRevision
+            && !job.IsCancellationRequested && viewportQuality.ReduceAfterMemoryRefusal())
+        {
+            renderSession.ReleaseRenderer();
+            queued = true;
+            status.Text = "Retrying Auto Viewer at a lower resolution…";
+            StartupHook.Log("viewer.memory-fallback.v1", new { From = size, To = viewportQuality.SizeId });
         }
         catch (Exception error) when (settingsVersion == inputRevision && !job.IsCancellationRequested
             && (error is RendererConnectionInterruptedException or RendererDeadlineException or RendererDeviceLostException

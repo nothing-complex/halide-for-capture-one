@@ -7,16 +7,32 @@ internal sealed class ViewportQuality
     private const int Initial = 3;
     private int current = Initial;
     private int candidate = Initial;
+    private int memoryCeiling = Edges.Length - 1;
     private long candidateSince;
     internal int LongEdge => Edges[current];
     internal string SizeId { get; private set; } = Edges[Initial].ToString(CultureInfo.InvariantCulture);
+    internal bool ReducedForMemory => memoryCeiling < Edges.Length - 1;
 
-    internal void Reset() => Commit(Initial);
+    internal void Reset()
+    {
+        memoryCeiling = Edges.Length - 1;
+        Commit(Initial);
+    }
+
+    // Try once per photo or explicit retry. Remember the lower ceiling so
+    // automatic zoom and DPI updates cannot request the refused size again.
+    internal bool ReduceAfterMemoryRefusal()
+    {
+        if (current == 0 || ReducedForMemory)
+            return false;
+        memoryCeiling = Math.Max(0, current - 2);
+        return Commit(memoryCeiling);
+    }
 
     internal bool Update(double? projectedLongEdge, double shortToLongRatio, long? budget, long now, bool firstFrame = false)
     {
         var ratio = double.IsFinite(shortToLongRatio) ? Math.Clamp(shortToLongRatio, .01, 1) : 1;
-        var affordable = Edges.Length - 1;
+        var affordable = memoryCeiling;
         while (affordable > 0 && budget is { } available && Estimate(Edges[affordable], ratio) > available)
             affordable--;
         if (!firstFrame && current > affordable)

@@ -235,6 +235,76 @@ public static partial class StartupHook
             }
         }
 
+        async Task TestAutoMemoryRefusal()
+        {
+            await RenderLayout(1, 0);
+            var quality = (ComboBox)Field(spatial, "previewSize")!;
+            var priorQuality = quality.SelectedItem;
+            var draft = (ComboBox)Field(spatial, "dragPreviewSize")!;
+            var priorDraft = draft.SelectedItem;
+            var session = Field(spatial, "renderSession")!;
+            var viewport = Field(spatial, "viewportQuality")!;
+            var status = (TextBlock)Field(spatial, "status")!;
+            var retry = (Button)Field(spatial, "retryViewer")!;
+            var memoryType = spatial.GetType().Assembly.GetType("RenderMemoryBudget", throwOnError: true)!;
+            var memory = memoryType.GetProperty("SystemMemory", Flags)!.GetValue(null)!;
+            var available = memoryType.GetFields(Flags).Single(field => field.FieldType == typeof(Func<long?>));
+            var priorMemory = available.GetValue(memory);
+            var dispatcher = quality.Dispatcher;
+            object Quality(string id) => quality.Items.Cast<object>().Single(item => Equals(Prop(item, "Id"), id));
+            try
+            {
+                // Memory drops after the UI sizes the frame. The normal reserve
+                // sees the smaller budget on the native and worker threads.
+                available.SetValue(memory, (Func<long?>)(() => dispatcher.CheckAccess()
+                    ? 16L * 1024 * 1024 * 1024 : 800L * 1024 * 1024));
+                draft.SelectedItem = draft.Items.Cast<object>().Single(item => Equals(Prop(item, "LongEdge"), 0));
+                Call(session, "ReleaseRenderer", false);
+                quality.SelectedItem = Quality("auto");
+                Call(viewport, "Update", 4000d, 2d / 3d, null, Environment.TickCount64, true);
+                spatial.GetType().GetField("viewportSeedPending", Flags)!.SetValue(spatial, false);
+                await WaitFor(() => Field(spatial, "frameCurrent") is true && Prop(viewer, "HasPainted") is true
+                    && Prop(viewport, "ReducedForMemory") is true && status.Text.Contains("memory limit", StringComparison.Ordinal),
+                    "Auto did not recover from the scoped render budget.");
+                var frame = (BitmapSource)Field(spatial, "viewerFrame")!;
+                var fallback = File.ReadLines(Path.Combine(folder, "panel.log"))
+                    .Where(line => line.Contains("viewer.memory-fallback.v1", StringComparison.Ordinal)).ToArray();
+                using var record = JsonDocument.Parse(fallback.Single());
+                var details = record.RootElement.GetProperty("Details");
+                Check(details.GetProperty("From").GetString() == "4096" && details.GetProperty("To").GetString() == "2560"
+                    && Math.Max(frame.PixelWidth, frame.PixelHeight) <= 2560 && Equals(Prop(quality.SelectedItem, "Id"), "auto"),
+                    "Auto retries exactly once at a lower tier and paints the look with Auto still selected");
+
+                quality.SelectedItem = Quality("4096");
+                await WaitFor(() => retry.Visibility == Visibility.Visible
+                    && status.Text.Contains("system memory for this frame", StringComparison.Ordinal),
+                    "Manual quality did not report the scoped render budget refusal.");
+                Check(Equals(Prop(quality.SelectedItem, "Id"), "4096") && Field(spatial, "frameCurrent") is false
+                    && File.ReadLines(Path.Combine(folder, "panel.log"))
+                        .Count(line => line.Contains("viewer.memory-fallback.v1", StringComparison.Ordinal)) == 1,
+                    "manual 4096 stays selected and reports memory pressure without falling back");
+            }
+            finally
+            {
+                available.SetValue(memory, priorMemory);
+                Call(session, "ReleaseRenderer", false);
+                draft.SelectedItem = priorDraft;
+                quality.SelectedItem = priorQuality;
+                Call(spatial, "RequestRefresh");
+            }
+
+            async Task WaitFor(Func<bool> condition, string message)
+            {
+                var started = Stopwatch.GetTimestamp();
+                while (!condition())
+                {
+                    if (Stopwatch.GetElapsedTime(started) > TimeSpan.FromSeconds(20))
+                        throw new TimeoutException(message + " " + status.Text);
+                    await Task.Delay(50);
+                }
+            }
+        }
+
         try
         {
             onlyPrimary.SetValue(settings, false);
@@ -248,6 +318,7 @@ public static partial class StartupHook
             await RenderLayout(1, 0);
             await TestNativeComparison();
             await TestSplitComparison();
+            await TestAutoMemoryRefusal();
         }
         finally
         {
