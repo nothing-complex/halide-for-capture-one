@@ -60,31 +60,12 @@ internal sealed class SpatialPreview : IDisposable
     private Func<bool> showExportFailureNotice = ShowNativeExportFailureNotice;
     private readonly ViewportQuality viewportQuality = new();
     private readonly ViewerHistogramControl histogram = new();
-    private OpticalRenderer? renderer;
-    private CancellationTokenSource? pending;
-    private CancellationTokenSource? pendingDraft;
-    private OpticalRenderer? draftRenderer;
-    private readonly ViewerDraftPyramid draftPyramid = new();
-    private (string[] Arguments, byte[] Pixels, bool Packed)? draftResult;
-    private IDisposable? draftResultLease;
-    private bool draftWarmupAttempted;
-    private bool warmingDraft;
-    private int lastDraftRevision = -1;
+    private readonly ViewerRenderSession<OpticalRenderer> renderSession = new(() => new OpticalRenderer(nativePreview: true));
     private bool dragging;
     private int dragGesture;
     private long lastDragChange;
-    private HostImageSource.Frame? source;
-    private HostImageSource.PreviewCropIdentity? sourceCropIdentity;
     private NativeImageRevision? failedRevision;
     private readonly PreviewRendererRetry<(Guid Variant, int Generation, NativeImageRevision Source)> rendererRetry = new();
-    private byte[]? renderedPixels;
-    private IDisposable? renderedPixelsLease;
-    private string[]? renderedArguments;
-    private BitmapSource? sourceDisplay;
-    private IDisposable? sourceDisplayLease;
-    private BitmapSource? renderedDisplay;
-    private IDisposable? renderedDisplayLease;
-    private double renderedStrength;
     private PreviewInputSpace? failedSpace;
     private readonly ComboBox inputSpace = new()
     {
@@ -134,14 +115,12 @@ internal sealed class SpatialPreview : IDisposable
     private long nextViewerCheck;
     private bool viewportSeedPending = true;
     private int inputRevision;
-    private string? sourceSize;
     private string? failedSize;
     private bool frameCurrent;
     private bool saveInProgress;
     private ExportOperation? exportWork;
     private bool exportWasActive;
     private bool lutRenderActive;
-    private Task previewWorkersExited = Task.CompletedTask;
     private readonly CancellationTokenSource lifetime = new();
     private readonly TextBlock exportStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button cancelExport = new() { Content = "Cancel export", Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left };
@@ -152,7 +131,6 @@ internal sealed class SpatialPreview : IDisposable
     private ExportReceipt? interruptedExport;
     private ExportBatchPlan? interruptedBatch;
     private bool disposed;
-    private bool renderingFinal;
     private bool selectionUnavailable;
     private bool originalUnavailable;
     private string? previewDetail;
@@ -254,11 +232,11 @@ internal sealed class SpatialPreview : IDisposable
         }
         RefreshOpticalAvailability();
     }
-    internal string? VerifiedRendererAssets => renderer?.AssetContract ?? draftRenderer?.AssetContract;
+    internal string? VerifiedRendererAssets => renderSession.Renderer?.AssetContract ?? renderSession.DraftRenderer?.AssetContract;
 
     internal ViewerHealth Health => !enabled ? ViewerHealth.Disabled
         : failedRevision is not null ? ViewerHealth.ProcessingError
-        : pending is not null || pendingDraft is not null ? ViewerHealth.Rendering
+        : renderSession.Pending is not null || renderSession.PendingDraft is not null ? ViewerHealth.Rendering
         : viewer.HasPainted ? ViewerHealth.Visible : ViewerHealth.WaitingForImage;
 
     internal event Action? SettingsChanged;
@@ -537,7 +515,7 @@ internal sealed class SpatialPreview : IDisposable
         {
             if (DragLongEdge == 0)
                 EndSliderDrag();
-            ResetDraft(keepRenderer: DragLongEdge > 0, keepSourceLevels: DragLongEdge > 0);
+            renderSession.ResetDraft(keepRenderer: DragLongEdge > 0, keepSourceLevels: DragLongEdge > 0);
             OnPreferencesChanged();
         };
         panel.Children.Add(resolutions);
@@ -622,10 +600,10 @@ internal sealed class SpatialPreview : IDisposable
         selectionUnavailable = false;
         retryViewer.Visibility = Visibility.Collapsed;
         inputRevision++;
-        if (warmingDraft)
-            pendingDraft?.Cancel();
-        if (renderingFinal && !dragging)
-            pending?.Cancel();
+        if (renderSession.WarmingDraft)
+            renderSession.PendingDraft?.Cancel();
+        if (renderSession.RenderingFinal && !dragging)
+            renderSession.Pending?.Cancel();
         refresh.Start();
     }
 
@@ -646,8 +624,8 @@ internal sealed class SpatialPreview : IDisposable
 
     internal void BeginSliderDrag()
     {
-        if (renderingFinal) pending?.Cancel();
-        if (warmingDraft) pendingDraft?.Cancel();
+        if (renderSession.RenderingFinal) renderSession.Pending?.Cancel();
+        if (renderSession.WarmingDraft) renderSession.PendingDraft?.Cancel();
         dragging = true;
         dragGesture++;
         lastDragChange = 0;
@@ -1744,7 +1722,7 @@ internal sealed class SpatialPreview : IDisposable
         refresh.Stop();
         queued = false;
         inputRevision++;
-        pending?.Cancel();
+        renderSession.Pending?.Cancel();
         dragging = false;
         viewer.Clear();
         activeVariant = null;
@@ -1756,8 +1734,8 @@ internal sealed class SpatialPreview : IDisposable
         histogram.SetFrame(null);
         showSource.IsEnabled = false;
         savePreview.IsEnabled = false;
-        if (pending is null)
-            ReleaseRenderer();
+        if (renderSession.Pending is null)
+            renderSession.ReleaseRenderer();
         status.Text = string.Empty;
     }
 
@@ -1780,37 +1758,8 @@ internal sealed class SpatialPreview : IDisposable
 
     private void ReleaseSourceBuffers(bool keepDraftRenderer)
     {
-        ResetDraft(keepRenderer: keepDraftRenderer);
+        renderSession.ClearSource(keepDraftRenderer);
         viewer.ClearRegion();
-        source = null;
-        sourceCropIdentity = null;
-        sourceSize = null;
-        ClearDisplayCache(ref sourceDisplay, ref sourceDisplayLease);
-        ClearRenderedPixels();
-        renderedArguments = null;
-        ClearDisplayCache(ref renderedDisplay, ref renderedDisplayLease);
-    }
-
-    private void ClearRenderedPixels()
-    {
-        renderedPixels = null;
-        renderedPixelsLease?.Dispose();
-        renderedPixelsLease = null;
-    }
-
-    private static void ClearDisplayCache(ref BitmapSource? cache, ref IDisposable? lease)
-    {
-        cache = null;
-        lease?.Dispose();
-        lease = null;
-    }
-
-    private static void RememberDisplay(BitmapSource bitmap, ref BitmapSource? cache, ref IDisposable? lease)
-    {
-        var stride = ((long)bitmap.PixelWidth * bitmap.Format.BitsPerPixel + 7) / 8;
-        lease = ViewerCacheBudget.Shared.TryRetain(stride * bitmap.PixelHeight);
-        if (lease is not null)
-            cache = bitmap;
     }
 
     private bool CheckSourceProfile(PreviewInputSpace space)
@@ -1840,7 +1789,7 @@ internal sealed class SpatialPreview : IDisposable
 
     private void InvalidateSourceProfile()
     {
-        pending?.Cancel();
+        renderSession.Pending?.Cancel();
         ResetSource(keepDraftRenderer: true);
         viewer.Clear();
         viewerFrame = null;
@@ -1856,9 +1805,9 @@ internal sealed class SpatialPreview : IDisposable
             ClearPreview();
             return;
         }
-        if (OutputRenderActive || !previewWorkersExited.IsCompletedSuccessfully)
+        if (OutputRenderActive || !renderSession.PreviewWorkersExited.IsCompletedSuccessfully)
             return;
-        if ((!queued || selectionUnavailable || originalUnavailable || pending is not null && !WantsDragPreview)
+        if ((!queued || selectionUnavailable || originalUnavailable || renderSession.Pending is not null && !WantsDragPreview)
             && Environment.TickCount64 < nextViewerCheck)
             return;
         nextViewerCheck = Environment.TickCount64 + 350;
@@ -1872,7 +1821,7 @@ internal sealed class SpatialPreview : IDisposable
         }
         catch (InvalidOperationException error)
         {
-            pendingDraft?.Cancel();
+            renderSession.PendingDraft?.Cancel();
             selectionUnavailable = true;
             viewer.Suspend(error.Message);
             UpdateViewerStatus();
@@ -1885,10 +1834,10 @@ internal sealed class SpatialPreview : IDisposable
         if (newSelection)
         {
             viewer.Clear();
-            if (pending is not null)
+            if (renderSession.Pending is not null)
             {
-                pending.Cancel();
-                pendingDraft?.Cancel();
+                renderSession.Pending.Cancel();
+                renderSession.PendingDraft?.Cancel();
                 return;
             }
             activeVariant = selectedVariant;
@@ -1905,9 +1854,9 @@ internal sealed class SpatialPreview : IDisposable
             {
                 originalUnavailable = true;
                 inputRevision++;
-                pending?.Cancel();
+                renderSession.Pending?.Cancel();
                 ResetSource();
-                ReleaseRenderer();
+                renderSession.ReleaseRenderer();
                 viewerFrame = null;
                 frameCurrent = false;
                 showSource.IsEnabled = false;
@@ -1926,12 +1875,12 @@ internal sealed class SpatialPreview : IDisposable
         if (!CheckSourceProfile(space)) return;
         var encoding = (OpticalOption)outputSpace.SelectedItem;
         var automatic = ((Choice)previewSize.SelectedItem).Id == "auto";
-        if (automatic && pending is null && (viewportSeedPending || pendingDraft is null && !dragging))
+        if (automatic && renderSession.Pending is null && (viewportSeedPending || renderSession.PendingDraft is null && !dragging))
         {
             var projection = viewer.ProjectedLongEdge(selectedVariant);
             var budget = RenderMemoryBudget.SystemMemory.AvailableForNewAllocation;
             var now = Environment.TickCount64;
-            var ratio = source is { } frame ? Math.Min(frame.Width, frame.Height) / (double)Math.Max(frame.Width, frame.Height) : 1;
+            var ratio = renderSession.Source is { } frame ? Math.Min(frame.Width, frame.Height) / (double)Math.Max(frame.Width, frame.Height) : 1;
             if (viewportSeedPending)
             {
                 // Initial sizing belongs to settled development even while an old draft is retiring.
@@ -1949,25 +1898,31 @@ internal sealed class SpatialPreview : IDisposable
         var nativeSize = size == "native";
         var longEdge = nativeSize ? 0 : int.Parse(size, CultureInfo.InvariantCulture);
         var dragEdge = DragLongEdge;
-        var needsSource = !HasCurrentSource(selectedVariant, revision, space, size);
-        var cropReused = needsSource && pending is null && (frameCurrent || queued)
+        var needsSource = !renderSession.HasSource(selectedVariant, revision, space, size, checkedProfileHash);
+        var cropReused = needsSource && renderSession.Pending is null && (frameCurrent || queued)
             && TryReuseAfterCrop(selectedVariant, revision, space, size);
         if (cropReused) needsSource = false;
         var wantsDrag = !needsSource && WantsDragPreview
-            && source is { } currentSource && Math.Max(currentSource.Width, currentSource.Height) > dragEdge;
+            && renderSession.Source is { } currentSource && Math.Max(currentSource.Width, currentSource.Height) > dragEdge;
         var admission = RenderCoordination.AdmitPreview(wantsDrag,
-            dragReady: pendingDraft is null && lastDraftRevision != inputRevision, settledRunning: pending is not null,
+            dragReady: renderSession.PendingDraft is null && renderSession.LastDraftRevision != inputRevision,
+            settledRunning: renderSession.Pending is not null,
             needsSourceRefresh: needsSource && (failedRevision != revision || failedSpace != space || failedSize != size),
             queued: queued);
         queued = admission.Queued;
         if (admission.Work == PreviewWork.Drag)
         {
-            if (source is { } liveSource && getSettings() is { } draftLook)
+            if (renderSession.Source is { } liveSource && getSettings() is { } draftLook)
             {
-                if (pending is null && await TryRefreshRegionalDraftAsync(selectedVariant, revision, liveSource,
-                    selectedSpace, encoding, draftLook, size, dragEdge))
+                var draft = CaptureDraftSettings(draftLook, selectedSpace, encoding);
+                if (renderSession.Pending is null && await TryRefreshRegionalDraftAsync(selectedVariant, revision, liveSource,
+                    selectedSpace, encoding, draft, size, dragEdge))
                     return;
-                await RefreshDraftAsync(selectedVariant, revision, liveSource, selectedSpace, encoding, draftLook, size, dragEdge);
+                // A regional failure can finish after another slider edit.
+                // Let the next tick capture that generation as one complete look.
+                if (draft.Version == inputRevision && draft.Gesture == dragGesture
+                    && DraftContextMatches(selectedVariant, liveSource, selectedSpace, encoding, size, dragEdge))
+                    await RefreshDraftAsync(selectedVariant, revision, liveSource, selectedSpace, encoding, draft, size, dragEdge);
             }
             return;
         }
@@ -1979,10 +1934,11 @@ internal sealed class SpatialPreview : IDisposable
             if (viewerFrame is not null)
                 ShowFrame(selectedVariant, viewerFrame, refreshPresentation: cropReused);
             if (!needsSource && frameCurrent && !dragging && dragEdge > 0
-                && !draftWarmupAttempted && pendingDraft is null
-                && source is { } fullSource && Math.Max(fullSource.Width, fullSource.Height) > dragEdge
+                && !renderSession.DraftWarmupAttempted && renderSession.PendingDraft is null
+                && renderSession.Source is { } fullSource && Math.Max(fullSource.Width, fullSource.Height) > dragEdge
                 && getSettings() is { } warmLook)
-                await RefreshDraftAsync(selectedVariant, revision, fullSource, selectedSpace, encoding, warmLook, size, dragEdge, warmup: true);
+                await RefreshDraftAsync(selectedVariant, revision, fullSource, selectedSpace, encoding,
+                    CaptureDraftSettings(warmLook, selectedSpace, encoding), size, dragEdge, warmup: true);
             return;
         }
         queued = false;
@@ -1994,8 +1950,7 @@ internal sealed class SpatialPreview : IDisposable
         double? nativeDevelopmentMs = null, filmRenderMs = null, bitmapMs = null;
         OpticalRenderReceipt? renderReceipt = null;
         var offered = false;
-        using var job = new CancellationTokenSource();
-        pending = job;
+        using var job = renderSession.BeginSettled();
         try
         {
             status.Text = nativeSize ? "Rendering at native resolution…" : "Rendering Viewer preview…";
@@ -2009,7 +1964,7 @@ internal sealed class SpatialPreview : IDisposable
             if (needsSource)
             {
                 var initialOptions = optics is not null && (nativeSize || longEdge > InitialPreviewLongEdge)
-                    && newSelection && dragEdge > 0 && pendingDraft is null
+                    && newSelection && dragEdge > 0 && renderSession.PendingDraft is null
                     ? LookRendererOptions.Build(look, selectedSpace.Id, encoding.Id, export: false, draft: true, optics, fast) : null;
                 // The last visible bitmap owns its display pixels. The obsolete
                 // float buffers can leave before Capture One develops a replacement.
@@ -2034,21 +1989,18 @@ internal sealed class SpatialPreview : IDisposable
                     queued = true;
                     return;
                 }
-                ResetDraft(keepRenderer: true);
-                source = developed;
-                sourceCropIdentity = cropIdentity;
-                sourceSize = size;
+                renderSession.AcceptSource(developed, cropIdentity, size);
                 nativeDevelopmentMs = Stopwatch.GetElapsedTime(developStarted).TotalMilliseconds;
                 StartupHook.Log($"Capture One developed {target.SourceFormat} input at {developed.Width} × {developed.Height}, {developed.BitDepth}-bit {space} in {nativeDevelopmentMs:F0} ms.");
             }
             if (settingsVersion != inputRevision)
                 return;
 
-            var input = source!;
+            var input = renderSession.Source!;
             BitmapSource output;
             if (strength <= 0)
             {
-                var display = sourceDisplay;
+                var display = renderSession.SourceDisplay;
                 if (display is null)
                 {
                     var bitmapStarted = Stopwatch.GetTimestamp();
@@ -2056,32 +2008,27 @@ internal sealed class SpatialPreview : IDisposable
                     job.Token.ThrowIfCancellationRequested();
                     if (settingsVersion != inputRevision)
                         return;
-                    RememberDisplay(display, ref sourceDisplay, ref sourceDisplayLease);
+                    renderSession.RememberSourceDisplay(display);
                     bitmapMs = Stopwatch.GetElapsedTime(bitmapStarted).TotalMilliseconds;
                 }
                 output = display;
             }
             else
             {
-                if (renderedArguments is null || !args.SequenceEqual(renderedArguments))
-                {
-                    renderedArguments = args;
-                    ClearRenderedPixels();
-                    ClearDisplayCache(ref renderedDisplay, ref renderedDisplayLease);
-                }
+                renderSession.UseFilmOptions(args);
 
-                var display = renderedDisplay;
-                if (display is null || renderedStrength != strength)
+                var display = renderSession.RenderedDisplay;
+                if (display is null || renderSession.RenderedStrength != strength)
                 {
-                    ClearDisplayCache(ref renderedDisplay, ref renderedDisplayLease);
+                    renderSession.ClearRenderedDisplay();
                     display = null;
-                    var completedPixels = renderedPixels;
+                    var completedPixels = renderSession.RenderedPixels;
                     var displayPixels = strength == 1 && encoding.Id == "srgb" && completedPixels is null;
                     byte[]? packed = null;
                     if (completedPixels is null)
                     {
-                        var renderWorker = renderer ??= new OpticalRenderer(nativePreview: true);
-                        renderingFinal = true;
+                        var renderWorker = renderSession.GetRenderer();
+                        job.Rendering = true;
                         byte[] reply;
                         var renderStarted = Stopwatch.GetTimestamp();
                         try
@@ -2089,7 +2036,7 @@ internal sealed class SpatialPreview : IDisposable
                             reply = await renderWorker.RenderAsync(input.Width, input.Height, input.FloatBytes, args, job.Token, displayPixels);
                             renderReceipt = renderWorker.LastRender;
                         }
-                        finally { renderingFinal = false; }
+                        finally { job.Rendering = false; }
                         filmRenderMs = Stopwatch.GetElapsedTime(renderStarted).TotalMilliseconds;
                         job.Token.ThrowIfCancellationRequested();
                         if (settingsVersion != inputRevision)
@@ -2099,9 +2046,7 @@ internal sealed class SpatialPreview : IDisposable
                         else
                         {
                             completedPixels = reply;
-                            renderedPixelsLease = ViewerCacheBudget.Shared.TryRetain(reply.LongLength);
-                            if (renderedPixelsLease is not null)
-                                renderedPixels = reply;
+                            renderSession.RememberRenderedPixels(reply);
                         }
                     }
                     if (settingsVersion != inputRevision)
@@ -2114,8 +2059,7 @@ internal sealed class SpatialPreview : IDisposable
                     job.Token.ThrowIfCancellationRequested();
                     if (settingsVersion != inputRevision)
                         return;
-                    RememberDisplay(display, ref renderedDisplay, ref renderedDisplayLease);
-                    renderedStrength = strength;
+                    renderSession.RememberRenderedDisplay(display, strength);
                     bitmapMs = Stopwatch.GetElapsedTime(bitmapStarted).TotalMilliseconds;
                 }
                 output = display;
@@ -2146,7 +2090,7 @@ internal sealed class SpatialPreview : IDisposable
                 or HostImageSource.DevelopmentDeadlineException)
             && rendererRetry.Schedule(retryKey, Environment.TickCount64))
         {
-            ReleaseRenderer();
+            renderSession.ReleaseRenderer();
             ClearFrame(error);
             queued = true;
             status.Text = error is HostImageSource.DevelopmentDeadlineException
@@ -2167,79 +2111,43 @@ internal sealed class SpatialPreview : IDisposable
         {
             if (!offered)
                 TraceUnpublishedViewerWork(ViewerFrameStage.Settled, settingsVersion, started, job.IsCancellationRequested);
-            pending = null;
             if (!enabled)
-                ReleaseRenderer();
+                renderSession.ReleaseRenderer();
         }
     }
 
-    private bool HasCurrentSource(Guid variant, NativeImageRevision revision, PreviewInputSpace space, string size) =>
-        source is { Description: { } description } current && description.Source.VariantId == variant
-        && description.Source.AdjustmentKey == revision && description.Source.InputEncoding == space && sourceSize == size
-        && string.Equals(description.Source.ProfileSha256, checkedProfileHash, StringComparison.Ordinal)
-        && description.Describes(current.Width, current.Height, current.BitDepth, current.FloatBytes.Length);
-
     private bool TryReuseAfterCrop(Guid variant, NativeImageRevision revision, PreviewInputSpace space, string size)
     {
-        if (source is not { Description: { } description } current || sourceCropIdentity is not { } before)
-            return false;
-        var previous = description.Source.AdjustmentKey;
-        if (revision.Geometry <= previous.Geometry || revision.HighRes != previous.HighRes || revision.LowRes != previous.LowRes
-            || !HasCurrentSource(variant, previous, space, size)
-            || HostImageSource.ReadPreviewCropIdentity(window, variant, revision) is not { } after || !after.IsCropChangeFrom(before))
+        if (renderSession.TryReuseSourceAfterCrop(variant, revision, space, size, checkedProfileHash,
+            () => HostImageSource.ReadPreviewCropIdentity(window, variant, revision)) is not { } previous)
             return false;
 
         // Native development covers the full canvas. The existing bitmap is
         // presented using the native Viewer's new transform and crop clip.
-        source = current with { Description = description with { Source = description.Source with { AdjustmentKey = revision } } };
-        sourceCropIdentity = after;
         StartupHook.Log("viewer.crop.reused.v1", new { Previous = previous.Geometry, Current = revision.Geometry });
         return true;
     }
 
-    private void ReleaseRenderer()
-    {
-        RetirePreviewWorker(renderer);
-        renderer = null;
-    }
-
-    private void ResetDraft(bool keepRenderer = false, bool keepSourceLevels = false)
-    {
-        pendingDraft?.Cancel();
-        if (pendingDraft is null && !keepRenderer)
-            ReleaseDraftRenderer();
-        if (!keepSourceLevels)
-            draftPyramid.Clear();
-        ClearDraftResult();
-        draftWarmupAttempted = false;
-        lastDraftRevision = -1;
-    }
-
-    private void ClearDraftResult()
-    {
-        draftResult = null;
-        draftResultLease?.Dispose();
-        draftResultLease = null;
-    }
+    private DraftRenderSettings CaptureDraftSettings(LookSettings look, OpticalInput input, OpticalOption encoding) =>
+        new(look.Strength, look.Strength > 0 ? RendererOptions(look, input.Id, encoding.Id, draft: true) : Array.Empty<string>(),
+            inputRevision, dragGesture);
 
     private async Task<bool> TryRefreshRegionalDraftAsync(Guid variant, NativeImageRevision revision,
-        HostImageSource.Frame frame, OpticalInput input, OpticalOption encoding, LookSettings look, string viewerSize, int dragEdge)
+        HostImageSource.Frame frame, OpticalInput input, OpticalOption encoding, DraftRenderSettings draft, string viewerSize, int dragEdge)
     {
-        if (renderer is not { SupportsPackedRegion: true } worker || look.Strength != 1 || encoding.Id != "srgb"
+        if (renderSession.Renderer is not { SupportsPackedRegion: true } worker || draft.Strength != 1 || encoding.Id != "srgb"
             || SelectedOpticalChoice("grain-model") == "synthesis" || values["enlarger-scale"].Value != 1
             || !viewer.TryGetDragRegion(variant, frame.Width, frame.Height, dragEdge, out var region))
             return false;
 
-        var args = RendererOptions(look, input.Id, encoding.Id, draft: true);
-        var version = inputRevision;
-        var gesture = dragGesture;
-        lastDraftRevision = version;
+        using var job = renderSession.TryBeginDraft(usesDraftWorker: false);
+        if (job is null)
+            return true;
+        renderSession.LastDraftRevision = draft.Version;
         var started = Stopwatch.GetTimestamp();
-        using var job = new CancellationTokenSource();
-        pendingDraft = job;
         try
         {
-            var pixels = await worker.RenderRegionAsync(frame.Width, frame.Height, frame.FloatBytes, args, region, job.Token);
+            var pixels = await worker.RenderRegionAsync(frame.Width, frame.Height, frame.FloatBytes, draft.Arguments, region, job.Token);
             if (pixels is null)
                 return false;
             var filmMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -2247,11 +2155,11 @@ internal sealed class SpatialPreview : IDisposable
             var bitmapStarted = Stopwatch.GetTimestamp();
             var bitmap = await Task.Run(() => CreateDisplayBitmap(region.Width, region.Height, pixels), job.Token);
             job.Token.ThrowIfCancellationRequested();
-            if (gesture != dragGesture || !DraftContextMatches(variant, frame, input, encoding, viewerSize, dragEdge)
+            if (draft.Gesture != dragGesture || !DraftContextMatches(variant, frame, input, encoding, viewerSize, dragEdge)
                 || !HostImageSource.IsCurrentAvailableSource(window, variant, revision))
                 return true;
-            var timing = BriefPaintTiming(frame, ViewerFrameStage.Drag, started, version, dragEdge, input, encoding,
-                look.Strength, null, filmMs, Stopwatch.GetElapsedTime(bitmapStarted).TotalMilliseconds, receipt);
+            var timing = BriefPaintTiming(frame, ViewerFrameStage.Drag, started, draft.Version, dragEdge, input, encoding,
+                draft.Strength, null, filmMs, Stopwatch.GetElapsedTime(bitmapStarted).TotalMilliseconds, receipt);
             return viewer.ShowRegion(variant, bitmap, region, frame.Width, frame.Height,
                 timing is { } sample ? sample with { Region = region } : null);
         }
@@ -2259,14 +2167,13 @@ internal sealed class SpatialPreview : IDisposable
         catch (Exception error)
         {
             StartupHook.Log("Spektrafilm regional Viewer preview: " + error.GetBaseException().Message);
-            return gesture != dragGesture || !DraftContextMatches(variant, frame, input, encoding, viewerSize, dragEdge);
+            return draft.Gesture != dragGesture || !DraftContextMatches(variant, frame, input, encoding, viewerSize, dragEdge);
         }
-        finally { pendingDraft = null; }
     }
 
     private bool DraftContextMatches(Guid variant, HostImageSource.Frame frame, OpticalInput input, OpticalOption encoding,
         string viewerSize, int dragEdge) =>
-        WantsDragPreview && !OutputRenderActive && activeVariant == variant && ReferenceEquals(source, frame)
+        WantsDragPreview && !OutputRenderActive && activeVariant == variant && ReferenceEquals(renderSession.Source, frame)
         && ReferenceEquals(inputSpace.SelectedItem, input) && ReferenceEquals(outputSpace.SelectedItem, encoding)
         && ViewerRenderSize == viewerSize && DragLongEdge == dragEdge;
 
@@ -2276,13 +2183,14 @@ internal sealed class SpatialPreview : IDisposable
     {
         if (version != inputRevision || DragLongEdge != dragEdge)
             return;
-        using var work = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var work = renderSession.TryBeginDraft(token);
+        if (work is null)
+            return;
         var stop = work.Token;
         var offered = false;
-        pendingDraft = work;
         try
         {
-            var worker = draftRenderer ??= new OpticalRenderer(nativePreview: true);
+            var worker = renderSession.GetRenderer(draft: true);
             var packed = strength == 1 && encoding.Id == "srgb";
             var filmStarted = Stopwatch.GetTimestamp();
             var pixels = await worker.RenderAsync(frame.Width, frame.Height, frame.FloatBytes, args, stop, packed);
@@ -2312,44 +2220,40 @@ internal sealed class SpatialPreview : IDisposable
         finally
         {
             if (!offered) TraceUnpublishedViewerWork(ViewerFrameStage.Initial, version, started, stop.IsCancellationRequested);
-            pendingDraft = null;
-            if (stop.IsCancellationRequested)
-                ReleaseDraftRenderer();
         }
     }
 
     private async Task RefreshDraftAsync(Guid selectedVariant, NativeImageRevision revision,
-        HostImageSource.Frame input, OpticalInput inputColor, OpticalOption encoding, LookSettings look, string viewerSize, int dragEdge, bool warmup = false)
+        HostImageSource.Frame input, OpticalInput inputColor, OpticalOption encoding, DraftRenderSettings draft,
+        string viewerSize, int dragEdge, bool warmup = false)
     {
-        draftWarmupAttempted = true;
+        using var job = renderSession.TryBeginDraft(warmup: warmup);
+        if (job is null)
+            return;
+        renderSession.DraftWarmupAttempted = true;
         if (!warmup)
-            lastDraftRevision = inputRevision;
-        var args = look.Strength > 0 ? RendererOptions(look, inputColor.Id, encoding.Id, draft: true) : Array.Empty<string>();
+            renderSession.LastDraftRevision = draft.Version;
+        var args = draft.Arguments;
         var started = Stopwatch.GetTimestamp();
-        var version = inputRevision;
-        var gesture = dragGesture;
         double? filmMs = null;
         OpticalRenderReceipt? receipt = null;
         var offered = false;
-        using var job = new CancellationTokenSource();
-        pendingDraft = job;
-        warmingDraft = warmup;
         try
         {
-            var frame = draftPyramid.Find(input, dragEdge, inputColor.Space);
+            var frame = renderSession.DraftPyramid.Find(input, dragEdge, inputColor.Space);
             if (frame is null)
             {
                 frame = await Task.Run(() => ViewerDraftSource.Downsample(input, dragEdge, job.Token, inputColor.Space), job.Token);
                 job.Token.ThrowIfCancellationRequested();
-                draftPyramid.Remember(input, dragEdge, inputColor.Space, frame);
+                renderSession.DraftPyramid.Remember(input, dragEdge, inputColor.Space, frame);
             }
-            var cached = look.Strength > 0 ? draftResult : null;
-            var pack = look.Strength == 1 && encoding.Id == "srgb";
-            if (look.Strength > 0 && (cached is not { } previous || !args.SequenceEqual(previous.Arguments)
+            var cached = draft.Strength > 0 ? renderSession.DraftResult : null;
+            var pack = draft.Strength == 1 && encoding.Id == "srgb";
+            if (draft.Strength > 0 && (cached is not { } previous || !args.SequenceEqual(previous.Arguments)
                 || previous.Packed && !pack))
             {
-                ClearDraftResult();
-                var worker = draftRenderer ??= new OpticalRenderer(nativePreview: true);
+                renderSession.ClearDraftResult();
+                var worker = renderSession.GetRenderer(draft: true);
                 var filmStarted = Stopwatch.GetTimestamp();
                 var rendered = await (warmup
                     ? worker.WarmPreviewAsync(frame.Width, frame.Height, frame.FloatBytes, args, job.Token, pack)
@@ -2358,27 +2262,25 @@ internal sealed class SpatialPreview : IDisposable
                 receipt = worker.LastRender;
                 job.Token.ThrowIfCancellationRequested();
                 cached = (args, rendered, pack);
-                draftResultLease = ViewerCacheBudget.Shared.TryRetain(rendered.LongLength);
-                if (draftResultLease is not null)
-                    draftResult = cached;
+                renderSession.RememberDraftResult(cached.Value);
             }
             if (warmup)
                 return;
             var bitmapStarted = Stopwatch.GetTimestamp();
             var output = await Task.Run(() => cached is { Packed: true } packed
                 ? CreateDisplayBitmap(frame, packed.Pixels)
-                : ViewerDisplayBitmap.Convert(frame, cached?.Pixels, look.Strength, inputColor.Space, encoding.Id, job.Token), job.Token);
+                : ViewerDisplayBitmap.Convert(frame, cached?.Pixels, draft.Strength, inputColor.Space, encoding.Id, job.Token), job.Token);
             var bitmapMs = Stopwatch.GetElapsedTime(bitmapStarted).TotalMilliseconds;
             job.Token.ThrowIfCancellationRequested();
             // A brief frame may trail slider motion, as long as the gesture and its source are still current.
             var publication = RenderCoordination.AssessPreviewResult(
-                gesture == dragGesture && DraftContextMatches(selectedVariant, input, inputColor, encoding, viewerSize, dragEdge),
+                draft.Gesture == dragGesture && DraftContextMatches(selectedVariant, input, inputColor, encoding, viewerSize, dragEdge),
                 () => HostImageSource.IsCurrentAvailableSource(window, selectedVariant, revision));
             if (publication != PreviewPublication.Present)
                 return;
 
-            var timing = BriefPaintTiming(frame, ViewerFrameStage.Drag, started, version, dragEdge, inputColor, encoding,
-                look.Strength, null, filmMs, bitmapMs, receipt);
+            var timing = BriefPaintTiming(frame, ViewerFrameStage.Drag, started, draft.Version, dragEdge, inputColor, encoding,
+                draft.Strength, null, filmMs, bitmapMs, receipt);
             PublishFrame(selectedVariant, output, ViewerFrameStage.Drag, "Drag preview", timing);
             offered = true;
         }
@@ -2390,11 +2292,7 @@ internal sealed class SpatialPreview : IDisposable
         }
         finally
         {
-            if (!offered && !warmup) TraceUnpublishedViewerWork(ViewerFrameStage.Drag, version, started, job.IsCancellationRequested);
-            pendingDraft = null;
-            warmingDraft = false;
-            if (job.IsCancellationRequested)
-                ReleaseDraftRenderer();
+            if (!offered && !warmup) TraceUnpublishedViewerWork(ViewerFrameStage.Drag, draft.Version, started, job.IsCancellationRequested);
         }
     }
 
@@ -2413,46 +2311,16 @@ internal sealed class SpatialPreview : IDisposable
         ViewerFrameTiming.LogUnpublished(stage, version, started,
             canceled ? "Canceled" : version != inputRevision ? "Superseded" : "Unavailable");
 
-    private void ReleaseDraftRenderer()
-    {
-        RetirePreviewWorker(draftRenderer);
-        draftRenderer = null;
-    }
-
     private string ViewerRenderSize => ((Choice)previewSize.SelectedItem).Id switch
     {
         "auto" => viewportQuality.SizeId,
         var manual => manual,
     };
 
-    private void RetirePreviewWorker(OpticalRenderer? worker)
-    {
-        if (worker is null)
-            return;
-        var exit = worker.DisposeAsync().AsTask();
-        previewWorkersExited = previewWorkersExited.IsCompletedSuccessfully
-            ? exit
-            : Task.WhenAll(previewWorkersExited, exit);
-        // Log even when this viewer is disposed before the next output operation.
-        _ = ObservePreviewWorkerExitAsync(exit);
-    }
-
-    private static async Task ObservePreviewWorkerExitAsync(Task exit)
-    {
-        try { await exit.ConfigureAwait(false); }
-        catch (Exception error) { StartupHook.Log("Viewer renderer could not exit: " + error.GetBaseException().Message); }
-    }
-
     private async Task DrainPreviewWorkersAsync(CancellationToken token)
     {
         var started = Stopwatch.GetTimestamp();
-        var waiting = renderer is not null || draftRenderer is not null || !previewWorkersExited.IsCompletedSuccessfully;
-        pending?.Cancel();
-        pendingDraft?.Cancel();
-        ReleaseRenderer();
-        ReleaseDraftRenderer();
-        await previewWorkersExited.WaitAsync(token);
-        if (waiting)
+        if (await renderSession.DrainWorkersAsync(token))
             StartupHook.Log($"Spektrafilm Viewer renderer processes exited before export in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms.");
     }
 
@@ -2582,6 +2450,7 @@ internal sealed class SpatialPreview : IDisposable
         return image;
     }
 
+    private readonly record struct DraftRenderSettings(double Strength, string[] Arguments, int Version, int Gesture);
     private sealed record Choice(string Id, string Label);
     private sealed record DragSize(int LongEdge, string Label);
     internal sealed record Settings(Dictionary<string, double> Numbers, Dictionary<string, string> Selections, Dictionary<string, bool> Switches);

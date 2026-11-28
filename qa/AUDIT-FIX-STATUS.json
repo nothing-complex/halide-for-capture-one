@@ -1016,7 +1016,7 @@
       "id": "HS-18",
       "title": "Model state is entangled with a large imperative view",
       "priority": "P2",
-      "status": "partial",
+      "status": "implemented",
       "implemented": [
         "Some contracts are extracted into LookSettings, validation, preferences, cancellation, colour transfer, and native LUT helpers.",
         "Captured editable look snapshots now have a separate native undo action and atomic expected-state replacement. The state-only suite checks durability and conflicts without WPF or Capture One.",
@@ -1026,7 +1026,9 @@
         "Extract initial and settled image development scheduling into the host-independent RenderCoordination helper. Pass 12,656 Windows Viewer and export checks including the initial deadline, cancellation and the final result while preview presentation is blocked. The licensed 16.4 stress fixture passes 59 checks and observes real RGB16 initial development, provisional cancellation, and 100 edits coalesced into one final render. The source catalog hash verifies.",
         "Verify three saved version-one looks at full native resolution on real DNG and NEF. The current build and two launches of the unchanged published v0.2.0 package each pass 32 licensed 16.4.6 checks. Settings, worker arguments, variant, shape, ICC and source depth match across all six pairs. Developed input bytes vary even between the two identical published builds. Given the same captured full-resolution inputs, all six Vulkan outputs match byte for byte across builds and reproduce the corresponding painted Viewer bitmaps.",
         "Keep drag and settled request admission and result eligibility in the host-independent render coordinator. Refuse obsolete work before a native source lookup, distinguish dropping a provisional result from retrying an invalid settled source, and route accepted frames through one native presentation adapter. Pass 12,666 Windows contracts and 59 licensed Viewer stress checks.",
-        "Update the older native Export smoke test to await the Save cancellation. The licensed run confirms the first cancellation, successful second native confirmation, Export with Previous Settings, and 16-bit TIFF and PNG with normalized XMP. It later stops at an unrelated detach assertion that expects a durable receipt before the fixture waits for destination acceptance."
+        "Update the older native Export smoke test to await the Save cancellation. The licensed run confirms the first cancellation, successful second native confirmation, Export with Previous Settings, and 16-bit TIFF and PNG with normalized XMP. It later stops at an unrelated detach assertion that expects a durable receipt before the fixture waits for destination acceptance.",
+        "Move request slots, cancellation, worker exit tracking, source identity and optional frame caches into ViewerRenderSession. Disabling during a regional request also retires the idle draft worker. The session retains canceled slots until their original owners return, clears stale leases on source replacement and carries one captured look through regional and whole-frame brief rendering.",
+        "Pass 12,695 Windows contracts, 247 licensed interaction checks, 63 licensed Viewer stress checks and 91 licensed native recipe checks. Floating and redocking reuse the same Viewer session. Verified local native export retains 16-bit samples and exact recipe ICC. Nine recorded legacy argument vectors produce exact fixed-input RGBA32F bytes between the published and current workers. The earlier six full-resolution identical-source comparisons still establish frozen-input display parity."
       ],
       "evidence_paths": [
         "NativePanel/LookSettings.cs",
@@ -1053,11 +1055,15 @@
         ".test-results/host-native-look-parity-current-20261128/identical-source-replay.json",
         ".test-results/host-viewer-render-admission-20261128/host-smoke.log",
         ".test-results/host-async-native-confirmation-20261128/host-smoke.log",
-        ".test-results/host-async-native-confirmation-20261128/failed.txt"
+        ".test-results/host-async-native-confirmation-20261128/failed.txt",
+        "NativePanel/ViewerRenderSession.cs",
+        "tests/ViewerContracts/ViewerRenderOwnership.cs",
+        ".test-results/host-render-session-dock-20261128/host-smoke.log",
+        ".test-results/host-viewer-render-snapshot-20261128/host-smoke.log",
+        ".test-results/host-render-session-native-export-20261128/host-smoke.log",
+        ".test-results/contracts-viewer-render-session-20261128/frozen-look-worker-parity.json"
       ],
-      "remaining_work": [
-        "Move the lifetime of owned preview requests and source-cache invalidation out of the WPF view. Shelve cross-launch pixel equality until a repeatable native developed input is available. Full-resolution renderer and Viewer parity is verified on identical input for the three saved looks."
-      ],
+      "remaining_work": [],
       "original_acceptance_tests": [
         "headless selection/edit/undo/preset/recovery tests",
         "docking/floating uses same session",
@@ -4171,8 +4177,8 @@
   ],
   "counts": {
     "total": 70,
-    "implemented": 41,
-    "partial": 29,
+    "implemented": 42,
+    "partial": 28,
     "pending": 0
   },
   "last_reconciled": "2026-11-28",

@@ -75,7 +75,6 @@ public static partial class StartupHook
         async Task MeasureCropSeries(object originalBitmap)
         {
             var measurements = new List<object>();
-            var cropIdentity = spatial.GetType().GetField("sourceCropIdentity", Flags)!;
             var expected = ReadCropPaint(viewer, spatial);
             foreach (var reuse in new[] { true, false })
             {
@@ -87,7 +86,7 @@ public static partial class StartupHook
                     var prior = Field(spatial, "source")!;
                     var worker = Field(spatial, "renderer")!;
                     var request = Prop(worker, "LastRender");
-                    if (!reuse) cropIdentity.SetValue(spatial, null);
+                    if (!reuse) SetViewerState(spatial, "sourceCropIdentity", null);
                     var start = Stopwatch.GetTimestamp();
                     crop.SetValue(variant, Rectangle(edit % 2 == 0 ? .50f : .47f));
                     var current = await Painted(Key(prior));

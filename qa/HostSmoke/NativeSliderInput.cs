@@ -229,6 +229,8 @@ public static partial class StartupHook
                         .Select(section => (Section: section, WasExpanded: section.IsExpanded)).ToArray();
                     var owner = hook.GetField("hostedTool", Flags)!.GetValue(null)!;
                     var editSession = Field(panel, "lookEdits") ?? throw new InvalidOperationException("The panel has no look edit session.");
+                    var spatial = Field(panel, "opticalPreview")!;
+                    var renderState = ViewerRenderState(spatial);
                     try
                     {
                         foreach (var (section, _) in sections) section.IsExpanded = true;
@@ -249,12 +251,18 @@ public static partial class StartupHook
                                 "the native editor keeps its accessible name when floated");
                             Check(ReferenceEquals(Field(Field(owner, "panel")!, "lookEdits"), editSession),
                                 "floating the tool retains the same variant editing session");
+                            Check(ReferenceEquals(Field(Field(owner, "panel")!, "opticalPreview"), spatial)
+                                && ReferenceEquals(ViewerRenderState(spatial), renderState),
+                                "floating retains the same live Viewer and render ownership");
                             TestPanelTabOrder((FrameworkElement)panel, "floating");
                         }
                         finally { floating.Close(); }
                         await editor.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                         Check(ReferenceEquals(Field(Field(owner, "panel")!, "lookEdits"), editSession),
                             "redocking retains the same variant editing session");
+                        Check(ReferenceEquals(Field(Field(owner, "panel")!, "opticalPreview"), spatial)
+                            && ReferenceEquals(ViewerRenderState(spatial), renderState),
+                            "redocking retains the same live Viewer and render ownership");
                         await TestScanTabOrder((FrameworkElement)panel);
                     }
                     finally

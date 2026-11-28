@@ -46,7 +46,28 @@ public static partial class StartupHook
         timer.Tick += Tick;
         timer.Start();
     }
-    static object? Field(object value, string name) => value.GetType().GetField(name, Flags)?.GetValue(value);
+    static object? Field(object value, string name)
+    {
+        if (value.GetType().GetField(name, Flags) is { } field)
+            return field.GetValue(value);
+        return ViewerRenderState(value) is { } state
+            ? state.GetType().GetProperty(ViewerStateProperty(name), Flags)?.GetValue(state) : null;
+    }
+
+    // The same host fixture can inspect the released panel and the current
+    // panel after Viewer resource ownership moves out of the WPF view.
+    private static object? ViewerRenderState(object value) =>
+        value.GetType().GetField("renderSession", Flags)?.GetValue(value);
+
+    private static string ViewerStateProperty(string name) => char.ToUpperInvariant(name[0]) + name[1..];
+
+    private static void SetViewerState(object spatial, string name, object? value)
+    {
+        if (ViewerRenderState(spatial) is { } state)
+            state.GetType().GetProperty(ViewerStateProperty(name), Flags)!.SetValue(state, value);
+        else
+            spatial.GetType().GetField(name, Flags)!.SetValue(spatial, value);
+    }
     static object? Prop(object value, string name) => value.GetType().GetProperty(name, Flags)!.GetValue(value);
     static object? Call(object value, string name, params object?[] args) => value.GetType().GetMethod(name, Flags)!.Invoke(value, args);
     static Guid? DisplayedVariant(object panel) =>
@@ -698,10 +719,12 @@ public static partial class StartupHook
             Call(expectedQuality, "Update", coldProjection, 1d, budget, Environment.TickCount64, true);
             // Keep the canceled draft handle through the first synchronous scheduling pass.
             // This is the interval between cancellation and the old draft's finally block.
-            var pendingDraft = spatial.GetType().GetField("pendingDraft", Flags)!;
             using var retiringDraft = new CancellationTokenSource();
             retiringDraft.Cancel();
-            pendingDraft.SetValue(spatial, retiringDraft);
+            var ownedDraft = ViewerRenderState(spatial) is { } state
+                ? (IDisposable)Call(state, "TryBeginDraft", retiringDraft.Token, false, true)! : null;
+            if (ownedDraft is null)
+                SetViewerState(spatial, "pendingDraft", retiringDraft);
             Task firstRefresh;
             try
             {
@@ -711,7 +734,11 @@ public static partial class StartupHook
                     && Equals(Prop(spatial, "ViewerRenderSize"), Prop(expectedQuality, "SizeId")),
                     "a canceled draft awaiting retirement does not delay Auto sizing from the native canvas");
             }
-            finally { pendingDraft.SetValue(spatial, null); }
+            finally
+            {
+                if (ownedDraft is null) SetViewerState(spatial, "pendingDraft", null);
+                else ownedDraft.Dispose();
+            }
             await firstRefresh;
             var firstSource = await WaitForSource(() => Call(view, "ProjectedLongEdge", variant) is double edge && edge > 0);
             Check(Equals(Field(spatial, "sourceSize"), Prop(expectedQuality, "SizeId")) && Prop(firstSource, "BitDepth") is 16,
@@ -1202,8 +1229,8 @@ public static partial class StartupHook
             await (Task<byte[]>)Call(worker, "RenderAsync", 8, 8, input, arguments, CancellationToken.None, false)!;
         using var fullProcess = Process.GetProcessById(((Process)Field(full, "process")!).Id);
         using var draftProcess = Process.GetProcessById(((Process)Field(draft, "process")!).Id);
-        spatial.GetType().GetField("renderer", Flags)!.SetValue(spatial, full);
-        spatial.GetType().GetField("draftRenderer", Flags)!.SetValue(spatial, draft);
+        SetViewerState(spatial, "renderer", full);
+        SetViewerState(spatial, "draftRenderer", draft);
         Check(!fullProcess.HasExited && !draftProcess.HasExited, "real Vulkan preview workers running before output lease");
 
         var nativeLut = rendererType.Assembly.GetType("NativeLutExporter")!;

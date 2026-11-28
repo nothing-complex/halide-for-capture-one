@@ -152,6 +152,8 @@ internal static partial class Program
         TestInterruptedBatchApproval(folder);
         TestSectionPreferences(folder);
         TestScheduling().GetAwaiter().GetResult();
+        TestViewerRenderOwnership().GetAwaiter().GetResult();
+        TestViewerSourceOwnership();
         TestNativeCallbackOwnership().GetAwaiter().GetResult();
         TestMemoryAdmission();
         TestExportFrameLimits();

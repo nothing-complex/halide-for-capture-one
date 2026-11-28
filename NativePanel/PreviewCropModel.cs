@@ -6,6 +6,13 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
+internal sealed record PreviewCropIdentity(PreviewCropModel Model, string Profiles, Guid Image, string Path,
+    long FileLength, DateTime WrittenUtc, DateTime CreatedUtc)
+{
+    internal bool IsCropChangeFrom(PreviewCropIdentity before) => Model.Crop != before.Model.Crop
+        && (this with { Model = before.Model }) == before && Model.PixelSettingsSha256 == before.Model.PixelSettingsSha256;
+}
+
 // Capture One's crop object contains the four raw rectangle coordinates. Keep
 // every other model setting, including rotation, keystone and lens correction.
 internal sealed record PreviewCropModel(string PixelSettingsSha256, PreviewCropModel.Rectangle? Crop)

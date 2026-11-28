@@ -65,12 +65,6 @@ internal static class HostImageSource
             new[] { typeof(ICaptureOneDocument), typeof(IDestinationProcessingSettings), typeof(IImage) }, null);
     internal sealed record Frame(int Width, int Height, byte[] FloatBytes, int BitDepth, FrameDescription? Description = null);
     internal sealed record ExportFrame(Frame Image, Rectangle Crop);
-    internal sealed record PreviewCropIdentity(PreviewCropModel Model, string Profiles, Guid Image, string Path,
-        long FileLength, DateTime WrittenUtc, DateTime CreatedUtc)
-    {
-        internal bool IsCropChangeFrom(PreviewCropIdentity before) => Model.Crop != before.Model.Crop
-            && (this with { Model = before.Model }) == before && Model.PixelSettingsSha256 == before.Model.PixelSettingsSha256;
-    }
     internal sealed class DevelopmentDeadlineException(string message) : TimeoutException(message);
     internal sealed class ExportSourceChangedException(string message) : InvalidOperationException(message);
     internal sealed record RecipeNaming(string Stem, Func<bool>? AdvanceCounter);
