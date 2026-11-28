@@ -701,6 +701,7 @@ function Test-NativeRecipeHashes([string] $phase) {
 }
 $workspaceHashes=@{}
 $workspaceFixtureName=$null
+$workspaceFixtureNames=@()
 if ($NativeWorkspaceSwitch -or $NativeWorkspaceOrder -or $NativeTabRemoval) {
     $workspaceRoot=Get-ScopedNativeFolder 'Workspaces130'
     $workspaceBackup=Join-Path $folder 'native-workspaces-before-test'
@@ -718,8 +719,12 @@ if ($NativeWorkspaceSwitch -or $NativeWorkspaceOrder -or $NativeTabRemoval) {
     $workspaceHashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'native-workspace-backup.json')
     if ($NativeWorkspaceOrder) {
         $workspaceFixtureName='SpektrafilmTabAudit'+[Guid]::NewGuid().ToString('N')
-        $workspaceFixturePath=Join-Path $workspaceRoot.FullName ($workspaceFixtureName+'.xml')
-        if (Test-Path -LiteralPath $workspaceFixturePath) { throw 'The workspace fixture file already exists.' }
+        $workspaceFixtureNames=@($workspaceFixtureName, ($workspaceFixtureName+'Copy'))
+        foreach ($name in $workspaceFixtureNames) {
+            if (Test-Path -LiteralPath (Join-Path $workspaceRoot.FullName ($name+'.xml'))) {
+                throw 'A workspace fixture file already exists.'
+            }
+        }
     }
 }
 function Test-NativeWorkspaceFiles {
@@ -1104,14 +1109,17 @@ try {
 } finally {
     try {
         if ($NativeSettingsConfig) { Restore-TestCatalogPreferences $profile $backup $fixtureCatalogs $folder ([bool]$ConcurrentCatalogs) ([bool]($NativeWorkspaceSwitch -or $NativeWorkspaceOrder -or $NativeTabRemoval)) }
-        if ($NativeWorkspaceOrder -and (Test-Path -LiteralPath $workspaceFixturePath)) {
-            $fixture=Get-Item -LiteralPath $workspaceFixturePath -Force
-            if ($fixture.FullName -cne $workspaceFixturePath -or $fixture.Directory.FullName -cne $workspaceRoot.FullName -or
-                $fixture.PSIsContainer -or ($fixture.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                $workspaceHashes.ContainsKey($fixture.Name) -or $fixture.Name -cne ($workspaceFixtureName+'.xml')) {
-                throw 'The new workspace file could not be verified for cleanup.'
+        foreach ($name in $workspaceFixtureNames) {
+            $fixturePath=Join-Path $workspaceRoot.FullName ($name+'.xml')
+            if (Test-Path -LiteralPath $fixturePath) {
+                $fixture=Get-Item -LiteralPath $fixturePath -Force
+                if ($fixture.FullName -cne $fixturePath -or $fixture.Directory.FullName -cne $workspaceRoot.FullName -or
+                    $fixture.PSIsContainer -or ($fixture.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    $workspaceHashes.ContainsKey($fixture.Name) -or $fixture.Name -cne ($name+'.xml')) {
+                    throw 'The new workspace file could not be verified for cleanup.'
+                }
+                Remove-Item -LiteralPath $fixture.FullName
             }
-            Remove-Item -LiteralPath $fixture.FullName
         }
         Test-NativeWorkspaceFiles
         if ($MetadataFixtureRoot) { Test-FixtureRawFiles $MetadataFixtureRoot $metadataMarker }

@@ -193,6 +193,6 @@ Andrea Volpato created the original spectral simulation and built the film profi
 
 Capture One integration by [Luka Kauzlaric](https://www.lukakauzlaric.com). I'm also building [Lensflare](https://www.lensflare.io).
 
-ThomCoffee (tkawecki) brought the integration to Capture One 16.9. Their Darkroom fork informed the visible-region Viewer, native recipe counters and sharing one render across compatible recipes. Both projects use `%LOCALAPPDATA%\FilmToolsForCaptureOne` by default. Use separate test catalogs and look data when comparing them, and back up your saved looks first. [Spektrafilm Darkroom for Capture One](https://github.com/tkawecki/spektrafilm-darkroom-capture-one)
+ThomCoffee (tkawecki on GitHub) brought the integration to Windows Capture One 16.9.0.3894. Their Darkroom fork informed the visible-region Viewer, native recipe counters, render reuse across compatible recipes and the 16.9 Export dialog binding. Both projects use `%LOCALAPPDATA%\FilmToolsForCaptureOne` by default. Use separate test catalogs and look data when comparing them, and back up your saved looks first. [Spektrafilm Darkroom for Capture One](https://github.com/tkawecki/spektrafilm-darkroom-capture-one/releases/tag/v1.4.0)
 
 Spektrafilm for Capture One is an unofficial integration developed independently of Capture One and the upstream authors. The integration is distributed under the GNU GPL v3. Film profiles and direct derivatives have separate CC BY-SA 4.0 terms. [GPL v3](LICENSE) · [Profile and LUT license](upstream-spektrafilm/SPEKTRAFILM_LICENSE.txt)

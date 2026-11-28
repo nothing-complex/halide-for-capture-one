@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Linq;
 using System.Windows.Threading;
@@ -22,6 +23,7 @@ internal sealed class WorkspaceToolTab : IHandleMessage<TabRemovedMessage>, IDis
     private readonly IInspectorPaletteTabViewModel? previous;
     private readonly INotifyCollectionChanged? tabChanges;
     private (string Workspace, WorkspaceTabPlacement Placement)? removal;
+    private WorkspaceSave? pendingSave;
     private string? hiddenWorkspace;
     private bool disposed;
 
@@ -39,6 +41,7 @@ internal sealed class WorkspaceToolTab : IHandleMessage<TabRemovedMessage>, IDis
         tabChanges = palette.Tabs as INotifyCollectionChanged;
         if (tabChanges is not null) tabChanges.CollectionChanged += OnTabsChanged;
         manager.SavingActiveWorkspace += OnSavingWorkspace;
+        manager.WorkspacesUpdated += OnWorkspacesUpdated;
         bus.Subscribe<TabRemovedMessage>(this);
     }
 
@@ -96,17 +99,31 @@ internal sealed class WorkspaceToolTab : IHandleMessage<TabRemovedMessage>, IDis
 
     private void OnSavingWorkspace(object? sender, WorkspaceManagerEventArgs args)
     {
+        pendingSave = null;
         try
         {
+            if (!OwnsActivePalette()) return;
+            var workspace = args.WorkspaceSettings;
+            if (IsHidden)
+            {
+                if (PanelPreferences.Current.WorkspaceTabs?.GetValueOrDefault(Key(workspace)) is { Hidden: true } hidden)
+                    PrepareWorkspaceSave(workspace, hidden);
+                return;
+            }
             // The main form has just serialized its palette. Strip only our live
             // tab and only when it contains no other tools.
-            if (!OwnsActivePalette() || !palette.Tabs.Contains(tab) || !tab.AllTools.SequenceEqual(new[] { tool })
-                || args.WorkspaceSettings.InspectorPaletteSettings is not InspectorPaletteSettings settings) return;
+            var liveIndex = palette.Tabs.IndexOf(tab);
+            if (liveIndex < 0 || !tab.AllTools.SequenceEqual(new[] { tool })
+                || workspace.InspectorPaletteSettings is not InspectorPaletteSettings settings) return;
             var tabs = settings.PaletteTabs;
             for (var index = 0; index < tabs.Count; index++)
             {
                 if (tabs[index].Name != tab.Name || tabs[index].Text != tab.Text) continue;
                 tabs.RemoveAt(index);
+                PrepareWorkspaceSave(workspace, new WorkspaceTabPlacement(
+                    liveIndex > 0 ? palette.Tabs[liveIndex - 1].Name : null,
+                    liveIndex + 1 < palette.Tabs.Count ? palette.Tabs[liveIndex + 1].Name : null,
+                    liveIndex));
                 var selected = ReferenceEquals(palette.Current, tab) ? previous : palette.Current;
                 for (var remaining = 0; remaining < tabs.Count; remaining++)
                 {
@@ -127,11 +144,56 @@ internal sealed class WorkspaceToolTab : IHandleMessage<TabRemovedMessage>, IDis
         }
     }
 
+    private void PrepareWorkspaceSave(IWorkspaceSettings workspace, WorkspaceTabPlacement placement)
+    {
+        // SaveActiveWorkspace raises both notifications synchronously. It sends
+        // the old workspace to each notification and clones it under the new
+        // name in between. Only a uniquely added custom workspace proves a target.
+        try
+        {
+            var save = new WorkspaceSave(workspace, placement, manager.CustomWorkspaces.Select(Key).ToHashSet(StringComparer.Ordinal));
+            pendingSave = save;
+            _ = dispatcher.InvokeAsync(() =>
+            {
+                if (ReferenceEquals(pendingSave, save))
+                    pendingSave = null;
+            }, DispatcherPriority.Background);
+        }
+        catch (Exception error)
+        {
+            pendingSave = null;
+            StartupHook.Log("Spektrafilm could not prepare the new workspace's tab placement: " + error.GetBaseException().Message);
+        }
+    }
+
+    private void OnWorkspacesUpdated(object? sender, WorkspaceManagerEventArgs args)
+    {
+        var save = pendingSave;
+        pendingSave = null;
+        if (disposed || save is null || !ReferenceEquals(args.WorkspaceSettings, save.Source)) return;
+        try
+        {
+            if (!OwnsActivePalette()) return;
+            var added = manager.CustomWorkspaces.Select(Key).Distinct(StringComparer.Ordinal)
+                .Where(key => !save.Existing.Contains(key)).Take(2).ToArray();
+            if (added is [var destination])
+                PanelPreferences.Update(preferences => preferences.WithWorkspaceTab(destination, save.Placement));
+        }
+        catch (Exception error)
+        {
+            StartupHook.Log("Spektrafilm could not transfer the tab placement to the new workspace: " + error.GetBaseException().Message);
+        }
+    }
+
     public void Dispose()
     {
         disposed = true;
+        pendingSave = null;
         bus.Unsubscribe<TabRemovedMessage>(this);
         if (tabChanges is not null) tabChanges.CollectionChanged -= OnTabsChanged;
         manager.SavingActiveWorkspace -= OnSavingWorkspace;
+        manager.WorkspacesUpdated -= OnWorkspacesUpdated;
     }
+
+    private sealed record WorkspaceSave(IWorkspaceSettings Source, WorkspaceTabPlacement Placement, HashSet<string> Existing);
 }
