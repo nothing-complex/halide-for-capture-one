@@ -6,7 +6,7 @@ using P1.C1.ModelEntities.UndoInterfaces;
 
 internal static class NativeGrain
 {
-    internal enum ReceiptState { None, MatchesApplied, MatchesOriginal, Changed }
+    internal enum ReceiptState { None, MatchesApplied, MatchesOriginal, Changed, DifferentTarget }
 
     internal readonly record struct GrainSettings(Guid VariantId, int Type, double Impact, double Granularity)
     {
@@ -45,7 +45,7 @@ internal static class NativeGrain
             return;
 
         // Persist the baseline and expected host values before touching any native setter.
-        var receipt = looks.GrainReceipts.Prepare(expectedVariantId, current.Values, next.Values);
+        var receipt = looks.GrainReceipts.Prepare(expectedVariantId, ReadTarget(target), current.Values, next.Values);
         CommitChange(window, target, looks.GrainReceipts, receipt, current, next, "Spektrafilm: Capture One Grain");
     }
 
@@ -60,6 +60,7 @@ internal static class NativeGrain
         var state = receipt switch
         {
             null => ReceiptState.None,
+            _ when !receipt.IsFor(ReadTarget(target)) => ReceiptState.DifferentTarget,
             _ when receipt.Matches(current.Values) => ReceiptState.MatchesApplied,
             _ when receipt.Original == current.Values => ReceiptState.MatchesOriginal,
             _ => ReceiptState.Changed,
@@ -74,6 +75,8 @@ internal static class NativeGrain
         var receipt = looks.GrainReceipts.Read(expectedVariantId);
         if (receipt is null)
             throw new InvalidOperationException("There is no Spektrafilm grain adjustment to restore.");
+        if (!receipt.IsFor(ReadTarget(target)))
+            throw new InvalidOperationException("The saved grain record belongs to a different Capture One catalog or source image.");
         if (current.Values == receipt.Original)
             throw new InvalidOperationException("Capture One Grain is already at the saved original values.");
         if (!receipt.Matches(current.Values))
@@ -94,7 +97,8 @@ internal static class NativeGrain
         var variant = target.Variant;
         ChangeWithReceipt(variant, store, receipt, after, () => SetValues(variant, scopes, after, before, operation, () =>
         {
-            if (!ReferenceEquals(SelectedTarget(window, after.VariantId).Document, target.Document))
+            var selected = SelectedTarget(window, after.VariantId);
+            if (!ReferenceEquals(selected.Document, target.Document) || !receipt.IsFor(ReadTarget(selected)))
                 throw new InvalidOperationException("The selected catalog changed. Choose the grain settings again.");
         }));
         // Only a verified transaction contributes an item to the native Undo history.
@@ -140,6 +144,9 @@ internal static class NativeGrain
 
     private static GrainSettings ReadValues(ICoreVariant variant) =>
         new(variant.UUID, (int)variant.FilmGrainType, variant.FilmGrainAmount, variant.FilmGrainGranularity);
+
+    private static GrainTarget ReadTarget(HostProfile.Selection selection) =>
+        new(selection.Document.UUID, selection.Variant.CoreImage?.UUID ?? Guid.Empty);
 
     private static void SetValues(
         ICoreVariant variant,

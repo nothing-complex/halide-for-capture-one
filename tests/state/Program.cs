@@ -55,6 +55,7 @@ if (args.Length != 0)
     }
     if (args[0] == "--verify-grain")
         return childStore.GrainReceipts.Read(childVariant) is { } receipt
+            && receipt.Target == new GrainTarget(Guid.Parse(args[4]), Guid.Parse(args[5]))
             && receipt.Original == new GrainValues(1, 7, 30)
             && receipt.Matches(new GrainValues(2, 35, 60))
             && receipt.Matches(new GrainValues(2, 48, 72)) ? 0 : 15;
@@ -870,31 +871,47 @@ foreach (var boundary in new[] { "before-replace", "after-replace" })
 }
 
 var grainId = Guid.NewGuid();
+var grainTarget = new GrainTarget(Guid.NewGuid(), Guid.NewGuid());
 var grainOriginal = new GrainValues(1, 7, 30);
 var grainFirst = new GrainValues(2, 35, 60);
 var grainSecond = new GrainValues(2, 48, 72);
 Check("legacy variant has no grain receipt", store.GrainReceipts.Read(grainId) is null);
-var initialReceipt = store.GrainReceipts.Prepare(grainId, grainOriginal, grainFirst);
+var initialReceipt = new GrainReceipt(1, grainId, grainOriginal, grainFirst, null);
+store.GrainReceipts.Save(initialReceipt);
+Check("legacy receipt is still readable and accepted for an explicit restore",
+    store.GrainReceipts.Read(grainId) is { Version: 1, Target: null } legacyReceipt
+        && legacyReceipt.IsFor(grainTarget) && legacyReceipt.Matches(grainFirst));
 Check("receipt matches the exact applied native values", initialReceipt.Matches(grainFirst) && !initialReceipt.Matches(grainOriginal));
 Check("receipt rejects unrelated edits", !initialReceipt.Matches(grainFirst with { Impact = 36 }));
-var nextReceipt = store.GrainReceipts.Prepare(grainId, grainFirst, grainSecond);
+var nextReceipt = store.GrainReceipts.Prepare(grainId, grainTarget, grainFirst, grainSecond);
 Check("journal retains original baseline when applying another grain setting", nextReceipt.Original == grainOriginal);
+Check("a subsequent apply binds the legacy receipt to the exact native catalog and RAW",
+    nextReceipt.Version == 2 && nextReceipt.IsFor(grainTarget));
 Check("prepared apply can recover the previous or newly applied values", nextReceipt.Matches(grainFirst) && nextReceipt.Matches(grainSecond));
 Check("separate catalog cannot use grain receipt",
     new VariantLookStore(root, Path.Combine(scratch, "other.cocatalogdb")).GrainReceipts.Read(grainId) is null);
 Check("separate variant cannot use grain receipt", store.GrainReceipts.Read(Guid.NewGuid()) is null);
-RunChild("--verify-grain", root, catalog, grainId.ToString());
-Check("fresh process read the baseline and both crash-window values", true);
+RunChild("--verify-grain", root, catalog, grainId.ToString(), grainTarget.Document.ToString(), grainTarget.Image.ToString());
+Check("fresh process read the native identity, baseline and both crash-window values", true);
 var grainFile = Directory.GetFiles(Path.Combine(scratch, "Look recovery"), grainId.ToString("N") + ".grain.json", SearchOption.AllDirectories).Single();
 var grainBytes = File.ReadAllBytes(grainFile);
+foreach (var foreign in new[] { grainTarget with { Document = Guid.NewGuid() }, grainTarget with { Image = Guid.NewGuid() } })
+{
+    Check("a different native identity cannot claim matching values", !nextReceipt.IsFor(foreign));
+    Throws<InvalidOperationException>("a different native identity cannot replace an existing receipt",
+        () => store.GrainReceipts.Prepare(grainId, foreign, grainSecond, grainFirst));
+    Check("refusing a foreign target preserves the exact receipt", grainBytes.AsSpan().SequenceEqual(File.ReadAllBytes(grainFile)));
+}
+Throws<InvalidDataException>("a bound receipt requires both native identities",
+    () => store.GrainReceipts.Save(nextReceipt with { Target = grainTarget with { Image = Guid.Empty } }));
 using (var locked = new FileStream(grainFile, FileMode.Open, FileAccess.Read, FileShare.None))
-    Throws<IOException>("receipt write cannot proceed when existing data is locked", () => store.GrainReceipts.Prepare(grainId, grainSecond, grainFirst));
+    Throws<IOException>("receipt write cannot proceed when existing data is locked", () => store.GrainReceipts.Prepare(grainId, grainTarget, grainSecond, grainFirst));
 Check("failed grain receipt replacement preserves durable values", grainBytes.AsSpan().SequenceEqual(File.ReadAllBytes(grainFile)));
 File.WriteAllText(grainFile, "{\"Version\":9}");
-Throws<JsonException>("future invalid receipt blocks reapply and remains recoverable", () => store.GrainReceipts.Prepare(grainId, grainSecond, grainFirst));
+Throws<JsonException>("future invalid receipt blocks reapply and remains recoverable", () => store.GrainReceipts.Prepare(grainId, grainTarget, grainSecond, grainFirst));
 Check("invalid grain data remains untouched", File.ReadAllText(grainFile) == "{\"Version\":9}");
 File.WriteAllBytes(grainFile, grainBytes);
-var replacementReceipt = store.GrainReceipts.Prepare(grainId, grainSecond with { Impact = 53 }, grainFirst);
+var replacementReceipt = store.GrainReceipts.Prepare(grainId, grainTarget, grainSecond with { Impact = 53 }, grainFirst);
 Check("explicit apply after external changes takes the current native values as baseline", replacementReceipt.Original.Impact == 53);
 
 var nativeValues = new[] { 1, 2, 3 };

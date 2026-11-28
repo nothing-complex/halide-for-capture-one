@@ -1819,11 +1819,12 @@ internal static class SpektraFilmTool
                     NativeGrain.ReceiptState.MatchesApplied => "Matches the grain applied with Spektrafilm.",
                     NativeGrain.ReceiptState.MatchesOriginal => "Matches the original grain.",
                     NativeGrain.ReceiptState.Changed => "Capture One Grain changed. Restore is unavailable while these values differ.",
+                    NativeGrain.ReceiptState.DifferentTarget => "The saved grain record belongs to a different Capture One catalog or source image.",
                     _ => string.Empty,
                 };
                 var text = detail.Length == 0 ? values : values + Environment.NewLine + detail;
                 if (nativeGrainText.Text != text) nativeGrainText.Text = text;
-                applyGrain.IsEnabled = true;
+                applyGrain.IsEnabled = receipt != NativeGrain.ReceiptState.DifferentTarget;
                 restoreGrain.IsEnabled = receipt == NativeGrain.ReceiptState.MatchesApplied;
             }
             catch (Exception error)

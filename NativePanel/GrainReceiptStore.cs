@@ -9,9 +9,16 @@ internal readonly record struct GrainValues([property: JsonRequired] int Type, [
         && double.IsFinite(Granularity) && Granularity is >= 0 and <= 100;
 }
 
-internal sealed record GrainReceipt([property: JsonRequired] int Version, [property: JsonRequired] Guid Variant,
-    [property: JsonRequired] GrainValues Original, [property: JsonRequired] GrainValues Applied, GrainValues? PreviousApplied)
+internal readonly record struct GrainTarget([property: JsonRequired] Guid Document, [property: JsonRequired] Guid Image)
 {
+    internal bool IsValid => Document != Guid.Empty && Image != Guid.Empty;
+}
+
+internal sealed record GrainReceipt([property: JsonRequired] int Version, [property: JsonRequired] Guid Variant,
+    [property: JsonRequired] GrainValues Original, [property: JsonRequired] GrainValues Applied, GrainValues? PreviousApplied,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GrainTarget? Target = null)
+{
+    internal bool IsFor(GrainTarget target) => Version == 1 || Target == target;
     internal bool Matches(GrainValues current) => current != Original && (current == Applied || current == PreviousApplied);
 }
 
@@ -27,11 +34,13 @@ internal sealed class GrainReceiptStore(string directory)
         return receipt;
     }
 
-    internal GrainReceipt Prepare(Guid variant, GrainValues current, GrainValues next)
+    internal GrainReceipt Prepare(Guid variant, GrainTarget target, GrainValues current, GrainValues next)
     {
         var previous = Read(variant);
+        if (previous?.IsFor(target) == false)
+            throw new InvalidOperationException("The saved grain record belongs to a different Capture One catalog or source image.");
         var owned = previous?.Matches(current) == true;
-        var receipt = new GrainReceipt(1, variant, owned ? previous!.Original : current, next, owned ? current : null);
+        var receipt = new GrainReceipt(2, variant, owned ? previous!.Original : current, next, owned ? current : null, target);
         Save(receipt);
         return receipt;
     }
@@ -47,7 +56,13 @@ internal sealed class GrainReceiptStore(string directory)
 
     private static void Validate(Guid variant, GrainReceipt receipt)
     {
-        if (variant == Guid.Empty || receipt.Variant != variant || receipt.Version != 1
+        var targetValid = receipt.Version switch
+        {
+            1 => receipt.Target is null,
+            2 => receipt.Target is { IsValid: true },
+            _ => false,
+        };
+        if (variant == Guid.Empty || receipt.Variant != variant || !targetValid
             || !receipt.Original.IsValid || !receipt.Applied.IsValid || receipt.PreviousApplied is { IsValid: false })
             throw new InvalidDataException("The native grain restore record has an invalid identity, version or value.");
     }

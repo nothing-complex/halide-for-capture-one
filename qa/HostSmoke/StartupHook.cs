@@ -362,6 +362,15 @@ public static partial class StartupHook
             }
             var exposure = Field(panel, "exposure")!;
             var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_GRAIN_RECOVERY") == "1")
+            {
+                var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
+                var nativeGrain = panelAssembly!.GetType("NativeGrain", true)!;
+                TestNativeGrain(nativeGrain, window, panel, store, variant, toggle, phase == "restart");
+                TestNativeGrainFaultBoundaries(nativeGrain, window, panel, store, variant);
+                File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native grain recovery assertions");
+                return;
+            }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_LOOK_SESSION") == "1")
             {
                 await TestNativeLookSession(panel, spatial, window, store, variant, exposure, toggle);
@@ -1774,6 +1783,7 @@ public static partial class StartupHook
         Check(CanRestore(), "native grain transaction applied with verified restore receipt");
         Check(restoreButton.IsEnabled && effective.Text.Contains("Impact 37", StringComparison.Ordinal)
             && effective.Text.Contains("Matches the grain applied", StringComparison.Ordinal), "effective grain shows the applied native values");
+        if (!restart) TestNativeGrainReceiptIdentity(grain, window, panel, store, variant, applyButton, restoreButton, effective);
 
         Check(Equals(actionName.GetValue(undo), "Spektrafilm: Capture One Grain"),
             "one successful native Grain transaction registers its named Undo entry");

@@ -2,9 +2,64 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json.Nodes;
+using System.Windows.Controls;
 
 public static partial class StartupHook
 {
+    private static void TestNativeGrainReceiptIdentity(Type grain, object window, object panel, object store, Guid variant,
+        Button apply, Button restore, TextBlock effective)
+    {
+        var key = (string)Prop(store, "CatalogIdentity")!;
+        var path = Path.Combine(folder, "Look recovery", key, $"{variant:N}.grain.json");
+        var bytes = File.ReadAllBytes(path);
+        var selector = grain.Assembly.GetType("HostProfile", true)!.GetMethod("ReadSelection", Flags)!;
+        var selected = selector.Invoke(null, new[] { window })!;
+        var nativeDocument = (Guid)Prop(Prop(selected, "Document")!, "UUID")!;
+        var nativeImage = (Guid)Prop(Prop(Prop(selected, "Variant")!, "CoreImage")!, "UUID")!;
+        var current = grain.GetMethod("Read", Flags)!.Invoke(null, new[] { window });
+        var receipt = JsonNode.Parse(bytes)!.AsObject();
+        Check(receipt["Version"]!.GetValue<int>() == 2 && receipt["Target"]!["Document"]!.GetValue<Guid>() == nativeDocument
+            && receipt["Target"]!["Image"]!.GetValue<Guid>() == nativeImage,
+            "the saved grain receipt identifies this exact native catalog and source image");
+
+        try
+        {
+            foreach (var field in new[] { "Document", "Image" })
+            {
+                var foreign = receipt.DeepClone();
+                foreign["Target"]![field] = Guid.NewGuid();
+                var altered = System.Text.Encoding.UTF8.GetBytes(foreign.ToJsonString());
+                File.WriteAllBytes(path, altered);
+                Call(panel, "RefreshNativeGrain", true);
+                Check(!apply.IsEnabled && !restore.IsEnabled && effective.Text.Contains("different Capture One catalog or source image", StringComparison.Ordinal),
+                    $"the native grain tool explains and blocks a mismatched {field} identity");
+                Reject("Apply", new[] { window, store, (object)variant, 2, 88d, 67d });
+                Reject("Restore", new[] { window, store, (object)variant });
+                Check(Equals(current, grain.GetMethod("Read", Flags)!.Invoke(null, new[] { window }))
+                    && altered.SequenceEqual(File.ReadAllBytes(path)),
+                    $"blocked grain commands preserve the native values and exact {field} receipt bytes");
+            }
+        }
+        finally
+        {
+            File.WriteAllBytes(path, bytes);
+            Call(panel, "RefreshNativeGrain", true);
+        }
+        Check(apply.IsEnabled && restore.IsEnabled, "the original identity restores the native grain commands");
+
+        void Reject(string operation, object[] args)
+        {
+            try
+            {
+                grain.GetMethod(operation, Flags)!.Invoke(null, args);
+                throw new InvalidOperationException(operation + " accepted another native grain identity.");
+            }
+            catch (TargetInvocationException error) when (error.InnerException is InvalidOperationException invalid
+                && invalid.Message.Contains("different Capture One catalog or source image", StringComparison.Ordinal)) { }
+        }
+    }
+
     private static void TestNativeGrainFaultBoundaries(Type grain, object window, object panel, object store, Guid variant)
     {
         var selection = new FixtureSelection(panel);

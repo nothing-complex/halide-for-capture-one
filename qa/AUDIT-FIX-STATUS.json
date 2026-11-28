@@ -3976,7 +3976,8 @@
         "Catalog-scoped grain receipts persist the variant UUID, original values, requested values and previously applied values before native changes. Restoration requires an exact match to recorded applied values and is explicit.",
         "Fresh Capture One process restored the prior native settings after forced termination. A genuine subsequent native grain edit prevented restore and retained its value. Saved grain records move with the catalog and film state through verified backup and restore.",
         "The tool reads the durable grain receipt on restart and exposes whether the current values allow Restore. Native Undo, Redo and external mismatches immediately update the restore availability on refresh.",
-        "Updated-catalog restores can omit only grain-only records for variants proved by the archived native document and absent in the related destination. The original receipts and both catalog databases are preserved. Both archived and latest-local restore paths pass 132 checks in Windows PowerShell and PowerShell 7. Native pre-clone and post-clone catalog snapshots with controlled receipts verify the missing-variant case independently."
+        "Updated-catalog restores can omit only grain-only records for variants proved by the archived native document and absent in the related destination. The original receipts and both catalog databases are preserved. Both archived and latest-local restore paths pass 132 checks in Windows PowerShell and PowerShell 7. Native pre-clone and post-clone catalog snapshots with controlled receipts verify the missing-variant case independently.",
+        "Bind new grain writes to the exact native document, variant and original image UUID. The real controls disable Apply and Restore for a foreign document or image even when the variant and grain values match. Both commands preserve the native values and original receipt bytes in that case. Existing version 1 receipts remain readable and are upgraded during a subsequent Apply. Capture One 16.4.6 passes 39 first-launch and 35 restart grain assertions, and portable state tests pass 1,119 assertions. The production backup and restore commands carry the licensed version 2 receipt byte for byte onto a moved catalog."
       ],
       "evidence_paths": [
         "NativePanel/GrainReceiptStore.cs",
@@ -3990,7 +3991,10 @@
         "tests/installer/Test-CatalogBackup.ps1",
         ".test-results/grain7/result.log",
         ".test-results/restore-deleted-grain-20261128/windows-powershell/result.log",
-        ".test-results/grain-native/result.json"
+        ".test-results/grain-native/result.json",
+        ".test-results/host-grain-identity-20261128/host-smoke.log",
+        ".test-results/grain-identity-state-20261128.log",
+        ".test-results/g2-port/verification.json"
       ],
       "remaining_work": [
         "Prove a persistent native adjustment revision to distinguish unrelated changes that happen to return to exactly the same grain values.",
