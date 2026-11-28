@@ -165,6 +165,12 @@ Close Capture One, use `-SavedLooksOnly` with the existing destination and add `
 
 If the related destination no longer contains a variant that had only a native Grain restore record, the restore leaves that record at the source and recovers the other edits. A missing variant with a saved film look still stops the restore.
 
+To archive grain-only receipts after deleting variants, close Capture One and select an earlier verified backup from the same catalog path. The preview checks that each candidate still matches the saved receipt and that the variant existed in the backup and is absent from the current catalog. Add `-Apply` to move the verified receipts into that catalog’s `Look recovery` scope under `Deleted grain`. Later joint backups include those bytes. If you need an active receipt for the deleted variant again, restore from the backup that still contains the variant and its active receipt.
+
+```powershell
+.\Restore-SpektrafilmCatalog.ps1 -BackupDatabase 'C:\Backups\Catalog.cocatalogdb' -DestinationDatabase 'D:\Photos\Catalog.cocatalogdb' -ArchiveDeletedGrain
+```
+
 If a restore stops partway through, rerun the original command with `-Apply`. For an existing catalog, the Spektrafilm launcher can also resume the restore before it opens Capture One. Keep the original backup files together until the restore finishes. A retry checks any files already published and preserves them if they changed.
 
 To uninstall, close Capture One, delete the **Spektrafilm for Capture One** desktop shortcut, and remove the installation folder printed by the installer. Keep the saved looks and catalog backups under `%LOCALAPPDATA%\FilmToolsForCaptureOne` if you want to use them later. If you used portable mode, remove the extracted folder.

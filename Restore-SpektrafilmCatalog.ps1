@@ -6,6 +6,7 @@ param(
     [switch] $SavedLooksOnly,
     [switch] $AllowUpdatedCatalog,
     [switch] $LatestLocalLooks,
+    [switch] $ArchiveDeletedGrain,
     [switch] $Apply
 )
 
@@ -14,6 +15,9 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 if ($AllowUpdatedCatalog -and !$SavedLooksOnly) { throw 'Use -AllowUpdatedCatalog with -SavedLooksOnly.' }
 if ($LatestLocalLooks -and !$SavedLooksOnly) { throw 'Use -LatestLocalLooks with -SavedLooksOnly.' }
+if ($ArchiveDeletedGrain -and ($SavedLooksOnly -or $AllowUpdatedCatalog -or $LatestLocalLooks)) {
+    throw 'Run -ArchiveDeletedGrain separately from a catalog restore.'
+}
 
 function Get-PlainPath([string] $path, [switch] $AllowMissing) {
     $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
@@ -37,11 +41,12 @@ function Get-VerifiedLookVariantIds([string[]] $paths, [switch] $ExcludeGrainRec
     $names = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     $variants = New-Object 'System.Collections.Generic.HashSet[Guid]'
     foreach ($path in $paths) {
-        if ($path -cnotmatch '^(Variant looks/[0-9a-f]{32}(\.json|\.previous\.look)|Look recovery/[0-9a-f]{32}\.(pending|grain|identity)\.json|Look recovery/Preserved originals/[0-9a-f]{32}-[A-Za-z0-9-]+\.json)$' -or
+        if ($path -cnotmatch '^(Variant looks/[0-9a-f]{32}(\.json|\.previous\.look)|Look recovery/[0-9a-f]{32}\.(pending|grain|identity)\.json|Look recovery/Preserved originals/[0-9a-f]{32}-[A-Za-z0-9-]+\.json|Look recovery/Deleted grain/[0-9a-f]{32}-[0-9a-f]{64}\.json)$' -or
             !$names.Add($path)) {
             throw 'The backup manifest has an invalid or duplicate state entry.'
         }
         if ($path.EndsWith('.identity.json', [StringComparison]::Ordinal)) { continue }
+        if ($path.StartsWith('Look recovery/Deleted grain/', [StringComparison]::Ordinal)) { continue }
         if ($ExcludeGrainReceipts -and $path.EndsWith('.grain.json', [StringComparison]::Ordinal)) { continue }
         $leaf = $path.Substring($path.LastIndexOf('/') + 1)
         [void]$variants.Add([Guid]::ParseExact($leaf.Substring(0, 32), 'N'))
@@ -108,6 +113,91 @@ function Read-Manifest([string] $path) {
     return $document
 }
 
+function Move-VerifiedDeletedGrain([string] $backup, [string] $destination, [string] $dataRoot, [string] $catalogKey,
+    [string] $receiptPath, [string] $lookArchive, $manifest, [switch] $Apply) {
+    if ($manifest.catalogKey -ine $catalogKey) { throw 'Choose a verified backup from this exact catalog path.' }
+    if (Get-Process -Name CaptureOne -ErrorAction SilentlyContinue) {
+        throw 'Close Capture One before archiving deleted-variant grain receipts.'
+    }
+    $destinationStream = $databaseStream = $archiveStream = $lease = $null
+    try {
+        $destinationStream = [IO.File]::Open($destination, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        $databaseStream = [IO.File]::Open($backup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        $archiveStream = [IO.File]::Open($lookArchive, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        foreach ($suffix in '-wal', '-shm', '-journal') {
+            if ((Test-Path -LiteralPath ($destination + $suffix)) -or (Test-Path -LiteralPath ($backup + $suffix))) {
+                throw 'Close the catalog and resolve its SQLite sidecar files before archiving.'
+            }
+        }
+        if ((Get-FileHash -InputStream $databaseStream -Algorithm SHA256).Hash -ne $manifest.catalogSha256 -or
+            (Get-FileHash -InputStream $archiveStream -Algorithm SHA256).Hash -ne $manifest.looksSha256) {
+            throw 'Catalog or saved-look archive checksum failed.'
+        }
+        $archiveStream.Position = 0
+        $zip = New-Object IO.Compression.ZipArchive($archiveStream, [IO.Compression.ZipArchiveMode]::Read, $true)
+        try { Copy-VerifiedState $zip $manifest $catalogKey @{} } finally { $zip.Dispose() }
+        Confirm-CatalogIntegrity $destination
+
+        if ($Apply) {
+            $leasePath = Get-PlainPath ($receiptPath + '.lock') -AllowMissing
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $leasePath))
+            $lease = [IO.File]::Open($leasePath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        }
+        if (Read-CatalogRestoreReceipt $receiptPath) { throw 'Resume the interrupted restore before archiving grain receipts.' }
+        $files = @(Get-CatalogLookFiles $dataRoot $catalogKey)
+        $required = [Collections.Generic.HashSet[Guid]]::new([Guid[]]@(Get-VerifiedLookVariantIds $files.Relative -ExcludeGrainReceipts))
+        $archived = @{}
+        foreach ($record in $manifest.files) { $archived[$record.path] = $record.sha256 }
+        $proofs = @()
+        $candidates = @{}
+        foreach ($file in $files) {
+            if ($file.Relative -cnotmatch '^Look recovery/([0-9a-f]{32})\.grain\.json$') { continue }
+            $id = [Guid]::ParseExact($Matches[1], 'N')
+            if ($required.Contains($id) -or !$archived.ContainsKey($file.Relative)) { continue }
+            $source = Get-PlainPath $file.Path
+            $stream = [IO.File]::Open($source, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            try {
+                if ($stream.Length -lt 2 -or $stream.Length -gt 2048) { throw 'A grain receipt has an invalid size.' }
+                $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+                if ($hash -ne $archived[$file.Relative]) { continue }
+                $stream.Position = 0
+                $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false, $true))
+                try { $grain = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            } finally { $stream.Dispose() }
+            if ([Guid]$grain.Variant -ne $id -or $grain.Version -notin 1,2) {
+                throw 'A grain receipt has an invalid version or variant identity.'
+            }
+            if ($grain.Version -eq 2) {
+                $proofs += [pscustomobject]@{ Variant=$id; Document=[Guid]$grain.Target.Document; Image=[Guid]$grain.Target.Image }
+            }
+            $candidates[$id] = [pscustomobject]@{ Source=$source; Hash=$hash }
+        }
+        $removed = [Guid[]]@(Confirm-RelatedCatalogs $backup $destination @() $proofs ([Guid[]]@($candidates.Keys)))
+        $moves = foreach ($id in $removed) {
+            $candidate = $candidates[$id]
+            $leaf = $id.ToString('N') + '-' + $candidate.Hash.ToLowerInvariant() + '.json'
+            $target = Get-PlainPath (Join-Path (Join-Path (Split-Path -Parent $candidate.Source) 'Deleted grain') $leaf) -AllowMissing
+            if (Test-Path -LiteralPath $target) { throw 'The grain archive already has that receipt. Both copies were preserved.' }
+            [pscustomobject]@{ Source=$candidate.Source; Hash=$candidate.Hash; Target=$target }
+        }
+        foreach ($move in $moves) {
+            if (!$Apply) { continue }
+            if ((Get-FileHash -LiteralPath $move.Source -Algorithm SHA256).Hash -ne $move.Hash) {
+                throw 'A current grain receipt changed after verification. Its new copy was preserved.'
+            }
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $move.Target))
+            [IO.File]::Move($move.Source, $move.Target)
+        }
+        if ($Apply) { Write-Output "Archived $($removed.Length) deleted-variant grain receipt(s) in Look recovery/Deleted grain." }
+        else { Write-Output "Verified $($removed.Length) deleted-variant grain receipt(s). Run the same command with -Apply to archive them." }
+    } finally {
+        if ($lease) { $lease.Dispose() }
+        if ($archiveStream) { $archiveStream.Dispose() }
+        if ($databaseStream) { $databaseStream.Dispose() }
+        if ($destinationStream) { $destinationStream.Dispose() }
+    }
+}
+
 function Copy-VerifiedState($zip, $manifest, [string] $catalogKey, [hashtable] $staging, [Guid[]] $removedGrain = @()) {
     $writing = $staging.Count -ne 0
     $omitted = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -136,6 +226,10 @@ function Copy-VerifiedState($zip, $manifest, [string] $catalogKey, [hashtable] $
         try { $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
         finally { $stream.Dispose() }
         if ($hash -ne $record.sha256) { throw "Saved-look backup entry checksum failed: $($record.path)" }
+        if ($record.path.StartsWith('Look recovery/Deleted grain/', [StringComparison]::Ordinal) -and
+            !$record.path.EndsWith('-' + $hash.ToLowerInvariant() + '.json', [StringComparison]::Ordinal)) {
+            throw 'The archived grain receipt name does not match its checksum.'
+        }
         if ($record.path.EndsWith('.identity.json', [StringComparison]::Ordinal)) {
             $null = Read-VariantIdentityProof $record.path ($entry.Open()) $entry.Length
         }
@@ -266,7 +360,7 @@ if ($resuming -and ($job.BackupDatabase -ine $backup -or $job.SavedLooksOnly -ne
     $job.AllowUpdatedCatalog -ne [bool]$AllowUpdatedCatalog -or [bool]$job.LatestLocalLooks -ne [bool]$LatestLocalLooks)) {
     throw 'This catalog has an interrupted restore. Retry the original backup and restore options.'
 }
-if ($SavedLooksOnly) {
+if ($SavedLooksOnly -or $ArchiveDeletedGrain) {
     if (!(Test-Path -LiteralPath $destination -PathType Leaf)) { throw 'Choose the existing catalog copy that matches the backup.' }
 } elseif (!$resuming -and (Test-Path -LiteralPath $destination)) {
     throw 'Choose a new catalog filename. Restore requires an unused destination.'
@@ -278,6 +372,10 @@ foreach ($suffix in '-wal', '-shm', '-journal') {
 }
 $manifest = Read-Manifest (Get-PlainPath ($backup + '.manifest.json'))
 $lookArchive = Get-PlainPath ($backup + '.spektrafilm.zip')
+if ($ArchiveDeletedGrain) {
+    Move-VerifiedDeletedGrain $backup $destination $dataRoot $catalogKey $receiptPath $lookArchive $manifest -Apply:$Apply
+    return
+}
 if ($resuming -and ($job.BackupHash -ne $manifest.catalogSha256 -or $job.ArchiveHash -ne $manifest.looksSha256)) {
     throw 'The interrupted catalog restore requires its original verified backup generation.'
 }

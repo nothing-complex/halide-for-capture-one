@@ -467,7 +467,8 @@ foreach ($name in $failures.Keys) {
 # Both restore routes should publish the surviving edit and leave the sources intact.
 $normalDataRoot = $userData
 $userData = Join-Path $root 'deleted-grain-state'
-$grainSource = $databasesByName.updated
+$grainSource = Join-Path $identityFixtures 'grain-source.cocatalogdb'
+[IO.File]::Copy($databasesByName.updated, $grainSource)
 $grainSourceKey = Get-CatalogKey $grainSource
 $sourceLook = Join-Path (Join-Path (Join-Path $userData 'Variant looks') $grainSourceKey) '11111111111111111111111111111111.json'
 $sourceReceipts = Join-Path (Join-Path $userData 'Look recovery') $grainSourceKey
@@ -477,7 +478,9 @@ $sourceReceipts = Join-Path (Join-Path $userData 'Look recovery') $grainSourceKe
 [IO.File]::Copy($grain, (Join-Path $sourceReceipts '11111111111111111111111111111111.grain.json'))
 $deletedReceipt = Join-Path $sourceReceipts '33333333333333333333333333333333.grain.json'
 $deletedValues = Get-Content -LiteralPath $grain -Raw | ConvertFrom-Json
+$deletedValues.Version = 2
 $deletedValues.Variant = '33333333-3333-3333-3333-333333333333'
+$deletedValues | Add-Member NoteProperty Target @{Document='22222222-2222-2222-2222-222222222222';Image='55555555-5555-5555-5555-555555555555'}
 [IO.File]::WriteAllText($deletedReceipt, ($deletedValues | ConvertTo-Json -Depth 4 -Compress))
 $deletedHash = (Get-FileHash -LiteralPath $deletedReceipt).Hash
 $withDeletedGrain = Save-CatalogBackup $grainSource
@@ -512,6 +515,48 @@ try {
         -SavedLooksOnly -AllowUpdatedCatalog -LatestLocalLooks -Apply
 } catch { $failure = $_.Exception.Message }
 Assert ($failure -match 'does not uniquely identify' -and !(Test-CatalogLookState (Get-CatalogKey $target))) 'A deleted variant with a saved film look still blocks the restore'
+
+$archiveGrain = @{BackupDatabase=$withDeletedGrain; DestinationDatabase=$grainSource; UserDataRoot=$userData; ArchiveDeletedGrain=$true}
+$preview = & $restore @archiveGrain
+Assert (($preview -join ' ') -match 'Verified 0 deleted-variant' -and (Test-Path -LiteralPath $deletedReceipt)) 'Keep an in-catalog variant grain receipt'
+[IO.File]::Copy($databasesByName.original, $grainSource, $true)
+$currentHash = (Get-FileHash -LiteralPath $grainSource).Hash
+$preview = & $restore @archiveGrain
+Assert (($preview -join ' ') -match 'Verified 0 deleted-variant' -and (Test-Path -LiteralPath $deletedReceipt)) 'Keep an absent variant with a saved film look in the active scope'
+Remove-Item -LiteralPath $deletedLook
+$archiveName = '33333333333333333333333333333333-' + $deletedHash.ToLowerInvariant() + '.json'
+$archiveDir = Join-Path $sourceReceipts 'Deleted grain'
+$archivedGrainFile = Join-Path $archiveDir $archiveName
+$preview = & $restore @archiveGrain
+Assert (($preview -join ' ') -match 'Verified 1 deleted-variant' -and (Test-Path -LiteralPath $deletedReceipt) -and
+    !(Test-Path -LiteralPath $archiveDir)) 'Preview confirms the native deletion without moving any state'
+[IO.File]::WriteAllText($deletedReceipt, 'new receipt bytes after backup')
+$preview = & $restore @archiveGrain
+Assert (($preview -join ' ') -match 'Verified 0 deleted-variant' -and [IO.File]::ReadAllText($deletedReceipt) -ceq 'new receipt bytes after backup') 'Preserve a receipt whose bytes postdate the selected backup'
+[IO.File]::WriteAllText($deletedReceipt, ($deletedValues | ConvertTo-Json -Depth 4 -Compress))
+[IO.File]::Copy($databasesByName.otherDocument, $grainSource, $true)
+$failure = $null
+try { $null = & $restore @archiveGrain -Apply } catch { $failure=$_.Exception.Message }
+Assert ($failure -match 'different native document identity' -and (Test-Path -LiteralPath $deletedReceipt) -and
+    !(Test-Path -LiteralPath $archiveDir)) 'A different native document at the same path cannot archive grain'
+[IO.File]::Copy($databasesByName.original, $grainSource, $true)
+$result = & $restore @archiveGrain -Apply
+Assert (($result -join ' ') -match 'Archived 1 deleted-variant' -and !(Test-Path -LiteralPath $deletedReceipt) -and
+    (Get-FileHash -LiteralPath $archivedGrainFile).Hash -eq $deletedHash -and
+    (Get-FileHash -LiteralPath $sourceLook).Hash -eq $baseHash -and
+    (Get-FileHash -LiteralPath (Join-Path $sourceReceipts '11111111111111111111111111111111.grain.json')).Hash -eq (Get-FileHash -LiteralPath $grain).Hash -and
+    (Get-FileHash -LiteralPath $grainSource).Hash -eq $currentHash -and
+    (Get-FileHash -LiteralPath ($withDeletedGrain + '.spektrafilm.zip')).Hash -eq $archiveHash) 'Archive only the proved receipt and keep all other bytes exact'
+$result = & $restore @archiveGrain -Apply
+Assert (($result -join ' ') -match 'Archived 0 deleted-variant' -and (Get-FileHash -LiteralPath $archivedGrainFile).Hash -eq $deletedHash) 'Rerunning archival preserves the original archived bytes'
+$afterArchiveBackup = Save-CatalogBackup $grainSource
+$afterArchiveTarget = Join-Path $identityFixtures 'restored-grain-archive.cocatalogdb'
+[IO.File]::Copy($grainSource, $afterArchiveTarget)
+$null = & $restore -BackupDatabase $afterArchiveBackup -DestinationDatabase $afterArchiveTarget -UserDataRoot $userData -SavedLooksOnly -Apply
+$restoredArchive = @(Get-CatalogLookFiles $userData (Get-CatalogKey $afterArchiveTarget) |
+    Where-Object Relative -ceq ('Look recovery/Deleted grain/' + $archiveName))
+Assert ($restoredArchive.Count -eq 1 -and (Get-FileHash -LiteralPath $restoredArchive[0].Path).Hash -eq $deletedHash -and
+    (Get-FileHash -LiteralPath $afterArchiveTarget).Hash -eq $currentHash) 'A subsequent joint backup carries the recoverable archived receipt byte for byte'
 $userData = $normalDataRoot
 
 # The launcher backs up the selected closed copy, then discovers a source without
