@@ -49,6 +49,8 @@ public static partial class StartupHook
     static object? Field(object value, string name) => value.GetType().GetField(name, Flags)?.GetValue(value);
     static object? Prop(object value, string name) => value.GetType().GetProperty(name, Flags)!.GetValue(value);
     static object? Call(object value, string name, params object?[] args) => value.GetType().GetMethod(name, Flags)!.Invoke(value, args);
+    static Guid? DisplayedVariant(object panel) =>
+        (Guid?)(panel.GetType().GetProperty("DisplayedVariant", Flags)?.GetValue(panel) ?? Field(panel, "displayedVariant"));
     static void Check(bool value, string description)
     {
         if (!value) throw new InvalidOperationException(description);
@@ -99,10 +101,14 @@ public static partial class StartupHook
                 return;
             }
             Call(panel, "SyncSelection");
-            // Optical parity also runs against the published, pre-session panel.
-            var selected = panel.GetType().GetProperty("DisplayedVariant", Flags)?.GetValue(panel) ?? Field(panel, "displayedVariant");
+            var selected = DisplayedVariant(panel);
             Check(selected is Guid, "selected image bound to panel");
             var variant = (Guid)selected!;
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_LOOK_PARITY") is { Length: > 0 } parityDirectory)
+            {
+                await TestNativeLookParity(panel, spatial, store, parityDirectory);
+                return;
+            }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE") == "1")
             {
                 await TestViewerCacheAllowance(panel, spatial);

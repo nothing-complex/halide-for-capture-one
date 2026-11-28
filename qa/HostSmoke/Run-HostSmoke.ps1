@@ -36,6 +36,8 @@ param(
     [switch] $NativeVariantLineage,
     [switch] $NativeSupportDiagnostics,
     [switch] $NativeLookSession,
+    [string] $NativeLookParityDirectory,
+    [switch] $RecordNativeLookSources,
     [string] $MetadataFixtureRoot,
     [switch] $SkipRestart,
     [switch] $CheckOrdinaryLaunch,
@@ -83,6 +85,24 @@ if ($OrdinaryLaunchOnly) {
     }
 }
 if ($NativeLookBatchCrash) { $NativeLookBatch=$true }
+if ($NativeLookParityDirectory) {
+    $allowed=@('NativeLookParityDirectory','SourceCatalog','NativeSettingsConfig','CaptureOnePath',
+        'ResultsDirectory','LaunchWindowStyle','PackagedRuntime','RecordNativeLookSources')
+    if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'Native look parity needs its own copied catalog and verified preferences backup.'
+    }
+    $NativeLookParityDirectory=(Resolve-Path -LiteralPath $NativeLookParityDirectory).ProviderPath
+    foreach($mode in 'print','scan','scan-inverted') {
+        $look=Get-Item -LiteralPath (Join-Path $NativeLookParityDirectory "renderer-look-$mode.json")
+        if ($look.PSIsContainer -or ($look.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Pass regular serialized look specimens from the baseline optical fixture.'
+        }
+    }
+    $SkipRestart=$true
+    $ShowTool=$true
+} elseif ($RecordNativeLookSources) {
+    throw 'Recording developed sources requires the native look parity fixture.'
+}
 if ($NativeLookSession) {
     $allowed=@('NativeLookSession','SourceCatalog','NativeSettingsConfig','CaptureOnePath','ResultsDirectory','LaunchWindowStyle')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
@@ -847,7 +867,7 @@ $names=@(
     'SPEKTRAFILM_SHOW_TOOL','SPEKTRAFILM_HOST_PROOF_TEST','SPEKTRAFILM_HOST_CATALOG_ISOLATION',
     'SPEKTRAFILM_HOST_VIEWER_LAYOUTS','SPEKTRAFILM_HOST_FLOATING_WORKSPACE','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_ORDER','SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL',
     'SPEKTRAFILM_HOST_DURABLE_EDITS','SPEKTRAFILM_HOST_JOURNAL_SAVES','SPEKTRAFILM_HOST_DURABLE_VIEWER',
-    'SPEKTRAFILM_HOST_SLIDER_INTERACTION','SPEKTRAFILM_HOST_OPTICAL_AVAILABILITY','SPEKTRAFILM_HOST_LOOK_BATCH','SPEKTRAFILM_HOST_BATCH_EXPORT','SPEKTRAFILM_HOST_VARIANT_LINEAGE','SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS','SPEKTRAFILM_HOST_LOOK_SESSION','SPEKTRAFILM_HOST_METADATA_FIXTURE',
+    'SPEKTRAFILM_HOST_SLIDER_INTERACTION','SPEKTRAFILM_HOST_OPTICAL_AVAILABILITY','SPEKTRAFILM_HOST_LOOK_BATCH','SPEKTRAFILM_HOST_BATCH_EXPORT','SPEKTRAFILM_HOST_VARIANT_LINEAGE','SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS','SPEKTRAFILM_HOST_LOOK_SESSION','SPEKTRAFILM_HOST_LOOK_PARITY','SPEKTRAFILM_HOST_RECORD_LOOK_SOURCES','SPEKTRAFILM_HOST_METADATA_FIXTURE',
     'SPEKTRAFILM_HOST_VIEWER_CHURN','SPEKTRAFILM_HOST_VIEWER_CHURN_RESOLUTION','SPEKTRAFILM_HOST_VIEWER_TELEMETRY_SECONDS','SPEKTRAFILM_HOST_EXPORT_INTERRUPTION',
     'SPEKTRAFILM_HOST_NATIVE_VIEWER_BASELINE','SPEKTRAFILM_HOST_OTHER_CATALOG',
     'SPEKTRAFILM_HOST_NATIVE_LIFETIME',
@@ -890,6 +910,8 @@ try {
     $env:SPEKTRAFILM_HOST_VARIANT_LINEAGE=if($NativeVariantLineage){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS=if($NativeSupportDiagnostics){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_LOOK_SESSION=if($NativeLookSession){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_LOOK_PARITY=$NativeLookParityDirectory
+    $env:SPEKTRAFILM_HOST_RECORD_LOOK_SOURCES=if($RecordNativeLookSources){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_METADATA_FIXTURE=$MetadataFixtureRoot
     $env:SPEKTRAFILM_HOST_VIEWER_CHURN=if($ViewerChurn){[string]$ViewerChurn}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_CHURN_RESOLUTION=if($ViewerChurn){$ViewerChurnResolution}else{$null}
