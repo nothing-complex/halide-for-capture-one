@@ -102,8 +102,8 @@ internal sealed partial class VariantLookStore
         Directory.CreateDirectory(directory);
         PanelFiles.WriteAtomically(primary, stream => stream.Write(edit.Json), () => Guard(edit.BaseHash),
             overwrite: edit.BaseHash is not null, discardOnProcessExit: true);
-        Guard(edit.Hash);
-        File.Delete(journalPath);
+        if (FileHash(primary) != edit.Hash || !PanelFiles.DeleteIfExact(journalPath, journalHash, long.MaxValue))
+            throw new InvalidDataException("The look or journal changed before the damaged journal could be retired. Both versions were kept.");
     }
 
     private void WritePreviousGeneration(Guid variant, byte[] bytes, string digest, Action? guard = null, bool flushToDisk = true)

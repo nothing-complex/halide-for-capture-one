@@ -110,9 +110,9 @@ internal static class PanelFiles
         }
     }
 
-    internal static bool DeleteIfExact(string path, string receipt)
+    internal static bool DeleteIfExact(string path, string receipt, long maximumBytes = MaxPresetBytes)
     {
-        static bool Matches(FileStream stream, string receipt) => stream.Length <= MaxPresetBytes
+        bool Matches(FileStream stream) => stream.Length <= maximumBytes
             && Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)) == receipt;
 
         if (OperatingSystem.IsWindows())
@@ -127,7 +127,7 @@ internal static class PanelFiles
                 throw new IOException("Could not open the saved recovery checkpoint for retirement.", new Win32Exception(error));
             }
             using var file = new FileStream(handle, FileAccess.Read);
-            if (!Matches(file, receipt))
+            if (!Matches(file))
                 return false;
             byte remove = 1;
             if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref remove, 1))
@@ -138,7 +138,7 @@ internal static class PanelFiles
         try
         {
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
-            if (!Matches(file, receipt))
+            if (!Matches(file))
                 return false;
             File.Delete(path);
             return true;

@@ -221,6 +221,23 @@ Throws<IOException>("final guard failure", () => PanelFiles.WriteAtomically(stat
 Check("final guard failure preserves file", File.ReadAllBytes(stateFile).SequenceEqual(bytes));
 Check("atomic write temporary files cleaned", Directory.GetFiles(Path.GetDirectoryName(stateFile)!, ".spektra-*.tmp").Length == 0);
 
+var retirement = Path.Combine(scratch, "verified-journal-retirement.generations");
+var journalBytes = new byte[PanelFiles.MaxPresetBytes + 96];
+File.WriteAllBytes(retirement, journalBytes);
+var retirementReceipt = Convert.ToHexString(SHA256.HashData(journalBytes));
+Check("ordinary recovery checkpoint retirement still rejects an oversized file",
+    !PanelFiles.DeleteIfExact(retirement, retirementReceipt));
+var foreignJournal = retirement + ".external";
+journalBytes[0] = 1;
+File.WriteAllBytes(foreignJournal, journalBytes);
+File.Move(foreignJournal, retirement, overwrite: true);
+Check("explicit retirement refuses the journal renamed in after the archived digest was taken",
+    !PanelFiles.DeleteIfExact(retirement, retirementReceipt, long.MaxValue)
+    && File.ReadAllBytes(retirement).SequenceEqual(journalBytes));
+File.WriteAllBytes(retirement, new byte[journalBytes.Length]);
+Check("explicit retirement removes the exact archived journal even beyond the preset size limit",
+    PanelFiles.DeleteIfExact(retirement, retirementReceipt, long.MaxValue) && !File.Exists(retirement));
+
 var boundaryId = Guid.NewGuid();
 var boundaryRoot = Path.Combine(scratch, new string('s', 140), "Variant looks");
 var boundaryStore = new VariantLookStore(boundaryRoot, catalog);
