@@ -178,7 +178,7 @@ public static partial class StartupHook
 
         async Task TestNativeComparison()
         {
-            var previous = Field(spatial, "viewerFrame") as BitmapSource;
+            var previous = (BitmapSource)Field(spatial, "viewerFrame")!;
             var selectedAttachment = Field(viewer, "attachment")!;
             var model = LiveViewerModel(Prop(selectedAttachment, "View")!);
             var modelType = model.GetType();
@@ -187,27 +187,52 @@ public static partial class StartupHook
                     .Where(member => System.Text.RegularExpressions.Regex.IsMatch(member.Name, "scale|zoom|pan|translat", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                     .Select(member => member.ToString()!)));
             selectedMode.SetValue(comparison, Enum.Parse(selectedMode.PropertyType, "FullScreen"));
-            Call(comparison, "ToggleOn");
-            var started = Stopwatch.GetTimestamp();
-            do
+            await EnterFullView();
+            Call(comparison, "ToggleOff");
+            await RenderLayout(1, 0);
+            Check(ReferenceEquals(Field(spatial, "viewerFrame"), previous),
+                "ending native Before/After returns to the same cached selected film bitmap");
+
+            var exposure = Field(panel, "exposure")!;
+            var edit = exposure.GetType().GetProperty("Value", Flags)!;
+            var originalExposure = (double)edit.GetValue(exposure)!;
+            await EnterFullView();
+            try
             {
-                var current = Field(viewer, "attachment");
-                if (current is not null && Prop(current, "Item") is { } item
-                    && Prop(Prop(item, "BeforeAfterLabelsViewModel")!, "HasBeforeView") is true
-                    && (Prop(viewer, "UnavailableReason") as string)?.Contains("Before/After", StringComparison.Ordinal) == true
-                    && !ImageLayers(Grid()).OfType<BitmapSource>().Any(allFilmFrames.Contains))
+                edit.SetValue(exposure, originalExposure >= 1 ? originalExposure - .25 : originalExposure + .25);
+                Check(Prop(comparison, "IsEnabled") is false,
+                    "a film exposure movement exits native Full View Before/After immediately");
+                await RenderLayout(1, 0);
+                Check(!ReferenceEquals(Field(spatial, "viewerFrame"), previous),
+                    "the same Viewer now paints the newly edited film image in After");
+            }
+            finally
+            {
+                Call(comparison, "ToggleOff");
+                edit.SetValue(exposure, originalExposure);
+            }
+            await RenderLayout(1, 0);
+
+            async Task EnterFullView()
+            {
+                Call(comparison, "ToggleOn");
+                var started = Stopwatch.GetTimestamp();
+                do
                 {
-                    Check(previous is not null && Prop(comparison, "IsEnabled") is true,
-                        $"native Before/After ({Prop(comparison, "SelectedMode")}) creates its before view and excludes Spektrafilm from the drawing");
-                    Call(comparison, "ToggleOff");
-                    await RenderLayout(1, 0);
-                    Check(ReferenceEquals(Field(spatial, "viewerFrame"), previous),
-                        "ending native Before/After returns to the same cached selected film bitmap");
-                    return;
-                }
-                await Task.Delay(100);
-            } while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20));
-            throw new InvalidOperationException($"Capture One did not suspend the film overlay in its native comparison mode. State: {Prop(viewer, "UnavailableReason")}");
+                    var current = Field(viewer, "attachment");
+                    if (current is not null && Prop(current, "Item") is { } item
+                        && Prop(Prop(item, "BeforeAfterLabelsViewModel")!, "HasBeforeView") is true
+                        && (Prop(viewer, "UnavailableReason") as string)?.Contains("Before/After", StringComparison.Ordinal) == true
+                        && !ImageLayers(Grid()).OfType<BitmapSource>().Any(allFilmFrames.Contains))
+                    {
+                        Check(Prop(comparison, "IsEnabled") is true,
+                            "native Full View Before/After creates its before view and excludes Spektrafilm from the drawing");
+                        return;
+                    }
+                    await Task.Delay(100);
+                } while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20));
+                throw new InvalidOperationException($"Capture One did not suspend the film overlay in its native comparison mode. State: {Prop(viewer, "UnavailableReason")}");
+            }
         }
 
         try

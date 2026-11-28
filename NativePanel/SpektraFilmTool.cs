@@ -1533,6 +1533,7 @@ internal static class SpektraFilmTool
                 var edit = lookEdits.Queue(variant, look, entryName);
                 FlushLooksFor(variant);
                 RecordLookEdit(edit);
+                opticalPreview.EndFullViewComparison(variant);
             }
             catch (Exception error)
             {

@@ -601,6 +601,8 @@ internal sealed partial class SpatialPreview : IDisposable
         RequestRefresh();
     }
 
+    internal void EndFullViewComparison(Guid variant) => viewer.EndFullViewComparison(variant);
+
     internal void RequestRefresh()
     {
         if (loading || !enabled || disposed)

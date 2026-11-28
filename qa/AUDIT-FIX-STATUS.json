@@ -3452,7 +3452,8 @@
         "Passed 22 actual layout assertions with selection changes inside multi-image layouts and one-to-four view transitions. WPF paint tree checks confirmed the selected film drawing and absence of recorded film bitmaps in the other views. The full licensed suite passed 202 first and 206 restart assertions.",
         "A focused 26-assertion live fixture activated Capture One Before/After in its FullScreen comparison mode. The before view existed, WPF contained no film drawing, and returning to the regular Viewer repainted the identical cached film bitmap. The fixture restored the initial native preference.",
         "In the native Split View Slider, draw the live film only in the selected After viewer when the host realizes separate complementary clips for the same original and document. Keep native Before, including its composition corrections. Show source continues to mean the current Capture One development before the film effect. Use the existing whole-frame render in the split and restrict film pixel readouts to the native After clip.",
-        "Pass 30 licensed Capture One 16.4.6.2414 assertions on the copied four-RAW catalog. Inspect the actual WPF clips and paint tree at three split positions across DNG and NEF, measure film pixel readouts on each side, verify live exposure and selection updates, and restore the original comparison preferences. The donor catalog verifies. The Windows contracts pass 12,709 assertions with the unrelated symlink case skipped for lack of privilege."
+        "Pass 30 licensed Capture One 16.4.6.2414 assertions on the copied four-RAW catalog. Inspect the actual WPF clips and paint tree at three split positions across DNG and NEF, measure film pixel readouts on each side, verify live exposure and selection updates, and restore the original comparison preferences. The donor catalog verifies. The Windows contracts pass 12,709 assertions with the unrelated symlink case skipped for lack of privilege.",
+        "A film adjustment to the active selected variant now ends Capture One Full View Before/After through its native controller. Full View still shows the native Before during passive comparison. Split View remains active and paints the live edit only in After. The targeted 16.4.6 fixture passes 35 assertions, restores the native preferences and verifies the donor catalog without exporting images."
       ],
       "evidence_paths": [
         "NativePanel/ViewerPreview.cs",
@@ -3464,7 +3465,8 @@
         ".test-results/host-native-split-film-20261128/viewer-split-comparison.json",
         ".test-results/host-native-split-rebind-final-20261128/viewer-split-comparison.json",
         ".test-results/host-native-split-rebind-final-20261128/host-smoke.log",
-        ".test-results/split-compare-viewer-contracts-20261128.log"
+        ".test-results/split-compare-viewer-contracts-20261128.log",
+        ".test-results/host-full-view-look-edit-20261128/host-smoke.log"
       ],
       "remaining_work": [
         "Expand beyond the sole selected attachment only after a shared memory/GPU budget and per-view identity registry are verified.",

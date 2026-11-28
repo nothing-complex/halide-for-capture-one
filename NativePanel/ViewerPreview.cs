@@ -229,6 +229,29 @@ internal sealed class ViewerPreview : IDisposable
         if (!enabled) PixelChanged?.Invoke(null);
     }
 
+    internal void EndFullViewComparison(Guid variant)
+    {
+        if (attachment is not { } current || current.VariantId != variant
+            || current.Item.BeforeAfterLabelsViewModel is not { HasBeforeView: true })
+            return;
+        try
+        {
+            if (!ReferenceEquals(HostDocumentAccess.Current()?.ActiveDocument(), current.Document)
+                || !IsSelected(current.Document, variant))
+                return;
+            var program = window.GetType().Assembly.GetType("P1.C1.Program");
+            var comparison = program?.GetProperty("VariantViewToggleManager", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                ?.GetValue(null);
+            if (comparison is not null && Get(comparison, "IsEnabled") is true
+                && Get(comparison, "SelectedMode")?.ToString() == "FullScreen")
+                Call(comparison, "ToggleOff");
+        }
+        catch (Exception error)
+        {
+            StartupHook.Log("Could not exit Capture One’s Full View comparison after a Spektrafilm edit: " + ErrorMessage(error));
+        }
+    }
+
     internal void ShowClipping(BitmapSource? source, BitmapSource? mask)
     {
         if (ReferenceEquals(clippingSource, source) && ReferenceEquals(clippingMask, mask))
