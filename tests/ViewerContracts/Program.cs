@@ -516,7 +516,7 @@ internal static partial class Program
             && counter.Action(41, 7, 2, resuming: false) == ExportCounterAction.Reject
             && counter.Action(47, 3, 2, resuming: false) == ExportCounterAction.Reject,
             "fresh approval checks the exact state and includes a step for a skipped photo");
-        Check(counter.Action(41, 3, 2, resuming: true) == ExportCounterAction.Reserve
+        Check(counter.Action(41, 3, 2, resuming: true, approvedRecovery: (41, 3)) == ExportCounterAction.Reserve
             && counter.Action(47, 3, 2, resuming: true) == ExportCounterAction.Keep
             && counter.Action(90, 7, 2, resuming: true) == ExportCounterAction.Keep
             && counter.Action(44, 3, 2, resuming: true) == ExportCounterAction.Reject,
@@ -525,7 +525,14 @@ internal static partial class Program
         writer.SaveBatch(numbered with { Counter = committed });
         Check(reader.ReadPendingBatch()?.Counter == committed
             && committed.Action(41, 3, 2, resuming: true) == ExportCounterAction.Reject,
-            "reopening a marked reservation refuses to reset a counter that has moved backwards");
+            "reopening a marked reservation requires approval before advancing a lower native counter");
+        Check(committed.Action(0, 1, 2, resuming: true, approvedRecovery: (0, 1)) == ExportCounterAction.Reserve
+            && committed.Action(41, 3, 2, resuming: true, approvedRecovery: (41, 3)) == ExportCounterAction.Reserve,
+            "an approved recovery can reconcile either a reset or a partially persisted native counter");
+        Check(committed.Action(1, 1, 2, resuming: true, approvedRecovery: (0, 1)) == ExportCounterAction.Reject
+            && committed.Action(0, 2, 2, resuming: true, approvedRecovery: (0, 1)) == ExportCounterAction.Reject
+            && committed.Action(90, 7, 2, resuming: true, approvedRecovery: (0, 1)) == ExportCounterAction.Keep,
+            "a concurrent change cannot replay stale approval, and a later native value never moves backwards");
         foreach (var invalid in new[]
         {
             numbered with { Counter = null },

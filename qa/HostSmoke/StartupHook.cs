@@ -116,9 +116,10 @@ public static partial class StartupHook
                 return;
             }
             var spatial = Field(panel, "opticalPreview")!;
-            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_BATCH_EXPORT") == "crash")
+            var batchRecovery = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_BATCH_EXPORT");
+            if (batchRecovery is "crash" or "numbered-crash")
             {
-                await TestNativeBatchRecovery(exportHook!, panel, spatial, window);
+                await TestNativeBatchRecovery(exportHook!, panel, spatial, window, batchRecovery == "numbered-crash");
                 return;
             }
             Call(panel, "SyncSelection");

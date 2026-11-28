@@ -18,10 +18,10 @@ public static partial class StartupHook
     private sealed record InterruptedBatchFixture(Guid Id, Guid[] Variants, Guid[] Jobs, string[] Paths, string? FirstSha256,
         string SkippedSha256, long Written, int Process);
 
-    private static async Task TestNativeBatchRecovery(object bridge, object panel, object spatial, object window)
+    private static async Task TestNativeBatchRecovery(object bridge, object panel, object spatial, object window, bool numbered)
     {
         var fixture = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_METADATA_FIXTURE");
-        var privateRawRoot = fixture is null ? null : Path.Combine(fixture, "Raw");
+        var privateRawRoot = string.IsNullOrWhiteSpace(fixture) ? null : Path.Combine(fixture, "Raw");
         Call(panel, "SyncSelection");
         var selected = privateRawRoot is null ? new FixtureSelection(panel) : await SelectPrivateBatchCollection(panel, privateRawRoot);
         var recipe = ReadSelectedRecipeForTest(bridge, out var suppress);
@@ -39,7 +39,7 @@ public static partial class StartupHook
             Set("TiffBits", 16);
             Choose("FileOverwriteAction", "Skip");
             var token = NativeNameToken("OriginalName");
-            Set("DestinationFilename", token);
+            Set("DestinationFilename", numbered ? "Frame " + NativeNameToken("Counter") : token);
             Choose("DestinationRootFolder", privateRawRoot is null ? "CustomPath" : "ImageFolder");
             if (privateRawRoot is null)
                 Set("DestinationCustomRootFolder", Directory.CreateDirectory(Path.Combine(folder, "batch-recovery")).FullName);
@@ -50,7 +50,7 @@ public static partial class StartupHook
             Set("IncludeOverlay", false);
             Set("IncludeAnnotations", false);
             Set("IncludeGuides", false);
-            await VerifyNativeBatchRecovery(bridge, panel, spatial, window, selected, privateRawRoot);
+            await VerifyNativeBatchRecovery(bridge, panel, spatial, window, selected, privateRawRoot, numbered);
         }
         finally
         {
@@ -60,7 +60,7 @@ public static partial class StartupHook
     }
 
     private static async Task VerifyNativeBatchRecovery(object bridge, object panel, object spatial, object window,
-        FixtureSelection selected, string? privateRawRoot)
+        FixtureSelection selected, string? privateRawRoot, bool numbered)
     {
         const double secondExposure = -.55;
         var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
@@ -71,6 +71,15 @@ public static partial class StartupHook
         var enable = (CheckBox)Field(panel, "enableSpektraFilm")!;
         var resultButton = (Button)Field(spatial, "resumeExportBatch")!;
         var variants = (IDictionary)Field(selected, "variants")!;
+        var document = Field(panel, "document")!;
+        var nativeCounter = document.GetType().GetProperty("OutputCounter", Flags)!;
+        var nativeIncrement = document.GetType().GetProperty("OutputCounterIncrement", Flags)!;
+        const int firstNumber = 41, increment = 3, reservedEnd = 53;
+        int Counter() => (int)nativeCounter.GetValue(document)!;
+        int Increment() => (int)nativeIncrement.GetValue(document)!;
+        string NumberedName(int index) => FormattableString.Invariant($"Frame {firstNumber + increment * index:D3}");
+        void RecordCounter(string point) => File.AppendAllText(Path.Combine(folder, "native-batch-counter-recovery.jsonl"),
+            JsonSerializer.Serialize(new { point, counter = Counter(), increment = Increment(), process = Environment.ProcessId }) + Environment.NewLine);
         object? Plan() => Call(journal, "ReadPendingBatch");
         static object[] Entries(object plan) => ((IEnumerable)Prop(plan, "Entries")!).Cast<object>().ToArray();
         static string Digest(string path)
@@ -103,6 +112,12 @@ public static partial class StartupHook
         if (phase == "first")
         {
             Check(selected.Variants.Length == 4, "batch recovery uses four private native RAW variants");
+            if (numbered)
+            {
+                nativeCounter.SetValue(document, firstNumber);
+                nativeIncrement.SetValue(document, increment);
+                RecordCounter("starting");
+            }
             var candidates = selected.Variants;
             selected.Select(candidates[0], candidates);
             var hostProfile = panel.GetType().Assembly.GetType("HostProfile")!;
@@ -135,8 +150,9 @@ public static partial class StartupHook
             Check(Prop(captured, "FormatId") is "Tiff" && Prop(captured, "TiffBits") is 16
                 && Prop(captured, "SkipExistingOutput") is true && Prop(captured, "SuggestedFilename") is string,
                 "the fourth variant has a named 16-bit TIFF recipe with native Skip");
-            var stem = (string)Prop(captured, "SuggestedFilename")!;
-            var protectedFolder = Directory.CreateDirectory(Path.Combine(roots[3], "Proofs", stem)).FullName;
+            var stem = numbered ? NumberedName(3) : (string)Prop(captured, "SuggestedFilename")!;
+            var location = (string)Prop(Prop(captured, "Location")!, "RelativeSubfolder")!;
+            var protectedFolder = Directory.CreateDirectory(Path.Combine(roots[3], location)).FullName;
             var protectedFile = Path.Combine(protectedFolder, stem + ".tif");
             File.WriteAllBytes(protectedFile, new byte[] { 31, 12, 8, 47 });
             var protectedSha = Digest(protectedFile);
@@ -157,9 +173,18 @@ public static partial class StartupHook
                         "the verified destinations and read-only Skip decision reached disk before rendering");
                     var paths = entries.Select(item => (string)Prop(item, "Destination")!).ToArray();
                     var jobs = entries.Select(item => (Guid)Prop(item, "JobId")!).ToArray();
-                    Check(ApprovedRootsMatch(plan, entries) && paths.Select((path, index) =>
-                            Path.GetDirectoryName(path) == Path.Combine(roots[index], "Proofs", Path.GetFileNameWithoutExtension(path))).All(match => match),
+                    Check(ApprovedRootsMatch(plan, entries) && paths.Select((path, index) => numbered
+                        ? Path.GetFileName(path) == NumberedName(index) + ".tif"
+                            && Path.GetDirectoryName(path)!.StartsWith(Path.Combine(roots[index], "Proofs") + Path.DirectorySeparatorChar,
+                                StringComparison.OrdinalIgnoreCase)
+                        : Path.GetDirectoryName(path) == Path.Combine(roots[index], "Proofs", Path.GetFileNameWithoutExtension(path))).All(match => match),
                         "native Previous Settings persists all four resolved locations and their approved folder identities");
+                    if (numbered)
+                    {
+                        RecordCounter("before-termination");
+                        Check(Counter() == reservedEnd && Increment() == increment,
+                            "the live native counter reserves exactly the four numbered entries, including Skip");
+                    }
                     var first = Call(journal, "ReadBatchItem", plan, entries[0])!;
                     var firstStage = Prop(first, "Stage")?.ToString();
                     var firstCompleted = firstStage == "Completed" && File.Exists(paths[0]);
@@ -188,6 +213,7 @@ public static partial class StartupHook
         var interrupted = JsonSerializer.Deserialize<InterruptedBatchFixture>(File.ReadAllText(evidence))!;
         var savedPlan = Plan() ?? throw new InvalidOperationException("The pending batch was missing on restart.");
         var savedEntries = Entries(savedPlan);
+        if (numbered) RecordCounter("reopened");
         RecordModelFields("restart-opened", interrupted.Variants[1]);
         string? Stage(int i) => Call(journal, "ReadBatchItem", savedPlan, savedEntries[i]) is { } receipt
             ? Prop(receipt, "Stage")?.ToString() : null;
@@ -204,26 +230,48 @@ public static partial class StartupHook
             && Stage(2) is null && Stage(3) is null
             && Prop(savedEntries[3], "SkipExisting") is true && Digest(interrupted.Paths[3]) == interrupted.SkippedSha256,
             "the restarted panel distinguishes the completed, interrupted and pending jobs");
-        Task<int> Resume(bool approve) => (Task<int>)Call(spatial, "ResumeExportBatchAsync", (Func<object, bool>)(_ => approve))!;
-        Check(await Resume(false) == 0 && Stage(1) == "Encoding" && !File.Exists(interrupted.Paths[2]),
+        Task<int> Resume(bool approve, Action<string>? observe = null) => (Task<int>)Call(spatial, "ResumeExportBatchAsync",
+            (Func<string, bool>)(message => { observe?.Invoke(message); return approve; }))!;
+        var beforeDecline = numbered ? Counter() : 0;
+        var beforeIncrement = numbered ? Increment() : 0;
+        string? prompt = null;
+        Check(await Resume(false, message => prompt = message) == 0 && Stage(1) == "Encoding" && !File.Exists(interrupted.Paths[2])
+            && (!numbered || Counter() == beforeDecline && Increment() == beforeIncrement),
             "declining recovery leaves the journal and destinations alone");
+        if (numbered && beforeDecline < reservedEnd)
+        {
+            Check(prompt?.Contains($"from {beforeDecline} to {reservedEnd}", StringComparison.Ordinal) == true
+                && prompt.Contains($"increment of {beforeIncrement}", StringComparison.Ordinal),
+                "native restart discloses the exact counter change and the current increment before approval");
+            try
+            {
+                Check(await Resume(true, _ => nativeIncrement.SetValue(document, beforeIncrement + 1)) == 0
+                    && Stage(1) == "Encoding" && Stage(2) is null && Counter() == beforeDecline && Increment() == beforeIncrement + 1,
+                    "a second counter edit at confirmation prevents a stale recovery from advancing it");
+            }
+            finally { nativeIncrement.SetValue(document, beforeIncrement); }
+        }
 
         var movedSkipFile = Path.Combine(folder, "moved-approved-skip.tif");
         File.Move(interrupted.Paths[3], movedSkipFile);
         var secondPublished = File.Exists(interrupted.Paths[1]) ? Digest(interrupted.Paths[1]) : null;
-        if (secondPublished is null)
+        if (!numbered && secondPublished is null)
         {
             selected.Select(interrupted.Variants[1], interrupted.Variants[1]);
             exposure.SetValue(exposureSlider, secondExposure + .24);
         }
         selected.Select(interrupted.Variants[0], interrupted.Variants[0]);
-        Check(await Resume(true).WaitAsync(TimeSpan.FromSeconds(80)) == 1 && Stage(2) == "Completed"
+        var resumed = await Resume(true).WaitAsync(TimeSpan.FromSeconds(80));
+        if (numbered) RecordCounter("after-approval");
+        Check(resumed == (numbered && secondPublished is null ? 2 : 1) && Stage(2) == "Completed"
             && Stage(3) == "Skipped" && !File.Exists(interrupted.Paths[3]) && Digest(movedSkipFile) == interrupted.SkippedSha256
-            && Equals(Prop(panel, "DisplayedVariant"), interrupted.Variants[0]),
-            "recovery exports the disabled variant and does not reuse the filename approved for Skip");
+            && Equals(Prop(panel, "DisplayedVariant"), interrupted.Variants[0])
+            && (!numbered || Counter() == Math.Max(beforeDecline, reservedEnd) && Increment() == beforeIncrement && Stage(1) == "Completed"),
+            "recovery completes the approved exports and keeps the filename approved for Skip. "
+            + ((TextBlock)Field(spatial, "exportStatus")!).Text);
         VerifyFile(interrupted.Paths[2]);
         var thirdSha = Digest(interrupted.Paths[2]);
-        if (secondPublished is null)
+        if (!numbered && secondPublished is null)
         {
             Check(Stage(1) == "Encoding" && !File.Exists(interrupted.Paths[1]), "the changed look stays pending");
             selected.Select(interrupted.Variants[1], interrupted.Variants[1]);
@@ -233,7 +281,7 @@ public static partial class StartupHook
             Check(await Resume(true).WaitAsync(TimeSpan.FromSeconds(80)) == 1 && Stage(1) == "Completed",
                 "restoring the interrupted look completes its original job");
         }
-        else
+        else if (secondPublished is not null)
         {
             Check(Stage(1) == "Completed" && Digest(interrupted.Paths[1]) == secondPublished,
                 "recovery verifies and completes output published immediately before process termination");
@@ -253,6 +301,10 @@ public static partial class StartupHook
 
         bool ApprovedRootsMatch(object plan, object[] entries)
         {
+            if (numbered)
+                return Prop(plan, "Version") is 4 && Prop(plan, "RootIdentity") is not null
+                    && Prop(plan, "Counter") is { } counter && Prop(counter, "Reserved") is true
+                    && Prop(counter, "First") is firstNumber && Prop(counter, "Increment") is increment;
             if (privateRawRoot is null)
                 return Prop(plan, "Version") is 2 && Prop(plan, "RootIdentity") is not null;
             return Prop(plan, "Version") is 3 && Prop(plan, "RootIdentity") is null

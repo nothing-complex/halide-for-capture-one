@@ -34,6 +34,7 @@ param(
     [switch] $NativeLookBatchCrash,
     [switch] $NativeBatchExport,
     [switch] $NativeBatchExportCrash,
+    [switch] $NativeNumberedBatchCrash,
     [switch] $NativeVariantLineage,
     [switch] $NativeSupportDiagnostics,
     [switch] $NativeLookSession,
@@ -125,6 +126,12 @@ if ($NativeSliderInteraction -or $NativeOpticalAvailability -or $ViewerCacheAllo
     }
     $SkipRestart=$true
     $ShowTool=$true
+}
+if ($NativeNumberedBatchCrash) {
+    if ($NativeBatchExportCrash -or $MetadataFixtureRoot) {
+        throw 'The numbered recovery fixture uses one custom recipe root and its own host phases.'
+    }
+    $NativeBatchExportCrash=$true
 }
 if ($NativeBatchExportCrash) {
     if ($SkipRestart) { throw 'Batch recovery needs a second host process.' }
@@ -909,13 +916,13 @@ try {
     $env:SPEKTRAFILM_HOST_LOOK_BATCH=if($NativeLookBatchCrash){'crash'}elseif($NativeLookBatch){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_SLIDER_INTERACTION=if($NativeSliderInteraction){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_OPTICAL_AVAILABILITY=if($NativeOpticalAvailability){'1'}else{$null}
-    $env:SPEKTRAFILM_HOST_BATCH_EXPORT=if($NativeBatchExportCrash){'crash'}elseif($NativeBatchExport){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_BATCH_EXPORT=if($NativeNumberedBatchCrash){'numbered-crash'}elseif($NativeBatchExportCrash){'crash'}elseif($NativeBatchExport){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VARIANT_LINEAGE=if($NativeVariantLineage){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS=if($NativeSupportDiagnostics){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_LOOK_SESSION=if($NativeLookSession){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_LOOK_PARITY=$NativeLookParityDirectory
     $env:SPEKTRAFILM_HOST_RECORD_LOOK_SOURCES=if($RecordNativeLookSources){'1'}else{$null}
-    $env:SPEKTRAFILM_HOST_METADATA_FIXTURE=$MetadataFixtureRoot
+    $env:SPEKTRAFILM_HOST_METADATA_FIXTURE=if($MetadataFixtureRoot){$MetadataFixtureRoot}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_CHURN=if($ViewerChurn){[string]$ViewerChurn}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_CHURN_RESOLUTION=if($ViewerChurn){$ViewerChurnResolution}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_TELEMETRY_SECONDS=if($ViewerTelemetrySeconds){[string]$ViewerTelemetrySeconds}else{$null}

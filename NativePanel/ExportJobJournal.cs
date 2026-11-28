@@ -62,10 +62,15 @@ internal sealed record ExportBatchCounter(int First, int Increment, string Recip
 
     internal int At(int index) => checked(First + index * Increment);
 
-    internal ExportCounterAction Action(int current, int step, int count, bool resuming)
+    internal ExportCounterAction Action(int current, int step, int count, bool resuming,
+        (int Value, int Increment)? approvedRecovery = null)
     {
-        if (resuming && current >= At(count))
-            return ExportCounterAction.Keep;
+        if (resuming)
+        {
+            if (current >= At(count)) return ExportCounterAction.Keep;
+            return current >= 0 && step > 0 && approvedRecovery == (current, step)
+                ? ExportCounterAction.Reserve : ExportCounterAction.Reject;
+        }
         return !Reserved && current == First && step == Increment ? ExportCounterAction.Reserve : ExportCounterAction.Reject;
     }
 }

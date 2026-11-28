@@ -201,10 +201,7 @@ internal sealed class SpatialPreview : IDisposable
         cancelExport.Click += (_, _) => exportActivity.Active?.Cancel();
         stopExportBatch.Click += (_, _) => exportActivity.StopBatch();
         retryExport.Click += async (_, _) => await RetryInterruptedExportAsync(ChooseExportDestination);
-        resumeExportBatch.Click += async (_, _) => await ResumeExportBatchAsync(plan =>
-            ConfirmBatch(resumeExportBatch, plan.Entries.Any(entry => entry.RecipeRoot is not null)
-                ? "Resume pending exports in their original recipe folders? Existing files are preserved."
-                : $"Resume pending exports in {plan.Folder}? Existing files are preserved."));
+        resumeExportBatch.Click += async (_, _) => await ResumeExportBatchAsync(message => ConfirmBatch(resumeExportBatch, message));
         discardExportBatch.Click += (_, _) =>
         {
             if (interruptedBatch is { } plan && ConfirmBatch(discardExportBatch, "Discard this batch’s pending jobs? Existing files are preserved.")
@@ -981,7 +978,7 @@ internal sealed class SpatialPreview : IDisposable
         }
     }
 
-    private async Task<int> ResumeExportBatchAsync(Func<ExportBatchPlan, bool> confirm)
+    private async Task<int> ResumeExportBatchAsync(Func<string, bool> confirm)
     {
         if (disposed || OutputRenderActive || interruptedBatch is not { } plan) return 0;
         var saved = 0;
@@ -993,13 +990,29 @@ internal sealed class SpatialPreview : IDisposable
         var token = exportActivity.BeginBatch(lifetime.Token);
         try
         {
-            if (!confirm(plan) || disposed || exportActivity.BatchStopped) return 0;
+            var message = plan.Entries.Any(entry => entry.RecipeRoot is not null)
+                ? "Resume pending exports in their original recipe folders? Existing files are preserved."
+                : $"Resume pending exports in {plan.Folder}? Existing files are preserved.";
+            (int Value, int Increment)? approvedCounter = null;
+            if (plan.Counter is { } counter)
+            {
+                var live = (Value: document.OutputCounter, Increment: document.OutputCounterIncrement);
+                var next = counter.At(plan.Entries.Length);
+                if (live.Value < next)
+                {
+                    approvedCounter = live;
+                    message += Environment.NewLine + Environment.NewLine
+                        + $"Capture One’s Output Counter will move from {live.Value} to {next}. "
+                        + $"Its current increment of {live.Increment} will stay in use.";
+                }
+            }
+            if (!confirm(message) || disposed || exportActivity.BatchStopped) return 0;
             approvedRecovery = true;
             exportActivity.PersistBatchStop = () => CloseBatchPlan(plan);
             await DrainPreviewWorkersAsync(token);
             await HostImageSource.WaitForNativeDevelopmentAsync(token);
             token.ThrowIfCancellationRequested();
-            plan = ReserveBatchCounter(plan, token, resuming: true);
+            plan = ReserveBatchCounter(plan, token, resuming: true, approvedCounter);
             foreach (var entry in plan.Entries)
             {
                 token.ThrowIfCancellationRequested();
@@ -1087,20 +1100,22 @@ internal sealed class SpatialPreview : IDisposable
         return saved;
     }
 
-    private ExportBatchPlan ReserveBatchCounter(ExportBatchPlan plan, CancellationToken stop, bool resuming)
+    private ExportBatchPlan ReserveBatchCounter(ExportBatchPlan plan, CancellationToken stop, bool resuming,
+        (int Value, int Increment)? approvedRecovery = null)
     {
         if (plan.Counter is not { } counter)
             return plan;
         stop.ThrowIfCancellationRequested();
         var next = counter.At(plan.Entries.Length);
-        switch (counter.Action(document.OutputCounter, document.OutputCounterIncrement, plan.Entries.Length, resuming))
+        var current = (document.OutputCounter, document.OutputCounterIncrement);
+        switch (counter.Action(current.OutputCounter, current.OutputCounterIncrement, plan.Entries.Length, resuming, approvedRecovery))
         {
             case ExportCounterAction.Reject:
-                throw new InvalidOperationException("Capture One's Output Counter changed. Check the active recipe and counter before resuming or discard the saved batch.");
+                throw new InvalidOperationException("Capture One's Output Counter changed after approval. Resume again to review the current counter.");
             case ExportCounterAction.Reserve:
                 var recipe = HostImageSource.ActiveRecipe(window);
                 if (recipe?.Name != counter.Recipe || recipe.Filename != counter.Template
-                    || document.OutputCounter != counter.First || document.OutputCounterIncrement != counter.Increment)
+                    || current != (document.OutputCounter, document.OutputCounterIncrement))
                     throw new InvalidOperationException("Capture One's recipe or Output Counter changed. Check the active recipe before resuming or discard the saved batch.");
                 // The accepted paths were durably saved before this absolute
                 // update. A restart can recognize the same reserved range.
