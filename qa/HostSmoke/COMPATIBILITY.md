@@ -2,6 +2,18 @@
 
 The source fixture targets Windows x64 Capture One **16.7.8.3529**. It builds a separate panel gated to the candidate’s exact version and assembly fingerprint. The builder and runner also verify the executable fingerprint. The production launcher and package use the production host manifest. Viewer and export results come from a running, licensed copy.
 
+## Inspect a new reference build
+
+Use the application directory from an official installer or installation. The metadata check reads the DLL without launching Capture One. It reports the assembly fingerprint, the referenced .NET runtime and the document, Viewer and Export modal signatures. Compare the result with the current release reference before choosing a panel target framework or changing the adapter. A resolved signature still needs the licensed checks below. [Capture One downloads](https://support.captureone.com/hc/en-us/articles/360002470258-Download-install-and-update-Capture-One)
+
+```powershell
+$references = 'D:\QA\Extracted Capture One application'
+Get-AuthenticodeSignature -LiteralPath (Join-Path $references 'CaptureOne.dll')
+dotnet run --project qa/HostReferenceCheck/HostReferenceCheck.csproj -c Release -- --inspect-host $references
+```
+
+## Run licensed 16.7.8 checks
+
 Use a machine already running the licensed candidate. Close Capture One before starting the suite. Use a disposable catalog with externally referenced DNG, CR3, RAF and NEF files. Upgrade that disposable donor in 16.7.8 first if needed, then close it cleanly. The runner copies the closed donor for each case and backs up its version-specific native settings before launching. Capture One documents how older catalogs are upgraded and which files are shared across side-by-side installations. [Catalog compatibility](https://support.captureone.com/hc/en-us/articles/36002887363741-Capture-One-16-7-8-release-notes) · [Side-by-side installations](https://support.captureone.com/hc/en-us/articles/360004180998-Can-I-run-two-Capture-One-versions-on-the-same-computer)
 
 From the source root, build the renderer and the QA hook. Use the path to the installed candidate executable and its existing per-version `user.config`. The candidate build checks the vendor signatures. Set `$trial` to a new output directory.

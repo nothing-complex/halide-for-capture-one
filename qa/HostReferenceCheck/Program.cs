@@ -4,9 +4,13 @@ using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
 
+if (args is ["--inspect-host", var host])
+    return HostBindingInspection.Run(host);
+
 if (args is not [var baseline, var candidate])
 {
     Console.Error.WriteLine("Usage: HostReferenceCheck <baseline NativePanel.dll> <candidate NativePanel.dll>");
+    Console.Error.WriteLine("       HostReferenceCheck --inspect-host <Capture One application directory>");
     return 2;
 }
 
