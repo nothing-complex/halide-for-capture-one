@@ -21,8 +21,9 @@ public static partial class StartupHook
         var firstName = (string)Prop(first, "Name")!;
         var program = window.GetType().Assembly.GetType("P1.C1.Program", true)!;
         var library = program.GetProperty("DestinationManager", Flags)!.GetValue(null)!;
-        var second = ((IEnumerable)Prop(library, "Destinations")!).Cast<object>()
-            .First(item => !Equals(Prop(item, "Name"), firstName));
+        var additional = ((IEnumerable)Prop(library, "Destinations")!).Cast<object>()
+            .Where(item => !Equals(Prop(item, "Name"), firstName)).Take(recover ? 1 : 3).ToArray();
+        var second = additional[0];
         var secondName = (string)Prop(second, "Name")!;
         var document = Field(panel, "document")!;
         var previousRecipes = ((IEnumerable)Prop(document, "OutputRecipes")!).Cast<string>().ToArray();
@@ -33,7 +34,7 @@ public static partial class StartupHook
         var fields = new[] { "FileType", "TiffBits", "DestinationRootFolder", "DestinationCustomRootFolder", "DestinationSubFolder",
             "DestinationFilename", "FileOverwriteAction", "CropExportMethod", "WatermarkType", "SharpeningOutputControl",
             "IncludeAnnotations", "IncludeOverlay", "IncludeGuides", "ColorProfilePath", "ScaleType", "ScaleUnit", "ScaleLongEdge" };
-        var originalValues = new[] { first, second }.Select(item => (Item: item, Fields: fields.Select(name => item.GetType().GetProperty(name, Flags)!)
+        var originalValues = additional.Prepend(first).Select(item => (Item: item, Fields: fields.Select(name => item.GetType().GetProperty(name, Flags)!)
             .ToDictionary(member => member.Name, member => (Property: member, Value: member.GetValue(item))))).ToArray();
         var selection = new FixtureSelection(panel);
         var variants = selection.Variants.Take(2).ToArray();
@@ -50,8 +51,8 @@ public static partial class StartupHook
         var numberedStem = stem + " " + NativeNameToken("Counter");
         try
         {
-            suppress.SetValue(first, true);
-            suppress.SetValue(second, true);
+            foreach (var (item, _) in originalValues)
+                suppress.SetValue(item, true);
             Call(document, "ResetOutputRecipes", (object)new[] { firstName, secondName });
             var enabled = ((IEnumerable)Prop(manager, "EnabledDestinations")!).Cast<object>()
                 .Select(item => (string)Prop(item, "Name")!).ToArray();
@@ -118,10 +119,13 @@ public static partial class StartupHook
             var mean = (double)difference / sharedPixels.Length;
             Check(mean <= 1.0 && peak <= 128,
                 $"the reused film pixels match independent development to within native repeatability (mean {mean:F5}, peak {peak} RGB16 codes)");
+            var interleaved = await TestInterleavedRecipes(skipMiddle: false);
+            var interleavedSkip = await TestInterleavedRecipes(skipMiddle: true);
             File.WriteAllText(Path.Combine(folder, "native-multi-recipe.json"), JsonSerializer.Serialize(new
             {
                 enabled, firstName, secondName, bothNumbered, secondNumbered, firstNumbered, confirmed, previousSettings, nativeSingle, filmSingle,
                 compatibleReference, compatible, isolated, comparison = new { sharedFile, samples = sharedPixels.Length, mean, peak },
+                interleaved, interleavedSkip,
             }, new JsonSerializerOptions { WriteIndented = true }));
             File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native multi-recipe assertions");
         }
@@ -144,8 +148,8 @@ public static partial class StartupHook
             }
             finally
             {
-                suppress.SetValue(first, false);
-                suppress.SetValue(second, false);
+                foreach (var (item, _) in originalValues)
+                    suppress.SetValue(item, false);
             }
         }
 
@@ -154,13 +158,13 @@ public static partial class StartupHook
             var (item, set) = originalValues[index];
             void Set(string name, object value) => set[name].Property.SetValue(item, value);
             void Choose(string name, string value) => Set(name, Enum.Parse(set[name].Property.PropertyType, value));
-            Choose("FileType", index == 0 ? "Tiff" : "Png");
+            Choose("FileType", index % 2 == 0 ? "Tiff" : "Png");
             Set("TiffBits", 16);
             Choose("DestinationRootFolder", "CustomPath");
             Set("DestinationCustomRootFolder", output);
             Set("DestinationSubFolder", "");
             Set("DestinationFilename", template);
-            Set("ColorProfilePath", deliveryProfiles[index]);
+            Set("ColorProfilePath", deliveryProfiles[index % 2]);
             Choose("FileOverwriteAction", "Rename");
             Choose("CropExportMethod", "Default");
             Choose("WatermarkType", "None");
@@ -168,6 +172,86 @@ public static partial class StartupHook
             Set("IncludeAnnotations", false);
             Set("IncludeOverlay", false);
             Set("IncludeGuides", false);
+        }
+
+        async Task<object> TestInterleavedRecipes(bool skipMiddle)
+        {
+            var root = Path.Combine(folder, skipMiddle ? "film-interleaved-skip" : "film-interleaved");
+            var names = originalValues.Select(recipe => (string)Prop(recipe.Item, "Name")!).ToArray();
+            Call(document, "ResetOutputRecipes", (object)names);
+            var order = ((IEnumerable)Prop(manager, "EnabledDestinations")!).Cast<object>()
+                .Select(item => (string)Prop(item, "Name")!).ToArray();
+            Check(order.Length == 4 && order.ToHashSet(StringComparer.Ordinal).SetEquals(names),
+                "Capture One exposes all four enabled recipes in their native order");
+            var skippedPath = (string?)null;
+            var skippedHash = (string?)null;
+            var sizes = originalValues[1].Fields;
+            for (var recipeIndex = 0; recipeIndex < order.Length; recipeIndex++)
+            {
+                var sourceIndex = Array.IndexOf(names, order[recipeIndex]);
+                var recipeRoot = Directory.CreateDirectory(Path.Combine(root, recipeIndex.ToString())).FullName;
+                Configure(sourceIndex, recipeRoot, numberedStem);
+                var (item, set) = originalValues[sourceIndex];
+                foreach (var property in new[] { "ScaleType", "ScaleUnit", "ScaleLongEdge" })
+                    set[property].Property.SetValue(item, sizes[property].Value);
+                if (recipeIndex % 2 != 0)
+                {
+                    var sharpening = set["SharpeningOutputControl"].Property;
+                    sharpening.SetValue(item, Enum.Parse(sharpening.PropertyType, "Disabled"));
+                }
+                if (skipMiddle && recipeIndex == 1)
+                {
+                    var overwrite = set["FileOverwriteAction"].Property;
+                    overwrite.SetValue(item, Enum.Parse(overwrite.PropertyType, "Skip"));
+                    var oldFile = Directory.GetFiles(Path.Combine(folder, "film-interleaved", "1")).Single();
+                    skippedPath = Path.Combine(recipeRoot, Path.GetFileName(oldFile));
+                    File.Copy(oldFile, skippedPath);
+                    skippedHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(skippedPath)));
+                }
+            }
+            counter.SetValue(document, 41);
+            step.SetValue(document, 3);
+            ExecuteNativeExportCommand(previous, multiple: false);
+            var wait = Stopwatch.StartNew();
+            while (Prop(bridge, "Busy") is true && wait.Elapsed < TimeSpan.FromSeconds(65)) await Task.Delay(40);
+            var pending = Directory.GetFiles(Path.Combine(folder, "Export jobs"), "pending.json", SearchOption.AllDirectories).Single();
+            using var journal = JsonDocument.Parse(File.ReadAllBytes(pending));
+            var entries = journal.RootElement.GetProperty("Entries").EnumerateArray().ToArray();
+            Check(Prop(bridge, "Busy") is false && journal.RootElement.GetProperty("Closed").GetBoolean()
+                && entries.Select(entry => entry.GetProperty("RecipeName").GetString()).SequenceEqual(order)
+                && Equals(counter.GetValue(document), 44), "interleaved render groups preserve publication order and the native naming counter");
+            var jobIds = entries.Select(entry => entry.GetProperty("JobId").GetGuid()).ToArray();
+            var metrics = File.ReadLines(Path.Combine(folder, "panel.log"))
+                .Select(line => { using var row = JsonDocument.Parse(line); return row.RootElement.Clone(); })
+                .Where(row => row.GetProperty("Message").GetString() == "export.performance.v2")
+                .Select(row => row.GetProperty("Details")).Where(row => jobIds.Contains(row.GetProperty("JobId").GetGuid())).ToArray();
+            var expected = skipMiddle ? new[] { 0, 2, 3 } : new[] { 0, 1, 2, 3 };
+            Check(metrics.Select(row => row.GetProperty("JobId").GetGuid()).SequenceEqual(expected.Select(index => jobIds[index]))
+                && metrics.All(row => row.GetProperty("SourceBitDepth").GetInt32() == 16 && row.GetProperty("FilmApplied").GetBoolean())
+                && metrics.Where(row => row.GetProperty("ReusedRecipeRender").GetBoolean()).Select(row => row.GetProperty("JobId").GetGuid())
+                    .SequenceEqual((skipMiddle ? new[] { 2 } : new[] { 2, 3 }).Select(index => jobIds[index])),
+                "compatible recipes reuse the correct independently developed RGB16 frames across intervening recipes");
+            var files = Directory.GetFiles(root, "*", SearchOption.AllDirectories).Where(Complete).ToArray();
+            var profilesByRecipe = deliveryProfiles.Select(path => SHA256.HashData(File.ReadAllBytes(path))).ToArray();
+            var sizesByRecipe = entries.Select((entry, index) =>
+            {
+                var path = entry.GetProperty("Destination").GetString()!;
+                using var input = File.OpenRead(path);
+                var bitmap = BitmapDecoder.Create(input, BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat,
+                    BitmapCacheOption.OnDemand).Frames.Single();
+                using var icc = bitmap.ColorContexts!.Single().OpenProfileStream();
+                var recipeProfile = profilesByRecipe[Array.IndexOf(names, order[index]) % 2];
+                Check((bitmap.Format == PixelFormats.Rgb48 || bitmap.Format == PixelFormats.Rgba64)
+                    && SHA256.HashData(icc).SequenceEqual(recipeProfile), "an interleaved output preserves 16-bit samples and its own recipe ICC");
+                return (bitmap.PixelWidth, bitmap.PixelHeight);
+            }).ToArray();
+            Check(files.Length == 4 && sizesByRecipe.Distinct().Count() == 1,
+                "every interleaved recipe writes exactly one file at the shared delivery size");
+            if (skippedPath is not null)
+                Check(skipMiddle && entries[1].GetProperty("SkipExisting").GetBoolean()
+                    && Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(skippedPath))) == skippedHash,
+                    "an intervening Skip receipt preserves the existing file and the later compatible render");
+            return new { order, jobIds, metrics, files, skippedPath };
         }
 
         void Prepare(string output, string firstTemplate, string secondTemplate)

@@ -78,6 +78,7 @@ internal static class HostImageSource
         ExportOverlay? Watermark, ExportOverlay? TransparencyOverlay, ExportOverlay? Annotations, SpektraExport.RecipeOmission Omissions,
         PsdCropPath? CropPath, PsdGuide[]? Guides)
     {
+        internal long? RenderCanvasPixels { get; init; }
         internal string? SuggestedFilename => Naming?.Stem;
         internal string? SuggestedDirectory => Location.Suggested;
         internal string? ExactDirectory => Location.Exact;
@@ -289,6 +290,8 @@ internal static class HostImageSource
         if (recipe.IncludeGuides && guides is null)
             omissions |= SpektraExport.RecipeOmission.Guides;
         var location = ReadRecipeLocation(selection, recipe);
+        var canvas = geometry.CanvasSize;
+        var canvasPixels = Math.Ceiling(canvas.Width * scale.Scale) * Math.Ceiling(canvas.Height * scale.Scale);
         return new RecipeInfo(recipe.Name, formatId, recipe.ColorProfileName, recipe.ColorProfilePath,
             recipe.CropExportMethod.ToString(), recipe.DestinationRootFolder.ToString(), recipe.DestinationCustomRootFolder,
             recipe.DestinationSubFolder, recipe.DestinationFilename, recipe.DestinationSubName, recipe.TiffBits, recipe.JpegQuality,
@@ -296,7 +299,10 @@ internal static class HostImageSource
             metadata, compression, ReadRecipeNaming(selection, recipe), location,
             recipe.FileOverwriteAction == ProcessedFileOverwriteAction.Rename,
             recipe.FileOverwriteAction == ProcessedFileOverwriteAction.Skip, sharpening, watermark, transparencyOverlay, annotations,
-            omissions, cropPath, guides);
+            omissions, cropPath, guides)
+        {
+            RenderCanvasPixels = canvasPixels is >= 1 and <= RenderFrameLimits.MaxHighDepthPixels ? (long)canvasPixels : null,
+        };
     }
 
     private static PsdCropPath? ReadPsdCropPath(VariantGeometryTransformer geometry)

@@ -1598,12 +1598,11 @@ internal sealed partial class SpatialPreview : IDisposable
                         // Count the automated preparation and export. Exclude time spent in Save.
                         TotalMs = viewerDrainMs + Stopwatch.GetElapsedTime(started).TotalMilliseconds,
                     });
-                    // The buffers count against available memory already. Retain at most one
-                    // moderate-sized frame, and only for the immediately following compatible recipe.
-                    const long reuseLimit = 256L * 1024 * 1024;
+                    // The recipe set shares one budget across any retained frames.
+                    // These buffers count against available memory already.
                     if (sharedRecipeRender is { RetainForNext: true } && runtimeFingerprint is not null && pixels is not null
-                        && source.FloatBytes.LongLength + pixels.LongLength <= reuseLimit
-                        && RenderMemoryBudget.SystemMemory.AvailableForNewAllocation is long free && free >= reuseLimit)
+                        && source.FloatBytes.LongLength + pixels.LongLength <= RecipeRenderCacheLimit
+                        && RenderMemoryBudget.SystemMemory.AvailableForNewAllocation is long free && free >= RecipeRenderCacheLimit)
                         sharedRecipeRender.Saved = new(runtimeFingerprint, rendered, pixels);
                     return (output.PixelWidth, output.PixelHeight);
                 }, work.Token);

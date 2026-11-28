@@ -11,7 +11,12 @@ using P1.C1.Core.DestinationProcessing;
 
 internal sealed partial class SpatialPreview
 {
-    private sealed record RecipeRender(string RuntimeFingerprint, HostImageSource.ExportFrame Frame, byte[] Film);
+    private const long RecipeRenderCacheLimit = 256L * 1024 * 1024;
+
+    private sealed record RecipeRender(string RuntimeFingerprint, HostImageSource.ExportFrame Frame, byte[] Film)
+    {
+        internal long Bytes => Frame.Image.FloatBytes.LongLength + Film.LongLength;
+    }
 
     private sealed class RecipeRenderReuse(RecipeRender? previous, bool retainForNext)
     {
@@ -20,14 +25,18 @@ internal sealed partial class SpatialPreview
         internal RecipeRender? Saved { get; set; }
     }
 
-    private static bool CanShareRecipeRender(BatchExport first, BatchExport second) =>
-        first.Strength > 0 && first.Strength == second.Strength
-        && ReferenceEquals(first.Arguments, second.Arguments) && ReferenceEquals(first.Original, second.Original)
-        && first.Encoding == second.Encoding && first.Snapshot.SourceIdentity == second.Snapshot.SourceIdentity
-        && first.RetryModel is not null && first.RetryModel == second.RetryModel
-        && first.Snapshot.Recipe is { } a && second.Snapshot.Recipe is { } b
-        && a.Scale == b.Scale && a.IgnoreCrop == b.IgnoreCrop && a.Width == b.Width && a.Height == b.Height
-        && a.Sharpening == b.Sharpening;
+    // OriginalFile and the argument array are shared by recipe snapshots of one
+    // captured photo. Reference equality keeps separate captures independent.
+    private sealed record RecipeRenderKey(double Strength, string[] Arguments, OutputPathGuard.OriginalFile Original,
+        string Encoding, FrameSourceDescription Source, string NativeModel,
+        double Scale, bool IgnoreCrop, int Width, int Height, int Sharpening)
+    {
+        internal static RecipeRenderKey? For(BatchExport source) =>
+            source.Strength > 0 && source.RetryModel is { } model && source.Snapshot.Recipe is { } recipe
+                ? new(source.Strength, source.Arguments, source.Original, source.Encoding, source.Snapshot.SourceIdentity,
+                    model, recipe.Scale, recipe.IgnoreCrop, recipe.Width, recipe.Height, (int)recipe.Sharpening)
+                : null;
+    }
 
     private static async Task<string?> ReadRecipeRenderRuntimeAsync(CancellationToken token)
     {
@@ -157,27 +166,48 @@ internal sealed partial class SpatialPreview
             interruptedBatch = plan;
             plan = ReserveBatchCounter(plan, token, resuming: false);
             exportActivity.PersistBatchStop = () => CloseBatchPlan(plan);
-            RecipeRender? previousRender = null;
+            // Leave the native publication and counter order intact. Compute
+            // the next use of each compatible frame, skipping existing files.
+            var nextUse = new int[total];
+            Array.Fill(nextUse, -1);
+            var lastByRender = new Dictionary<RecipeRenderKey, int>();
+            for (var index = total - 1; index >= 0; index--)
+            {
+                if (entries[index].SkipExisting || RecipeRenderKey.For(jobs[index].Source) is not { } key) continue;
+                if (lastByRender.TryGetValue(key, out var next)) nextUse[index] = next;
+                lastByRender[key] = index;
+            }
+
+            var retained = new Dictionary<int, RecipeRender>();
+            long retainedBytes = 0;
             for (var index = 0; index < total && !exportActivity.BatchStopped; index++)
             {
                 token.ThrowIfCancellationRequested();
                 var entry = entries[index];
                 if (entry.SkipExisting)
                 {
-                    previousRender = null;
                     RecordBatchSkip(plan, entry);
                     skipped++;
                     continue;
                 }
                 var source = jobs[index].Source with { Plan = plan, Entry = entry, Destination = destinations[index] };
                 exportActivity.Report(null, $"Exporting file {index + 1} of {total} · {entry.RecipeName}");
-                var retainForNext = index + 1 < total && !entries[index + 1].SkipExisting
-                    && CanShareRecipeRender(source, jobs[index + 1].Source);
-                var reuse = previousRender is not null || retainForNext ? new RecipeRenderReuse(previousRender, retainForNext) : null;
-                previousRender = null;
+                if (retainedBytes != 0 && !HasRecipeRenderHeadroom(source))
+                {
+                    retained.Clear();
+                    retainedBytes = 0;
+                }
+                retained.Remove(index, out var previousRender);
+                retainedBytes -= previousRender?.Bytes ?? 0;
+                var useAgain = nextUse[index] >= 0;
+                var reuse = previousRender is not null || useAgain ? new RecipeRenderReuse(previousRender, useAgain) : null;
                 if (await RunExportWithDestinationAsync(true, null, ChooseExportDestination, null, source, sharedRecipeRender: reuse))
                 {
-                    previousRender = reuse?.Saved;
+                    if (reuse?.Saved is { } saved && saved.Bytes <= RecipeRenderCacheLimit - retainedBytes)
+                    {
+                        retained.Add(nextUse[index], saved);
+                        retainedBytes += saved.Bytes;
+                    }
                     completed++;
                 }
                 else
@@ -204,6 +234,11 @@ internal sealed partial class SpatialPreview
         }
         return completed + skipped;
     }
+
+    private static bool HasRecipeRenderHeadroom(BatchExport source) =>
+        source.Snapshot.Recipe?.RenderCanvasPixels is long pixels
+        && RenderMemoryBudget.SystemMemory.AvailableForNewAllocation is long available
+        && available >= RecipeRenderCacheLimit + RenderMemoryBudget.EstimateBytes(RenderAllocation.WorkerTransport, pixels);
 
     private static BatchExport CaptureAnotherRecipe(HostProfile.Selection item, BatchExport source, IDestinationProcessingSettings recipe)
     {

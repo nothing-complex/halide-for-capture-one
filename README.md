@@ -95,7 +95,7 @@ If Capture One closes during a batch, reopen the same catalog and choose **Resum
 
 You can enable several supported Export Recipes for one photo or a selection. Each recipe keeps its own format, dimensions, profile, name and destination. Use 16-bit TIFF, PNG, PSD or PSB recipes with resolvable destinations. The batch checks every recipe before writing files. Capture One shares the same counter value across the recipes for a photo and advances to the next number when its last enabled recipe uses the Counter token.
 
-Consecutive recipes with the same image size, crop and input sharpening can share one RAW development and film render if there is enough memory. Each file still uses its own output colour profile and recipe settings.
+Recipes with the same image size, crop and input sharpening can share one RAW development and film render if there is enough memory, even when another recipe sits between them. Capture One's recipe order remains intact and each file uses its own output colour profile and delivery settings.
 
 Export supports a canvas up to 100 megapixels and 16,384 pixels per edge when system and GPU memory allow it. Grain synthesis supports up to 32 megapixels. Choose a smaller Export Recipe if a requested frame exceeds these limits. Turn off **Enable Spektrafilm** for the variants you want to export through Capture One alone.
 
