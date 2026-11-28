@@ -2417,10 +2417,13 @@
         ".test-results/full-frame-packing-viewer-contracts-20261128.log",
         ".test-results/full-frame-packing-physical-20261128.log",
         ".test-results/host-full-frame-color-regression-20261128/regional-drag.json",
-        ".test-results/host-full-frame-packing-native-export-20261128/native-multi-recipe.json"
+        ".test-results/host-full-frame-packing-native-export-20261128/native-multi-recipe.json",
+        ".test-results/host-packed-readback-reuse-20261128/native-packed-readback-reuse.json",
+        ".test-results/host-packed-readback-reuse-20261128/packed-readback-experiment.patch"
       ],
       "remaining_work": [
         "Reduce native-resolution strength-only tail latency without giving up packed exposure gains. Check wider full-frame performance across displays, hardware and sizes. Verify an actual native source with preserved transparency in the licensed host. Fractional strength or a non-sRGB output encoding with enlargement still needs pre-transform RGB for managed display conversion.",
+        "Shelved large managed packed-buffer reuse. Ten alternating strength-only samples per route on the same licensed 24 MP RGB16 source and worker avoided 96 MB of managed allocation per reuse, with median 63.46 to 60.85 ms and p95 86.07 to 111.31 ms. The earlier frozen WPF frame kept its exact sampled pixels. The prototype verified the unchanged donor and made zero exports in 217 licensed checks. The tested patch and paired measurements are retained separately while the original pipe path stays in use.",
         "Verify device- or driver-originated loss and broader driver families. Packed parity on the integrated Intel adapter and the SwiftShader CPU device is verified. Cancellation of a real renderer process and safely simulated Vulkan device loss are already exercised.",
         "The shared-memory copy route is shelved. Fresh maps and a persistent single-slot buffer were byte-exact but slower in both whole-frame and regional workloads. Preserve the measured evidence and ordinary pipe.",
         "Evaluate shared texture presentation separately if the Viewer can directly consume the shared image surface while preserving crash isolation and native presentation."
