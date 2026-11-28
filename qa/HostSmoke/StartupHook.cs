@@ -191,7 +191,10 @@ public static partial class StartupHook
             }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_CALIBRATION") is { Length: > 0 } chart)
             {
-                if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_ORIGINAL_REPLACEMENT") == "1")
+                if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_CALIBRATED_VIEWER_ANALYSIS") == "1")
+                    await TestCalibratedChart(panelAssembly, panel, spatial, window, chart,
+                        () => TestCalibratedViewerAnalysis(hook, panel, spatial, chart));
+                else if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_ORIGINAL_REPLACEMENT") == "1")
                     await TestCalibratedChart(panelAssembly, panel, spatial, window, chart,
                         () => TestOriginalReplacement(panel, spatial, window, chart));
                 else if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT") == "profile-sidecars")
@@ -1939,12 +1942,14 @@ public static partial class StartupHook
                 "Controls", "Viewer", "ViewerPresentation", "NativeExportBridge", "NativeExportRoute", "LookStorage", "DroppedLogEntries" })
                 && report.RootElement.GetProperty("NativeExportRoute").GetString() == "Spektrafilm",
                 "support details contain only allow-listed versions and states after native Export reconnects");
-            Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 2
+            Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 3
                 && presentation.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.Ordinal)
-                    .SetEquals(new[] { "Encoding", "RecipeProofing", "WindowsAssociatedIccSha256" })
+                    .SetEquals(new[] { "Encoding", "RecipeProofing", "WindowsAssociatedIccSha256", "SpektrafilmAnalysisInput", "CaptureOneAnalysisInput" })
                 && presentation.GetProperty("Encoding").GetString() == "sRGB"
+                && presentation.GetProperty("SpektrafilmAnalysisInput").GetString() == "SettledViewerPreview"
+                && presentation.GetProperty("CaptureOneAnalysisInput").GetString() == "CaptureOneDevelopment"
                 && (profile is null || (profile.Length == 64 && profile.All(Uri.IsHexDigit))),
-                "Viewer presentation support details contain only encoding, proofing and an optional ICC fingerprint");
+                "Viewer presentation support details identify the two analysis inputs and redact image and display identifiers");
         }
         File.WriteAllText(Path.Combine(folder, "support-details.json"), connected);
         toggle.IsChecked = false;

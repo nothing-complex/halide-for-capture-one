@@ -31,6 +31,7 @@ internal sealed class ViewerHistogramControl : IDisposable
         content.Children.Add(sample);
         AutomationProperties.SetName(sample, "Viewer sRGB pixel sample");
         Section = PanelPreferences.CreateSection("viewer-histogram", "Viewer histogram", content, 7);
+        Section.ToolTip = "Measures the settled Spektrafilm preview. Capture One’s histogram and colour readouts measure its own development.";
         Section.Expanded += OnExpansion;
         Section.Collapsed += OnExpansion;
         Section.IsVisibleChanged += OnVisibility;

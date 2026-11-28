@@ -1184,7 +1184,7 @@ internal static class SpektraFilmTool
             // variant, paths, metadata and control values stay on the computer.
             return JsonSerializer.Serialize(new
             {
-                SchemaVersion = 2,
+                SchemaVersion = 3,
                 Build = version,
                 CaptureOne = LaunchHealth.HostVersion,
                 RendererProtocol = RendererProtocol.Version,
@@ -1196,6 +1196,8 @@ internal static class SpektraFilmTool
                     Encoding = "sRGB",
                     RecipeProofing = P1.C1.ApplicationSettings.Default.IsProofingRecipeSettings,
                     WindowsAssociatedIccSha256 = DisplayProfileDiagnostic.ReadAssociatedIccSha256(window),
+                    SpektrafilmAnalysisInput = "SettledViewerPreview",
+                    CaptureOneAnalysisInput = "CaptureOneDevelopment",
                 },
                 NativeExportBridge = ExportBridgeStatus.ToString(),
                 NativeExportRoute = SupportExportRoute(storage),

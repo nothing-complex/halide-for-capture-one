@@ -80,9 +80,16 @@ param(
     [string] $DevelopmentLeaseFixtureDirectory,
     [string] $DeviceLossFixtureDirectory,
     [string] $CalibrationChart,
+    [switch] $CalibratedViewerAnalysis,
     [string] $ResultsDirectory
 )
 $ErrorActionPreference='Stop'
+if ($CalibratedViewerAnalysis) {
+    $allowed=@('CalibratedViewerAnalysis','CalibrationChart','SourceCatalog','CaptureOnePath','HostCompatibilityFixtureDirectory','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    if (!$CalibrationChart -or !$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'Calibrated Viewer analysis requires its own copied chart, test catalog and native settings backup.'
+    }
+}
 if ($NativeViewerTools) {
     $allowed=@('NativeViewerTools','SourceCatalog','CaptureOnePath','HostCompatibilityFixtureDirectory','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
@@ -893,7 +900,7 @@ $names=@(
     'SPEKTRAFILM_HOST_VIEWER_CHURN','SPEKTRAFILM_HOST_VIEWER_CHURN_RESOLUTION','SPEKTRAFILM_HOST_VIEWER_TELEMETRY_SECONDS','SPEKTRAFILM_HOST_EXPORT_INTERRUPTION',
     'SPEKTRAFILM_HOST_NATIVE_VIEWER_BASELINE','SPEKTRAFILM_HOST_OTHER_CATALOG',
     'SPEKTRAFILM_HOST_NATIVE_LIFETIME',
-    'SPEKTRAFILM_HOST_SESSION','SPEKTRAFILM_HOST_CALIBRATION','SPEKTRAFILM_HOST_ORIGINAL_AVAILABILITY_PROBE','SPEKTRAFILM_HOST_ORIGINAL_REPLACEMENT',
+    'SPEKTRAFILM_HOST_SESSION','SPEKTRAFILM_HOST_CALIBRATION','SPEKTRAFILM_HOST_CALIBRATED_VIEWER_ANALYSIS','SPEKTRAFILM_HOST_ORIGINAL_AVAILABILITY_PROBE','SPEKTRAFILM_HOST_ORIGINAL_REPLACEMENT',
     'SPEKTRAFILM_HOST_NATIVE_DEVELOPMENT_DEADLINE','SPEKTRAFILM_HOST_DEVICE_LOSS','SPEKTRAFILM_HOST_DEVELOPMENT_LEASE'
 )
 $prior=@{}
@@ -909,6 +916,7 @@ try {
     $env:SPEKTRAFILM_HOST_SMOKE=$folder
     $env:SPEKTRAFILM_HOST_SMOKE_COLOR_MATRIX=if($ViewerCropProfile){'profile-crop'}elseif($NativeSourceMutations){'source-mutations'}elseif($ColorMatrix){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_STRESS=if($ViewerStress){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_CALIBRATED_VIEWER_ANALYSIS=if($CalibratedViewerAnalysis){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS=if($NativeViewerTools){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE=if($ViewerCacheAllowance){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_PANEL_INVENTORY=if($PanelInventory){'1'}else{$null}

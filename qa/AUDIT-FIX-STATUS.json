@@ -3259,7 +3259,7 @@
       "id": "VE-11",
       "title": "Make native analysis tools describe the processed image",
       "priority": "P2",
-      "status": "partial",
+      "status": "implemented",
       "implemented": [
         "Add a clearly labeled sRGB Viewer histogram from the exact settled BGRA display frame. It counts visible channel codes and marks the count of pixels with any channel at 255. Transparency handling is explicit.",
         "The histogram recomputes on Show source, clears on stale or unavailable frames, scans only when the section is expanded and visible, and cancels superseded work. It processes one bitmap row at a time.",
@@ -3268,7 +3268,8 @@
         "Expanding Viewer histogram enables a settled-preview sRGB pixel picker and optional one-bit clipping mask. The picker maps native WPF DIPs through physical DPI and the exact painted inverse affine transform. It ignores other variants, unpublished frames, transparent pixels and off-clip positions.",
         "The mask counts/marks pixels with any visible channel at 255. The real Capture One WPF drawing order puts it after the film bitmap. It clears on collapse and switches to the exact source bitmap with Show source. The opt-in display overlay is independent of exports.",
         "Passed 12,659 host-independent assertions and 183 first-launch plus 188 restart checks. A known-colour synthetic patch checks the mask bit layout and alpha. A live picker probe compares exact RGB against independently copied pixels in the actual settled Capture One frame.",
-        "Register the film on the native paint layer directly after the host photo and below the editing overlays. The film layer is absent from native mouse dispatch and is removed on master off. Permit the crop Canvas transformation and preserve native crop geometry and the annotation canvas over the film image. Focus Mask, Exposure Warning and visible adjustment masks use the native image and resume the current film automatically when cleared. Pass 51 licensed 16.4.6 checks on launch and 51 after restart, including recipe proofing, histogram, picker, Show source, clipping and the donor catalog hash. The current Windows suite passes 12,709 checks and all 827 compiled host references match the signed 16.7.8 candidate."
+        "Register the film on the native paint layer directly after the host photo and below the editing overlays. The film layer is absent from native mouse dispatch and is removed on master off. Permit the crop Canvas transformation and preserve native crop geometry and the annotation canvas over the film image. Focus Mask, Exposure Warning and visible adjustment masks use the native image and resume the current film automatically when cleared. Pass 51 licensed 16.4.6 checks on launch and 51 after restart, including recipe proofing, histogram, picker, Show source, clipping and the donor catalog hash. The current Windows suite passes 12,709 checks and all 827 compiled host references match the signed 16.7.8 candidate.",
+        "The 126-check licensed calibrated Bayer fixture compares 24 patch centres per view, all 768 settled sRGB histogram bins per view and actual WPF paint order. ImageMagick independently verifies both PNGs, all 48 samples, all bins and the change from 13,272 clipped-channel pixels to zero in this chart. Capture One's live cursor values and an active subscription to its native Histogram service stay identical across the film change. The donor hash verifies. The tooltip and redacted version 3 support details label the distinct analysis inputs, and the handover inventories the native cursor, Histogram, Levels, Curves and pinned readout paths."
       ],
       "evidence_paths": [
         "NativePanel/ViewerHistogram.cs",
@@ -3291,12 +3292,14 @@
         ".test-results/host-native-viewer-tools-final-20261128/restart-native-viewer-layers.json",
         ".test-results/host-native-viewer-tools-final-20261128/first-crop.png",
         ".test-results/host-native-viewer-tools-final-20261128/first-annotations.png",
-        ".test-results/host-native-viewer-tools-final-20261128/first-brush-mask.png"
+        ".test-results/host-native-viewer-tools-final-20261128/first-brush-mask.png",
+        "qa/HostSmoke/CalibratedViewerAnalysis.cs",
+        ".test-results/host-calibrated-viewer-analysis-20261128/first.passed",
+        ".test-results/host-calibrated-viewer-analysis-20261128/Calibration/viewer-analysis.json",
+        ".test-results/host-calibrated-viewer-analysis-20261128/Calibration/independent-png-analysis.json",
+        ".test-results/viewer-analysis-final-contracts-20261128/ViewerContracts.log"
       ],
-      "remaining_work": [
-        "Measure matching calibrated chart patches through the visible film frame, the Spektrafilm histogram and picker, and Capture One's distinct numerical services. Inventory further native analytical consumers before any adapter claims verified ownership.",
-        "Confirm mixed DPI, real monitor profiles and physical proofing behaviour in VE-10. The panel reports the settled sRGB preview code values."
-      ],
+      "remaining_work": [],
       "original_acceptance_tests": [
         "Patch chart where film crushes whites or changes hue; compare visible result and processed histogram/picker values.",
         "Native crop handles, mask brush, focus mask, exposure warnings and annotations remain usable or clearly unsupported.",
@@ -4260,8 +4263,8 @@
   ],
   "counts": {
     "total": 70,
-    "implemented": 42,
-    "partial": 28,
+    "implemented": 43,
+    "partial": 27,
     "pending": 0
   },
   "last_reconciled": "2026-11-28",
