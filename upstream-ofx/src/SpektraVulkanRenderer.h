@@ -52,7 +52,8 @@ public:
     const RenderParams &params,
     double time,
     uint64_t alternateSourceRevision,
-    bool reuseDeviceSource = true
+    bool reuseDeviceSource = true,
+    const RenderWindow *outputRegion = nullptr
   );
 
 private:

@@ -143,26 +143,30 @@ def check_stream(exe, frame, base):
     print("Stream validated persistent rendering, bounded input, error recovery, QUIT, and EOF")
 
 
+def run_numbered_preview(exe, commands, exit_code=0, env=None, timeout=20):
+    result = subprocess.run([str(exe), "--native-preview-stream"], input=b"HELLO 2\n" + commands,
+                            capture_output=True, env=env, timeout=timeout)
+    assert result.returncode == exit_code, result.stderr
+    status, length = struct.unpack_from("<II", result.stdout)
+    capabilities = json.loads(result.stdout[8:8 + length])
+    assert status == 0 and capabilities["protocol"] == 2
+    assert capabilities["requestHeaderBytes"] == 16 and capabilities["floatLayout"] == "rgba32f"
+    assert capabilities["packedDisplay"] and capabilities["packedLayout"] == "bgra8"
+    assert capabilities["gpuPlanSchema"] == 1
+    replies = []
+    offset = 8 + length
+    while offset < len(result.stdout):
+        status, length, request = struct.unpack_from("<IIQ", result.stdout, offset)
+        offset += 16
+        assert length <= len(result.stdout) - offset
+        replies.append((request, status, result.stdout[offset:offset + length]))
+        offset += length
+    return capabilities, replies
+
+
 def check_numbered_stream(exe, frame, base):
     def numbered(commands, exit_code=0):
-        result = subprocess.run([str(exe), "--native-preview-stream"], input=b"HELLO 2\n" + commands,
-                                capture_output=True, timeout=20)
-        assert result.returncode == exit_code, result.stderr
-        status, length = struct.unpack_from("<II", result.stdout)
-        capabilities = json.loads(result.stdout[8:8 + length])
-        assert status == 0 and capabilities["protocol"] == 2
-        assert capabilities["requestHeaderBytes"] == 16 and capabilities["floatLayout"] == "rgba32f"
-        assert capabilities["packedDisplay"] and capabilities["packedLayout"] == "bgra8"
-        assert capabilities["gpuPlanSchema"] == 1
-        replies = []
-        offset = 8 + length
-        while offset < len(result.stdout):
-            status, length, request = struct.unpack_from("<IIQ", result.stdout, offset)
-            offset += 16
-            assert length <= len(result.stdout) - offset
-            replies.append((request, status, result.stdout[offset:offset + length]))
-            offset += length
-        return replies
+        return run_numbered_preview(exe, commands, exit_code)[1]
 
     small = frame[np.arange(12)[:, None] % frame.shape[0], np.arange(13) % frame.shape[1]]
     upload = b"REQUEST 7 " + frame_request(small, base)
@@ -1005,6 +1009,71 @@ def check_parameter_description(exe):
     print(f"PASS: {len(parameters)} compiled parameter descriptions and {len(cases)} renderer range/choice/availability probes.")
 
 
+def check_regional_viewer(exe, base):
+    width, height = 1027, 769
+    y, x = np.mgrid[:height, :width]
+    opaque = np.stack((.11 + .65 * x / width, .07 + .8 * y / height,
+                       .1 + .65 * ((x // 23 + y // 49) % 2), np.ones_like(x)), axis=-1).astype(np.float32)
+    opaque[659:690, 852:909, :3] = 2.5  # Outside the first region and visible to whole-frame metering/halation.
+    translucent = opaque.copy()
+    translucent[..., 3] = np.linspace(.1, 1, width, dtype=np.float32)
+    spans = [(237, 173, 103, 94), (980, 734, 47, 35), (0, 0, 1, 1)]
+    cases = [
+        ("print with metering", translucent, "--auto-exposure true"),
+        ("halation boost, diffusion and production grain", opaque,
+         "--film-format 8 --halation-amount 2 --halation-boost 1 --scatter-amount .4 "
+         "--camera-diffusion-family pro_mist --camera-diffusion-strength 1 --grain-model production"),
+        ("inverted scan, DIR and scanner", opaque,
+         "--mode scan_inverted --dir-amount 1.5 --dir-diffusion 60 --scanner-enabled true "
+         "--scanner-unsharp-amount 2 --scanner-unsharp-radius 40"),
+        ("opaque enlarger", opaque, "--enlarger-scale 1.2 --enlarger-x 3 --enlarger-y -1"),
+    ]
+    env = {name: value for name, value in os.environ.items() if not name.startswith("SPEKTRAFILM_VULKAN_")}
+    env.update(SPEKTRAFILM_VULKAN_TILE_MODE="tiled", SPEKTRAFILM_VULKAN_TILE_WIDTH="256",
+               SPEKTRAFILM_VULKAN_TILE_HEIGHT="192")
+    for name, frame, settings in cases:
+        options = f"{base} {settings}"
+        commands = [b"REQUEST 1 " + frame_request(frame, options, "FRAME8"), b"REQUEST 2 METRICS\n"]
+        number = 3
+        for left, top, w, h in spans:
+            commands.append(f"REQUEST {number} REGION8 {width} {height} {left} {top} {w} {h} {options}\n".encode())
+            commands.append(f"REQUEST {number+1} METRICS\n".encode())
+            number += 2
+        commands.extend((
+            f"REQUEST {number} REGION8 {width} {height} 0 0 1 1 {options}\n".encode(),
+            f"REQUEST {number+1} METRICS\n".encode(),
+            f"REQUEST {number+2} REGION8 {width} {height} {width-1} 0 2 1 {options}\n".encode(),
+            f"REQUEST {number+3} REGION8 {width} {height} 0 0 1 1 {base} --grain-model synthesis\n".encode(),
+            f"REQUEST {number+4} REUSE8 {width} {height} {options}\n".encode(),
+        ))
+        capabilities, replies = run_numbered_preview(exe, b"".join(commands), env=env, timeout=40)
+        assert capabilities["packedRegion"] is True
+        assert [request for request, _, _ in replies] == list(range(1, number + 5))
+        assert replies[0][1] == 0 and replies[1][1] == 0
+        original = np.frombuffer(replies[0][2], dtype=np.uint8).reshape(height, width, 4)
+        full = json.loads(replies[1][2])
+        previous = full
+        for index, (left, top, w, h) in enumerate(spans):
+            _, status, payload = replies[index * 2 + 2]
+            _, metrics_status, body = replies[index * 2 + 3]
+            assert status == 0 and metrics_status == 0, (name, payload[:200], body[:200])
+            assert payload == original[top:top+h, left:left+w].tobytes(), (name, left, top, w, h)
+            metrics = json.loads(body)
+            # Optical per-pass data can still upload while the source stays resident.
+            assert metrics["sourceRevision"] == full["sourceRevision"] and metrics["uploadBytes"] < frame.nbytes, (name, metrics)
+            assert 0 < metrics["tileCount"] < full["tileCount"], (name, metrics)
+            assert metrics["readbackBytes"] == w * h * 4 + 4 * metrics["tileCount"], (name, metrics)
+            assert metrics["renderSequence"] == previous["renderSequence"] + 1
+            previous = metrics
+        assert replies[number-1][2] == original[:1, :1].tobytes()
+        assert json.loads(replies[number][2])["renderSequence"] == previous["renderSequence"]
+        assert replies[number+1][1] == replies[number+2][1] == 1
+        assert b"Grain Synthesis requires the whole Viewer frame" in replies[number+2][2]
+        assert replies[number+3][1] == 0 and replies[number+3][2] == original.tobytes()
+        print(f"Regional {name}: exact packed pixels, resident source retained, "
+              f"{full['tileCount']} full tiles, {full['readbackBytes']} full readback bytes")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, help="Optional photograph. Defaults to a synthetic image.")
@@ -1013,7 +1082,12 @@ def main():
     parser.add_argument("--spectral-stock-matrix", action="store_true", help="Check stock calibration and all spectral methods across input spaces.")
     parser.add_argument("--parameter-matrix", action="store_true", help="Check the compiled parameter descriptions against the Vulkan parser and renderer.")
     parser.add_argument("--adaptive-viewer", action="store_true", help="Compare packed tile layouts on a 33 MP chart using a physical GPU.")
+    parser.add_argument("--regional-viewer", action="store_true", help="Compare regional and full-frame packed Viewer pixels.")
     args = parser.parse_args()
+    base = "--stock kodak_portra_400 --paper kodak_portra_endura --input-color srgb"
+    if args.regional_viewer:
+        check_regional_viewer(args.exe, base)
+        return
     if args.parameter_matrix:
         check_parameter_description(args.exe)
         return
@@ -1024,7 +1098,6 @@ def main():
         check_adaptive_viewer(args.exe)
         return
     frame = source_frame(args.image)
-    base = "--stock kodak_portra_400 --paper kodak_portra_endura --input-color srgb"
     check_stream(args.exe, frame, base)
     check_numbered_stream(args.exe, frame, base)
     check_resource_root(args.exe, base)

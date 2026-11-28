@@ -3557,7 +3557,9 @@
         "Passed 12,513 public local assertions and 149 first-launch plus 153 restart assertions. The source catalog hash stayed unchanged.",
         "Both licensed launches limited the real WPF Viewer only within the fixture, measuring a 796 px projection and 900 px native RGB16 source. Restoring the viewport and zooming to 100% demanded a 6000 px projection and a new 4096 px native source. At that tier, native pan shifted the overlay without changing the source or rendered bitmap. Manual 2048 remained exact and the original native geometry was restored.",
         "Seed Auto from verified physical canvas geometry before developing the first frame when the selected native view is already drawable. The licensed 2934 px projection starts at 4096 px and keeps the same RGB16 buffer through settling. Portable assertions cover large, small and unavailable geometry and constrained memory. Existing manual resolution, live pan, and subsequent zoom behavior pass the licensed stress fixture.",
-        "Seed Auto before settled development even when a canceled draft still occupies its slot. Keep the initial seed pending if canvas geometry is unavailable, and recompute it when a user selects Auto from a manual size. Pass 59 licensed assertions on the same Online RAW catalog that exposed the earlier cold test failure. Hold a canceled draft through scheduling, verify the first 4096 px RGB16 development for a 2934 px canvas, and exercise resize, pan, manual 2048, Auto reentry, draft caching and renderer recovery. The donor catalog hash verified."
+        "Seed Auto before settled development even when a canceled draft still occupies its slot. Keep the initial seed pending if canvas geometry is unavailable, and recompute it when a user selects Auto from a manual size. Pass 59 licensed assertions on the same Online RAW catalog that exposed the earlier cold test failure. Hold a canceled draft through scheduling, verify the first 4096 px RGB16 development for a 2934 px canvas, and exercise resize, pan, manual 2048, Auto reentry, draft caching and renderer recovery. The donor catalog hash verified.",
+        "Add the optional v2 packedRegion capability in the native preview worker. With the full source resident, REGION8 submits only intersecting tiles from the unchanged full-frame grid and keeps their optical margins and absolute coordinates. Credit tkawecki’s 16.9 fork for the visible-region idea.",
+        "Verify exact BGRA crops for twelve physical-GPU requests across four graphs, including tile seams, print metering, halation boost with diffusion and production grain, inverted scan with DIR and scanner processing, and opaque enlargement. Check the numbered protocol, region caching, bounds, synthesis refusal and exact return to the full frame. In one 3073 × 2049 fixture a 600 × 450 region uses four of 35 tiles and returns 1,080,016 versus 25,186,448 readback bytes."
       ],
       "evidence_paths": [
         "NativePanel/ViewportQuality.cs",
@@ -3569,11 +3571,16 @@
         ".test-results/host-viewer-grain-conditional-20261120/host-smoke.log",
         ".test-results/sf-cold-auto-packed-draft/host-smoke.log",
         ".test-results/cold-auto-packed-draft-contracts.log",
-        ".test-results/host-auto-retiring-draft-20261121/host-smoke.log"
+        ".test-results/host-auto-retiring-draft-20261121/host-smoke.log",
+        "ofx-still-renderer/main.cpp",
+        "ofx-still-renderer/smoke.py",
+        "upstream-ofx/src/SpektraVulkanRenderer.cpp",
+        ".test-results/regional-viewer-20261128/parity-final.log",
+        ".test-results/regional-viewer-20261128/regional-readback.json"
       ],
       "remaining_work": [
         "Measure mixed-DPI and monitor movement, rapid zoom and drag latency across GPUs, then use measured latency to tune optional quality presets and pressure hysteresis. Native resize and zoom tier transitions have licensed coverage.",
-        "Investigate 1:1 regional refinement using full coordinate mapping and exact grain/halation overlap. Auto currently caps full-image preview and native resolution remains available explicitly.",
+        "Connect the negotiated regional worker capability to the current Viewer scheduler, use the inverse native canvas transform to select source pixels, and verify cropped/rotated placement, source identity, pan and slider settling in licensed Capture One. Keep whole-frame handling for missing capability, non-sRGB output, Grain Synthesis, translucent enlargement and commands that need a complete bitmap. Auto still caps the whole image in the panel, with Native available explicitly.",
         "Publish a complete end-to-end pan, zoom, p95 drag, memory and seam matrix. Stable native pan and manual zoom retain the same developed source and bitmap in both licensed runs."
       ],
       "original_acceptance_tests": [

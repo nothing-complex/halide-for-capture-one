@@ -32,6 +32,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -3004,6 +3005,7 @@ struct VulkanRenderer::Impl {
     uint32_t centerOriginY = 0;
     uint32_t centerWidth = 0;
     uint32_t centerHeight = 0;
+    std::optional<RenderWindow> readback;
     bool halationBoostMilestoneEnabled = false;
     bool fullFrameSource = false;
   };
@@ -3171,7 +3173,8 @@ struct VulkanRenderer::Impl {
     const RenderParams &params,
     double time,
     uint64_t alternateSourceRevision,
-    bool reuseDeviceSource
+    bool reuseDeviceSource,
+    const RenderWindow *outputRegion
   );
 
   bool createBuffer(
@@ -5019,10 +5022,15 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   const VkDeviceSize destinationPayloadBytes = pixelCount * outputPixelBytes;
   const VkDeviceSize validationBytes = destinationIsBgra8 ? sizeof(uint32_t) : 0u;
   const VkDeviceSize destinationConversionBytes = destinationPayloadBytes + validationBytes;
-  const int32_t readX = activeTileContext.enabled ? static_cast<int32_t>(activeTileContext.centerOriginX) : 0;
-  const int32_t readY = activeTileContext.enabled ? static_cast<int32_t>(activeTileContext.centerOriginY) : 0;
-  const int32_t readWidth = activeTileContext.enabled ? static_cast<int32_t>(activeTileContext.centerWidth) : width;
-  const int32_t readHeight = activeTileContext.enabled ? static_cast<int32_t>(activeTileContext.centerHeight) : height;
+  const auto &readback = activeTileContext.readback;
+  const int32_t readX = readback ? readback->x1 - window.x1
+    : activeTileContext.enabled ? static_cast<int32_t>(activeTileContext.centerOriginX) : 0;
+  const int32_t readY = readback ? readback->y1 - window.y1
+    : activeTileContext.enabled ? static_cast<int32_t>(activeTileContext.centerOriginY) : 0;
+  const int32_t readWidth = readback ? readback->x2 - readback->x1
+    : activeTileContext.enabled ? static_cast<int32_t>(activeTileContext.centerWidth) : width;
+  const int32_t readHeight = readback ? readback->y2 - readback->y1
+    : activeTileContext.enabled ? static_cast<int32_t>(activeTileContext.centerHeight) : height;
   if (readX < 0 || readY < 0 || readWidth <= 0 || readHeight <= 0
       || readWidth > width - readX || readHeight > height - readY) {
     lastError = "The destination readback region does not fit in the Vulkan working tile.";
@@ -7707,7 +7715,8 @@ bool VulkanRenderer::Impl::renderTiledBootstrap(
   const RenderParams &params,
   double time,
   uint64_t alternateSourceRevision,
-  bool reuseDeviceSource
+  bool reuseDeviceSource,
+  const RenderWindow *outputRegion
 ) {
   std::lock_guard<std::recursive_mutex> lock(renderMutex);
   diagnostics = {};
@@ -7726,8 +7735,12 @@ bool VulkanRenderer::Impl::renderTiledBootstrap(
     lastError = "Only RGBA 16-bit half and 32-bit float images are supported by the Windows Vulkan path.";
     return false;
   }
-  if (!windowFitsView(source, window, fullWidth, fullHeight) ||
-      !windowFitsView(destination, window, fullWidth, fullHeight)) {
+  const auto &outputWindow = outputRegion ? *outputRegion : window;
+  if (outputWindow.x1 < window.x1 || outputWindow.y1 < window.y1 ||
+      outputWindow.x2 > window.x2 || outputWindow.y2 > window.y2 ||
+      outputWindow.x1 >= outputWindow.x2 || outputWindow.y1 >= outputWindow.y2 ||
+      !windowFitsView(source, window, fullWidth, fullHeight) ||
+      !windowFitsView(destination, outputWindow, outputWindow.x2 - outputWindow.x1, outputWindow.y2 - outputWindow.y1)) {
     lastError = "The requested tiled render window does not fit inside the Vulkan source or destination image view.";
     return false;
   }
@@ -7818,11 +7831,14 @@ bool VulkanRenderer::Impl::renderTiledBootstrap(
     }
   }
 #endif
-  const uint32_t tileColumns =
-    (static_cast<uint32_t>(fullWidth) + centerTileWidth - 1u) / centerTileWidth;
-  const uint32_t tileRows =
-    (static_cast<uint32_t>(fullHeight) + centerTileHeight - 1u) / centerTileHeight;
-  const uint32_t plannedTileCount = tileColumns * tileRows;
+  // Keep the full-frame grid and optical support. Only the submitted tiles
+  // and their readbacks change when requesting part of a Viewer frame.
+  // tkawecki's Spektrafilm Darkroom for Capture One inspired this regional route.
+  const uint32_t firstTileX = static_cast<uint32_t>(outputWindow.x1 - window.x1) / centerTileWidth;
+  const uint32_t firstTileY = static_cast<uint32_t>(outputWindow.y1 - window.y1) / centerTileHeight;
+  const uint32_t endTileX = static_cast<uint32_t>(outputWindow.x2 - 1 - window.x1) / centerTileWidth + 1u;
+  const uint32_t endTileY = static_cast<uint32_t>(outputWindow.y2 - 1 - window.y1) / centerTileHeight + 1u;
+  const uint32_t plannedTileCount = (endTileX - firstTileX) * (endTileY - firstTileY);
   const bool halationBoostMilestoneEnabled =
     envFlagEnabledOrDefault("SPEKTRAFILM_VULKAN_HALATION_PASS", true) &&
     tileParams.halationEnabled &&
@@ -7917,8 +7933,8 @@ bool VulkanRenderer::Impl::renderTiledBootstrap(
 
   bool capturedPassList = false;
   uint32_t tileIndex = 0u;
-  for (uint32_t tileY = 0u; tileY < tileRows; ++tileY) {
-    for (uint32_t tileX = 0u; tileX < tileColumns; ++tileX, ++tileIndex) {
+  for (uint32_t tileY = firstTileY; tileY < endTileY; ++tileY) {
+    for (uint32_t tileX = firstTileX; tileX < endTileX; ++tileX, ++tileIndex) {
       if (cancellationRequested()) {
         lastError = "Vulkan render canceled at a tile boundary.";
         updateSharedDiagnostics();
@@ -7962,6 +7978,10 @@ bool VulkanRenderer::Impl::renderTiledBootstrap(
       activeTileContext.centerHeight = static_cast<uint32_t>(centerHeight);
       activeTileContext.halationBoostMilestoneEnabled = halationBoostMilestoneEnabled;
       activeTileContext.fullFrameSource = true;
+      if (outputRegion) {
+        activeTileContext.readback = RenderWindow{std::max(centerX0, outputWindow.x1), std::max(centerY0, outputWindow.y1),
+          std::min(centerX1, outputWindow.x2), std::min(centerY1, outputWindow.y2)};
+      }
       const RenderWindow workingWindow{workingX0, workingY0, workingX1, workingY1};
       const bool tileOk = renderCoreBootstrap(source, destination, workingWindow, tileParams, time);
       activeTileContext = {};
@@ -8147,7 +8167,8 @@ bool VulkanRenderer::render(
   const RenderParams &params,
   double time,
   uint64_t alternateSourceRevision,
-  bool reuseDeviceSource
+  bool reuseDeviceSource,
+  const RenderWindow *outputRegion
 ) {
   if (!impl_ || !impl_->available) {
     if (impl_) {
@@ -8162,12 +8183,13 @@ bool VulkanRenderer::render(
   }
 
   bool ok = false;
-  if (envFlagEnabled("SPEKTRAFILM_VULKAN_COPY_PASS")) {
+  if (!outputRegion && envFlagEnabled("SPEKTRAFILM_VULKAN_COPY_PASS")) {
     ok = impl_->renderCopyValidation(source, destination, window, time);
   } else {
     const GpuRenderTilingMode tileMode = resolveVulkanTileMode(params);
-    if (tileMode == GpuRenderTilingMode::Tiled) {
-      ok = impl_->renderTiledBootstrap(source, destination, window, params, time, alternateSourceRevision, reuseDeviceSource);
+    if (outputRegion || tileMode == GpuRenderTilingMode::Tiled) {
+      ok = impl_->renderTiledBootstrap(source, destination, window, params, time, alternateSourceRevision, reuseDeviceSource,
+                                       outputRegion);
     } else {
       auto coreSource = source;
       if (!reuseDeviceSource) coreSource.immutableRevision = 0u;

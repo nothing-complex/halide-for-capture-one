@@ -738,8 +738,10 @@ FrameMemoryPlan planGpuMemory(Renderer &renderer, FrameSize size, RenderParams &
 
 FrameMetrics renderFrame(Renderer &renderer, const InputFrame &input, RenderParams params, std::vector<float> &output,
                          EnlargerCache *cache = nullptr, std::vector<uint32_t> *display = nullptr,
-                         const RequestCancellation *stop = nullptr, std::optional<uint64_t> progress = std::nullopt) {
+                         const RequestCancellation *stop = nullptr, std::optional<uint64_t> progress = std::nullopt,
+                         const RenderWindow *outputRegion = nullptr) {
     if (stop) stop->check();
+    if (outputRegion) params.gpuRenderTiling = GpuRenderTilingMode::Tiled;
     FrameMetrics metrics{planGpuMemory(renderer, input.size, params)};
     const auto width = input.size.width;
     const auto height = input.size.height;
@@ -779,18 +781,21 @@ FrameMetrics renderFrame(Renderer &renderer, const InputFrame &input, RenderPara
 
     const int rowBytes = width * 4 * sizeof(float);
     const ImageView source{pixels, 0, 0, width, height, rowBytes, 4, sizeof(float), revision};
-    MutableImageView destination{nullptr, 0, 0, width, height, rowBytes, 4, sizeof(float)};
+    const RenderWindow frame{0, 0, width, height};
+    const auto &bounds = outputRegion ? *outputRegion : frame;
+    const auto outputWidth = bounds.x2 - bounds.x1;
+    const auto outputHeight = bounds.y2 - bounds.y1;
+    MutableImageView destination{nullptr, bounds.x1, bounds.y1, outputWidth, outputHeight, rowBytes, 4, sizeof(float)};
     if (display) {
         if (!output.empty()) std::vector<float>().swap(output);
-        display->resize(input.pixels.size() / 4);
+        display->resize(static_cast<size_t>(outputWidth) * outputHeight);
         destination.data = display->data();
-        destination.rowBytes = width * 4;
+        destination.rowBytes = outputWidth * 4;
         destination.bytesPerComponent = 1;
     } else {
         output.resize(input.pixels.size());
         destination.data = output.data();
     }
-    const RenderWindow frame{0, 0, width, height};
     if (stop) stop->check();
     auto *vulkan = dynamic_cast<VulkanRenderer *>(&renderer);
     if (vulkan)
@@ -799,7 +804,7 @@ FrameMetrics renderFrame(Renderer &renderer, const InputFrame &input, RenderPara
         ? (revision == input.revision ? cache->revision : input.revision) : 0u;
     writeProgress(progress, WorkerStage::Vulkan);
     const bool rendered = vulkan
-        ? vulkan->render(source, destination, frame, params, 0.0, alternateRevision, cache != nullptr)
+        ? vulkan->render(source, destination, frame, params, 0.0, alternateRevision, cache != nullptr, outputRegion)
         : renderer.render(source, destination, frame, params, 0.0);
     if (stop) stop->check();
     if (!rendered) {
@@ -937,7 +942,8 @@ void writeCapabilities(const FrameLimit &limit, int protocol, bool cancelAvailab
     if (protocol == kProtocolVersion)
         json << ",\"requestHeaderBytes\":16,\"floatLayout\":\"rgba32f\",\"packedLayout\":\"bgra8\",\"requestCancellation\":"
              << (cancelAvailable ? "true" : "false")
-             << ",\"frameProgress\":" << (progressAvailable ? "true" : "false") << ",\"gpuPlanSchema\":1";
+             << ",\"frameProgress\":" << (progressAvailable ? "true" : "false") << ",\"gpuPlanSchema\":1"
+             << ",\"packedRegion\":" << (&limit == &kNativePreviewLimit ? "true" : "false");
     json << '}';
     const auto text = json.str();
     writeReply(0, text.data(), static_cast<uint32_t>(text.size()));
@@ -1108,7 +1114,8 @@ void processStream(const FrameLimit &limit) {
                 return;
             }
 
-            const bool packedPreview = nativePreview && (verb == "FRAME8" || verb == "REUSE8");
+            const bool regionalPreview = nativePreview && versioned && verb == "REGION8";
+            const bool packedPreview = regionalPreview || (nativePreview && (verb == "FRAME8" || verb == "REUSE8"));
             const bool replacesInput = verb == "FRAME" || (packedPreview && verb == "FRAME8");
             FrameSize size{};
             if (!replacesInput && verb != "REUSE" && !packedPreview)
@@ -1121,18 +1128,38 @@ void processStream(const FrameLimit &limit) {
             }
 
             std::vector<std::string> args;
-            for (std::string option; command >> option;) args.push_back(std::move(option));
+            std::optional<RenderWindow> outputRegion;
             RenderParams params;
             try {
                 if (!replacesInput && input.pixels.empty())
                     throw std::invalid_argument("Send a FRAME before requesting REUSE.");
                 if (!replacesInput && versioned && (size.width != input.size.width || size.height != input.size.height))
                     throw std::invalid_argument("REUSE dimensions do not match the accepted source.");
+                if (regionalPreview) {
+                    std::string x, y, width, height;
+                    if (!(command >> x >> y >> width >> height))
+                        throw std::invalid_argument("REGION8 requires x, y, width and height.");
+                    const auto left = integer(x, 0, size.width - 1);
+                    const auto top = integer(y, 0, size.height - 1);
+                    const auto right = left + integer(width, 1, size.width - left);
+                    const auto bottom = top + integer(height, 1, size.height - top);
+                    outputRegion = RenderWindow{left, top, right, bottom};
+                }
+                for (std::string option; command >> option;) args.push_back(std::move(option));
                 params = readParameters(args);
                 if (packedPreview && params.outputColorSpace != ColorSpace::Srgb)
                     throw std::invalid_argument("Packed Viewer pixels require sRGB output.");
                 if (nativePreview || &limit == &kExportLimit)
                     configureLargeFrame(params, replacesInput ? size : input.size, nativePreview);
+                if (outputRegion) {
+                    if (params.grainEnabled && params.grainModel == GrainModel::GrainSynthesis)
+                        throw std::invalid_argument("Grain Synthesis requires the whole Viewer frame.");
+                    // Keep regional replies distinct from full frames and from
+                    // another region with the same optical parameters.
+                    args.insert(args.end(), {"REGION8",
+                        std::to_string(outputRegion->x1), std::to_string(outputRegion->y1),
+                        std::to_string(outputRegion->x2), std::to_string(outputRegion->y2)});
+                }
             } catch (const std::exception &error) {
                 if (replacesInput) skipFrame(size);
                 writeError(error.what(), request);
@@ -1165,9 +1192,12 @@ void processStream(const FrameLimit &limit) {
                     if (gpuPackingAvailable && enlarged && !source.opaqueAlpha.has_value())
                         source.opaqueAlpha = hasOpaqueAlpha(source.pixels, stop);
                     const bool packOnGpu = gpuPackingAvailable && (!enlarged || source.opaqueAlpha.value_or(false));
+                    if (outputRegion && !packOnGpu)
+                        throw std::invalid_argument("Regional Viewer pixels require GPU packing and an opaque enlarged source.");
                     if (!packOnGpu && !packedOutput.empty()) std::vector<uint32_t>().swap(packedOutput);
                     metrics = renderFrame(*renderer, source, params, output,
-                                          nativePreview ? &enlarger : nullptr, packOnGpu ? &packedOutput : nullptr, stop, progress);
+                                          nativePreview ? &enlarger : nullptr, packOnGpu ? &packedOutput : nullptr, stop, progress,
+                                          outputRegion ? &*outputRegion : nullptr);
                     if (stop) stop->check();
                     ++renderSequence;
                     if (replacesInput) input = std::move(replacement);
