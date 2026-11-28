@@ -367,6 +367,83 @@ public static partial class StartupHook
         return bytes;
     }
 
+    private static async Task TestNativeGrainDensityReuse(object panel, object spatial, object viewer)
+    {
+        var choices = (IDictionary)Field(spatial, "choices")!;
+        var grain = (ComboBox)choices["grain-model"]!;
+        var previousGrain = grain.SelectedItem;
+        var production = grain.Items.Cast<object>().Single(item => Prop(item, "Id") is "production");
+        var strength = Field(panel, "strength")!;
+        var printExposure = Field(panel, "printExposure")!;
+        var strengthValue = strength.GetType().GetProperty("Value", Flags)!;
+        var exposureValue = printExposure.GetType().GetProperty("Value", Flags)!;
+        var previousStrength = strengthValue.GetValue(strength);
+        var previousExposure = (double)exposureValue.GetValue(printExposure)!;
+        if (!((UIElement)printExposure).IsEnabled)
+            throw new InvalidOperationException("The disposable grain cache fixture requires Print Simulation.");
+
+        async Task<(BitmapSource Bitmap, JsonElement Metrics, double PaintMs)> Edit(Action update)
+        {
+            var previousFrame = Field(spatial, "viewerFrame");
+            var started = Stopwatch.GetTimestamp();
+            update();
+            do
+            {
+                if (Field(spatial, "frameCurrent") is true && Field(spatial, "viewerFrame") is BitmapSource current
+                    && !ReferenceEquals(current, previousFrame) && Field(viewer, "attachment") is { } attachment
+                    && ReferenceEquals(Prop(attachment, "PaintedBitmap"), current)
+                    && Field(spatial, "renderer") is { } worker)
+                {
+                    var paintMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                    var result = await (Task<JsonElement?>)Call(worker, "ReadDiagnosticsAsync", CancellationToken.None)!;
+                    return (current, result!.Value, paintMs);
+                }
+                await Task.Delay(15);
+            } while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(12));
+            throw new TimeoutException("The native Viewer did not paint the grain cache fixture edit.");
+        }
+
+        var step = previousExposure > 0 ? -.4 : .4;
+        try
+        {
+            var first = await Edit(() =>
+            {
+                grain.SelectedItem = production;
+                strengthValue.SetValue(strength, 100d);
+                exposureValue.SetValue(printExposure, previousExposure + step);
+            });
+            // Older release fixtures have no grain checkpoint in their worker.
+            if (!first.Metrics.TryGetProperty("grainDensityCacheHit", out _)) return;
+            var source = Field(spatial, "source")!;
+            var worker = Field(spatial, "renderer")!;
+            var changed = await Edit(() => exposureValue.SetValue(printExposure, previousExposure + 2 * step));
+            var back = await Edit(() => exposureValue.SetValue(printExposure, previousExposure + step));
+            Check(Prop(source, "BitDepth") is 16 && ReferenceEquals(source, Field(spatial, "source"))
+                && ReferenceEquals(worker, Field(spatial, "renderer")), "native print edits use one developed RGB16 source and worker");
+            Check(changed.Metrics.GetProperty("grainDensityCacheHit").GetBoolean()
+                && back.Metrics.GetProperty("grainDensityCacheHit").GetBoolean(),
+                "the actual Viewer reuses the completed Production grain for print-only edits");
+            var area = new Int32Rect(0, 0, first.Bitmap.PixelWidth, first.Bitmap.PixelHeight);
+            var original = RegionPixels(first.Bitmap, area);
+            Check(!original.AsSpan().SequenceEqual(RegionPixels(changed.Bitmap, area))
+                && original.AsSpan().SequenceEqual(RegionPixels(back.Bitmap, area)),
+                "the drawn print edit changes the image and returning to the original setting restores its exact pixels");
+            File.WriteAllText(Path.Combine(folder, "native-grain-density.json"), JsonSerializer.Serialize(new
+            {
+                area.Width, area.Height, SourceBitDepth = 16,
+                First = new { first.PaintMs, first.Metrics },
+                Warmer = new { changed.PaintMs, changed.Metrics },
+                Return = new { back.PaintMs, back.Metrics },
+            }, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        finally
+        {
+            grain.SelectedItem = previousGrain;
+            strengthValue.SetValue(strength, previousStrength);
+            exposureValue.SetValue(printExposure, previousExposure);
+        }
+    }
+
     private static bool UsesRegionalDrawing(Visual visual, BitmapSource bitmap, Rectangle bounds, Matrix transform, Rect clip)
     {
         var destination = new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);

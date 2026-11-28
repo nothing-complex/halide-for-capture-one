@@ -611,6 +611,76 @@ def check_negative_density_cache(exe, frame, base):
     print(f"Negative density reuse matched {2 * len(cases)} recomputed full/tiled results with unchanged scratch allocations")
 
 
+def check_grain_density_cache(exe, frame, base):
+    chart = frame[np.arange(251)[:, None] % frame.shape[0], np.arange(387) % frame.shape[1]]
+    chart[..., 3] = np.linspace(0, 1, chart.shape[1], dtype=np.float32)
+    changed = chart.copy()
+    changed[..., :3] *= .65
+    production = f"{base} --film-format super8 --grain-model production --grain-amount 1.4"
+    print_diffusion = "--print-diffusion-family black_pro_mist --print-diffusion-strength 1.4"
+    scanner = "--scanner-enabled true --scanner-glare .08 --scanner-mtf 15"
+    preview = f"{base} --grain-model preview --grain-amount 1.5"
+    synthesis = (f"{base} --film-format super8 --grain-model synthesis --grain-synthesis-samples 4 "
+                 "--grain-synthesis-layered true")
+    cases = (
+        (chart, production, 0),
+        (None, f"{production} --print-exposure .45", 10),
+        (None, f"{production} --print-gamma 1.3 {print_diffusion}", 10),
+        (None, f"{production} {print_diffusion} {scanner}", 10),
+        (None, f"{production} --mode scan_inverted {scanner}", 10),
+        (None, f"{production} --grain-seed 391", 0),
+        (None, f"{production} --grain-seed 391 --print-exposure .6", 10),
+        (None, f"{production} --grain-sublayers false --grain-final-blur 1.2", 0),
+        (None, f"{production} --film-format 35", 0),
+        (None, f"{production} --film-exposure .2", 0),
+        (None, f"{production} --stock fujifilm_provia_100f", 0),
+        (None, f"{production} --input-color prophoto", 0),
+        (None, f"{production} --paper kodak_2383", 0),
+        (changed, production, 0),
+        (None, f"{production} --print-exposure .4", 10),
+        (changed[:, :-13].copy(), production, 0),
+        (None, f"{production} --print-exposure .45", 10),
+        (None, f"{base} --grain-model off", 0),
+        (None, preview, 0),
+        (None, f"{preview} --print-exposure -.4", 1),
+        (None, f"{preview} --grain-amount .7", 0),
+    )
+    synthesis_cases = (
+        (chart[::3, ::3].copy(), synthesis, 0),
+        (None, f"{synthesis} --print-exposure -.4", 10),
+        (None, f"{synthesis} --grain-synthesis-size 1.3", 0),
+        (None, f"{synthesis} --grain-synthesis-size 1.3 {scanner}", 10),
+    )
+
+    clean = {k: v for k, v in os.environ.items() if not k.upper().startswith("SPEKTRAFILM_")}
+    for tiled, packed in ((False, False), (False, True), (True, True)):
+        env = {**clean, "SPEKTRAFILM_VULKAN_TILE_MODE": "tiled" if tiled else "legacy",
+               "SPEKTRAFILM_VULKAN_TILE_WIDTH": "192", "SPEKTRAFILM_VULKAN_TILE_HEIGHT": "128"}
+        no_cache = {**env, "SPEKTRAFILM_VULKAN_GRAIN_DENSITY_CACHE": "0"}
+        matrix = cases if tiled else cases + synthesis_cases
+        frame_verb, reuse_verb = ("FRAME8", "REUSE8") if packed else ("FRAME", "REUSE")
+        packet = b"".join(
+            (frame_request(src, opts, frame_verb) if src is not None else f"{reuse_verb} {opts}\n".encode("ascii"))
+            + b"METRICS\n" for src, opts, _ in matrix
+        )
+        active = run_stream(exe, packet, mode="--native-preview-stream", env=env, timeout=60)
+        clean_frames = run_stream(exe, packet, mode="--native-preview-stream", env=no_cache, timeout=60)
+        assert len(active) == len(clean_frames) == len(matrix) * 2
+        for index, (_, opts, saved_passes) in enumerate(matrix):
+            pixels, stats = active[2 * index:2 * index + 2]
+            reference, reference_stats = clean_frames[2 * index:2 * index + 2]
+            assert pixels[0] == stats[0] == reference_stats[0] == 0, (index, opts, pixels[1][:400])
+            assert pixels == reference, (index, opts, "grain cache changed returned pixels")
+            actual, expected = json.loads(stats[1]), json.loads(reference_stats[1])
+            skips = 0 if tiled else saved_passes
+            assert actual["grainDensityCacheHit"] == bool(skips), (index, opts, actual)
+            assert expected["grainDensityCacheHit"] is False
+            assert expected["passCount"] - actual["passCount"] == skips, (index, opts, actual, expected)
+            assert actual["transientCachedBytes"] == expected["transientCachedBytes"], (index, opts)
+        print(f"Grain cache: {len(matrix)} exact {'packed' if packed else 'float'} replies "
+              f"with {'tiled' if tiled else 'full-frame'} development and unchanged scratch bytes")
+
+
 def check_tiled_halation_peak_cache(exe, frame, base):
     # A bright, asymmetric highlight crosses a tile boundary and makes the
     # global peak and the automatic exposure correction independently visible.
@@ -1083,6 +1153,7 @@ def main():
     parser.add_argument("--parameter-matrix", action="store_true", help="Check the compiled parameter descriptions against the Vulkan parser and renderer.")
     parser.add_argument("--adaptive-viewer", action="store_true", help="Compare packed tile layouts on a 33 MP chart using a physical GPU.")
     parser.add_argument("--regional-viewer", action="store_true", help="Compare regional and full-frame packed Viewer pixels.")
+    parser.add_argument("--grain-density-cache", action="store_true", help="Compare reuse of grained density with forced recomputation.")
     args = parser.parse_args()
     base = "--stock kodak_portra_400 --paper kodak_portra_endura --input-color srgb"
     if args.regional_viewer:
@@ -1098,6 +1169,9 @@ def main():
         check_adaptive_viewer(args.exe)
         return
     frame = source_frame(args.image)
+    if args.grain_density_cache:
+        check_grain_density_cache(args.exe, frame, base)
+        return
     check_stream(args.exe, frame, base)
     check_numbered_stream(args.exe, frame, base)
     check_resource_root(args.exe, base)
@@ -1110,6 +1184,7 @@ def main():
     check_optical_prerequisites(args.exe, frame, base)
     check_grain_prerequisites(args.exe, frame, base)
     check_negative_density_cache(args.exe, frame, base)
+    check_grain_density_cache(args.exe, frame, base)
     check_tiled_halation_peak_cache(args.exe, frame, base)
     check_tiled_parity(args.exe, base)
     check_optical_scratch_lifetime(args.exe, base)

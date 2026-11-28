@@ -765,6 +765,7 @@ public static partial class StartupHook
                 && worker.GetType().GetProperty("SupportsPackedRegion", Flags)?.GetValue(worker) is true)
             {
                 await TestNativeRegionalDrag(regionalPanel, spatial, view, variant);
+                await TestNativeGrainDensityReuse(regionalPanel, spatial, view);
                 manual = await WaitForSource(() => Field(spatial, "sourceSize") is "2048");
             }
             await TestSaveViewerPng(spatial);

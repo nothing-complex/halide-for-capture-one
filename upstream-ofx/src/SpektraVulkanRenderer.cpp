@@ -1388,6 +1388,28 @@ struct NegativeDensityKey {
   }
 };
 
+// The print/scan and scanner stages only read the completed grain density.
+// Its backing buffer also serves as grain scratch, so any writing pass must
+// invalidate the checkpoint before recording commands.
+struct GrainDensityKey {
+  VkBuffer buffer = VK_NULL_HANDLE;
+  GrainModel model{};
+  std::array<float, 3> filmDensityMax{};
+  std::array<float, 23> grainAndGeometry{};
+  std::array<float, 13> synthesis{};
+  std::array<uint32_t, 4> seedAndLayers{};
+  std::array<uint32_t, 5> synthesisAndBlur{};
+  uint32_t filmPositive = 0;
+
+  bool matches(const GrainDensityKey &other) const {
+    return buffer != VK_NULL_HANDLE && buffer == other.buffer && model == other.model &&
+      filmPositive == other.filmPositive && seedAndLayers == other.seedAndLayers && synthesisAndBlur == other.synthesisAndBlur &&
+      std::memcmp(filmDensityMax.data(), other.filmDensityMax.data(), sizeof(filmDensityMax)) == 0 &&
+      std::memcmp(grainAndGeometry.data(), other.grainAndGeometry.data(), sizeof(grainAndGeometry)) == 0 &&
+      std::memcmp(synthesis.data(), other.synthesis.data(), sizeof(synthesis)) == 0;
+  }
+};
+
 // The tiled boost reduction measures the peak of the exposed film RGB before
 // optics and development. The boost curve itself is rebuilt from current controls.
 struct TiledHalationPeak {
@@ -2857,6 +2879,7 @@ struct VulkanRenderer::Impl {
     ScratchBuffer filmRaw;
     ScratchBuffer filmDensity;
     NegativeDensityKey negativeDensity;
+    GrainDensityKey grainDensity;
     TiledHalationPeak halationPeak;
     ScratchBuffer destination;
     ScratchBuffer destinationConverted;
@@ -4204,6 +4227,7 @@ bool VulkanRenderer::Impl::prepareStaticFilmResources(
     return true;
   }
   coreFrame.negativeDensity.sourceRevision = 0;
+  coreFrame.grainDensity = {};
 
   const ProfileCurveSet *curves = filmProfileCurves(params.film);
   if (!curves) {
@@ -4672,6 +4696,7 @@ void VulkanRenderer::Impl::destroyCoreFrameResources() {
   coreFrame.sourceRevision = 0;
   coreFrame.alternateSourceRevision = 0;
   coreFrame.negativeDensity = {};
+  coreFrame.grainDensity = {};
   coreFrame.halationPeak = {};
   if (coreFrame.fence != VK_NULL_HANDLE) {
     vkDestroyFence(device, coreFrame.fence, nullptr);
@@ -5393,6 +5418,11 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   if (dirPath && !ensurePrivateScratchBuffer(coreFrame.dirDensity, pixelStorageByteCount, "core DIR density")) {
     return false;
   }
+  const ScratchBuffer &grainDensityBuffer = previewGrainPath ? coreFrame.grainDensityA : coreFrame.grainDensityB;
+  if (grainPath && (grainDensityBuffer.capacity < pixelStorageByteCount ||
+      (grainDensityBuffer.memoryFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == 0u)) {
+    coreFrame.grainDensity = {};
+  }
   if (grainPath &&
       (!ensurePrivateScratchBuffer(coreFrame.grainDensityA, pixelStorageByteCount, "core grain density A") ||
        !ensurePrivateScratchBuffer(coreFrame.grainDensityB, pixelStorageByteCount, "core grain density B"))) {
@@ -5482,7 +5512,10 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   const bool canReuseNegativeDensity = sourceRevision != 0u && printScanPassEnabled &&
     !activeTileContext.enabled && !finalProcessNegative &&
     envFlagEnabledOrDefault("SPEKTRAFILM_VULKAN_NEGATIVE_DENSITY_CACHE", true);
+  const bool canReuseGrainDensity = canReuseNegativeDensity && grainPath &&
+    envFlagEnabledOrDefault("SPEKTRAFILM_VULKAN_GRAIN_DENSITY_CACHE", true);
   NegativeDensityKey negativeDensity{};
+  GrainDensityKey grainDensity{};
   if (canReuseNegativeDensity) {
     negativeDensity.sourceRevision = sourceRevision;
     negativeDensity.constants = pushConstants;
@@ -5656,6 +5689,19 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     frameInts[27] = colorAdaptationFlags(params);
     frameInts[28] = params.scanNegativeInvert ? 1u : 0u;
 
+    if (canReuseGrainDensity) {
+      // These are the inputs read by SpektraGrain.comp. The negative's key
+      // separately guards its source pixels, film resources and coordinates.
+      grainDensity.buffer = grainDensityBuffer.buffer;
+      grainDensity.model = params.grainModel;
+      grainDensity.filmPositive = frameInts[10];
+      std::copy_n(frameFloats.data() + 16, grainDensity.filmDensityMax.size(), grainDensity.filmDensityMax.begin());
+      std::copy_n(frameFloats.data() + 49, grainDensity.grainAndGeometry.size(), grainDensity.grainAndGeometry.begin());
+      std::copy_n(frameFloats.data() + 78, grainDensity.synthesis.size(), grainDensity.synthesis.begin());
+      std::copy_n(frameInts.data() + 16, grainDensity.seedAndLayers.size(), grainDensity.seedAndLayers.begin());
+      std::copy_n(frameInts.data() + 22, grainDensity.synthesisAndBlur.size(), grainDensity.synthesisAndBlur.begin());
+    }
+
     if (!coreFrame.frameFloats.mapped || !coreFrame.frameInts.mapped) {
       lastError = "Vulkan frame parameter buffers are not mapped.";
       return false;
@@ -5669,7 +5715,14 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   }
 
   const bool reuseNegativeDensity = negativeDensity.matches(coreFrame.negativeDensity);
+  const bool reuseGrainDensity = reuseNegativeDensity && grainDensity.matches(coreFrame.grainDensity);
   diagnostics.negativeDensityCacheHit = reuseNegativeDensity;
+  diagnostics.grainDensityCacheHit = reuseGrainDensity;
+  if (reuseGrainDensity) {
+    diagnostics.passCount -= grainExtraPassCount;
+  } else {
+    coreFrame.grainDensity = {};
+  }
   if (reuseNegativeDensity) {
     diagnostics.passCount -= 2u + cameraDiffusionExtraPassCount + halationExtraPassCount + dirExtraPassCount;
   } else {
@@ -6773,7 +6826,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     consumeSpatialRadius(dirRadius);
   }
 
-  if (grainPath) {
+  if (grainPath && !reuseGrainDensity) {
     insertComputeBarrier();
     if (previewGrainPath) {
       dispatchGrain(coreFrame.grainDescriptorSets[0], kGrainOpPreview, 1u);
@@ -7070,6 +7123,9 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   if (canReuseNegativeDensity && !reuseNegativeDensity) {
     coreFrame.negativeDensity = std::move(negativeDensity);
   }
+  if (canReuseGrainDensity && !reuseGrainDensity) {
+    coreFrame.grainDensity = grainDensity;
+  }
 
   RendererPassDiagnostics exposurePass{};
   exposurePass.name = preExposureRawPath ? "spektrafilm_raw_exposure" : "spektrafilm_film_exposure";
@@ -7231,9 +7287,9 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     addComputePass("spektrafilm_dir_redevelop");
   }
 
-  if (previewGrainPath) {
+  if (previewGrainPath && !reuseGrainDensity) {
     addComputePass("spektrafilm_preview_grain_from_density");
-  } else if (productionGrainPath) {
+  } else if (productionGrainPath && !reuseGrainDensity) {
     addComputePassDepth("spektrafilm_production_grain_layers", 9u);
     addComputePassDepth("spektrafilm_grain_layer_blur_x", 9u);
     addComputePassDepth("spektrafilm_grain_layer_blur_y", 9u);
@@ -7244,7 +7300,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     addComputePass("spektrafilm_grain_density_blur_x");
     addComputePass("spektrafilm_grain_density_blur_y");
     addComputePass("spektrafilm_grain_apply_controls");
-  } else if (grainSynthesisPath) {
+  } else if (grainSynthesisPath && !reuseGrainDensity) {
     addComputePassDepth("spektrafilm_grain_synthesis_layers_from_density", 9u);
     addComputePassDepth("spektrafilm_grain_layer_blur_x", 9u);
     addComputePassDepth("spektrafilm_grain_layer_blur_y", 9u);
