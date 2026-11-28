@@ -271,6 +271,11 @@ public static partial class StartupHook
                 File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native Viewer stress assertions");
                 return;
             }
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS") == "1")
+            {
+                await TestNativeViewerTools(panel, spatial, hook);
+                return;
+            }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_PANEL_INVENTORY") == "1")
             {
                 SavePanelControlInventory(panel, spatial);

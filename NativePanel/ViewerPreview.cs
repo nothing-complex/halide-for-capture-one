@@ -99,7 +99,7 @@ internal sealed class ViewerPreview : IDisposable
                 || item.BeforeAfterLabelsViewModel is not { HasBeforeView: false }
                 || !view.IsEnabled || view.IsMovie || view.BlackWhiteMode
                 || view.WpfViewer is not { InSlideShowMode: false }
-                || view.ViewerModel is not { IsDrawable: true, ViewMode: ViewMode.Default } model)
+                || view.ViewerModel is not { IsDrawable: true, ViewMode: ViewMode.Default or ViewMode.Canvas } model)
                 return null;
 
             // The physical projection depends on the canvas corners. A unit
@@ -184,7 +184,9 @@ internal sealed class ViewerPreview : IDisposable
                 PaintUnavailable = WaitingForGeometry,
             };
             attachment = attached;
-            painter.Paint += attached.OnPaint;
+            attached.Layer = NativeViewerFilmLayer.Attach(view, attached.OnPaint);
+            if (attached.Layer is null)
+                return Unavailable("Capture One did not expose a safe paint layer for the live film image.");
             painter.AddHandler(UIElement.MouseMoveEvent, new MouseEventHandler(OnPointerMoved), handledEventsToo: true);
             painter.MouseLeave += OnPointerLeft;
             view.Unloaded += OnViewUnloaded;
@@ -243,12 +245,12 @@ internal sealed class ViewerPreview : IDisposable
             return;
 
         previous.View.Unloaded -= OnViewUnloaded;
-        previous.Painter.Paint -= previous.OnPaint;
         previous.Painter.RemoveHandler(UIElement.MouseMoveEvent, new MouseEventHandler(OnPointerMoved));
         previous.Painter.MouseLeave -= OnPointerLeft;
         if (inspectionEnabled) PixelChanged?.Invoke(null);
         try
         {
+            previous.Layer?.Detach();
             Invalidate(previous.View);
         }
         catch (Exception error)
@@ -429,9 +431,16 @@ internal sealed class ViewerPreview : IDisposable
             return InactiveDocument;
         if (!IsSelected(current.Document, current.VariantId))
             return "The selected image changed.";
-        if (ApplicationSettings.Default.IsProofingRecipeSettings)
+        var settings = ApplicationSettings.Default;
+        if (settings.IsProofingRecipeSettings)
             return RecipeProofing;
         var view = current.View;
+        if (settings.FocusMaskEnabled)
+            return "Capture One’s focus mask is showing the source image. Turn it off to see the film preview.";
+        if (settings.ExposureWarning && current.Painter.MayShowWarnings)
+            return "Capture One’s exposure warning is showing the source image. Turn it off to see the film preview.";
+        if ((int)view.ShowLocalAdjustmentsMask != 0)
+            return "Capture One’s layer mask is showing the source image. Hide the mask to see the film preview.";
         if (current.Item.BeforeAfterLabelsViewModel is not { HasBeforeView: false })
             return "Exit Before/After comparison to resume live preview.";
         if (!current.Grid.IsVisible || !view.IsVisible)
@@ -459,7 +468,8 @@ internal sealed class ViewerPreview : IDisposable
             return "Waiting for the selected image to reach a unique view in the main Viewer.";
         if (view.ViewerModel is not { IsDrawable: true } model)
             return "Waiting for the selected image to become drawable.";
-        return model.ViewMode == ViewMode.Default ? null : "Exit the Viewer’s current viewing mode to resume live preview.";
+        return model.ViewMode is ViewMode.Default or ViewMode.Canvas
+            ? null : "Exit the Viewer’s current viewing mode to resume live preview.";
     }
 
     private static List<(CompareCapableVariantGridItem Item, VariantViewWpf View)> FindVisibleItems(
@@ -565,6 +575,7 @@ internal sealed class ViewerPreview : IDisposable
         Func<ICaptureOneDocument?> ReadGridDocument, Func<IReadOnlyList<GridViewItemData>> ReadViewedVariants, WPFViewer Painter)
     {
         internal void OnPaint(PaintEventArgs args) => Owner.Paint(this, args);
+        internal NativeViewerFilmLayer? Layer { get; set; }
         internal required BitmapSource Bitmap { get; set; }
         internal string? PaintUnavailable { get; set; }
         internal bool HasDrawn { get; set; }

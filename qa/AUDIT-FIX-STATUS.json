@@ -3267,7 +3267,8 @@
         "Run 12,539 host-independent assertions and 174 first-launch plus 178 restart host assertions. A dedicated process data root kept both fixture looks and panel preferences in the disposable folder from startup. The original catalog hash was unchanged.",
         "Expanding Viewer histogram enables a settled-preview sRGB pixel picker and optional one-bit clipping mask. The picker maps native WPF DIPs through physical DPI and the exact painted inverse affine transform. It ignores other variants, unpublished frames, transparent pixels and off-clip positions.",
         "The mask counts/marks pixels with any visible channel at 255. The real Capture One WPF drawing order puts it after the film bitmap. It clears on collapse and switches to the exact source bitmap with Show source. The opt-in display overlay is independent of exports.",
-        "Passed 12,659 host-independent assertions and 183 first-launch plus 188 restart checks. A known-colour synthetic patch checks the mask bit layout and alpha. A live picker probe compares exact RGB against independently copied pixels in the actual settled Capture One frame."
+        "Passed 12,659 host-independent assertions and 183 first-launch plus 188 restart checks. A known-colour synthetic patch checks the mask bit layout and alpha. A live picker probe compares exact RGB against independently copied pixels in the actual settled Capture One frame.",
+        "Register the film on the native paint layer directly after the host photo and below the editing overlays. The film layer is absent from native mouse dispatch and is removed on master off. Permit the crop Canvas transformation and preserve native crop geometry and the annotation canvas over the film image. Focus Mask, Exposure Warning and visible adjustment masks use the native image and resume the current film automatically when cleared. Pass 51 licensed 16.4.6 checks on launch and 51 after restart, including recipe proofing, histogram, picker, Show source, clipping and the donor catalog hash. The current Windows suite passes 12,709 checks and all 827 compiled host references match the signed 16.7.8 candidate."
       ],
       "evidence_paths": [
         "NativePanel/ViewerHistogram.cs",
@@ -3280,11 +3281,21 @@
         "NativePanel/ViewerGeometry.cs",
         "NativePanel/ViewerPreview.cs",
         ".test-results/contracts-viewer-analysis-edges-20261120/ViewerContracts.log",
-        ".test-results/host-viewer-analysis-painter-20261120/host-smoke.log"
+        ".test-results/host-viewer-analysis-painter-20261120/host-smoke.log",
+        "NativePanel/NativeViewerFilmLayer.cs",
+        "qa/HostSmoke/NativeViewerTools.cs",
+        ".test-results/native-viewer-layer-contracts-20261128/ViewerContracts.log",
+        ".test-results/native-viewer-layer-16.7-20261128/reference-comparison.json",
+        ".test-results/host-native-viewer-tools-final-20261128/host-smoke.log",
+        ".test-results/host-native-viewer-tools-final-20261128/first-native-viewer-layers.json",
+        ".test-results/host-native-viewer-tools-final-20261128/restart-native-viewer-layers.json",
+        ".test-results/host-native-viewer-tools-final-20261128/first-crop.png",
+        ".test-results/host-native-viewer-tools-final-20261128/first-annotations.png",
+        ".test-results/host-native-viewer-tools-final-20261128/first-brush-mask.png"
       ],
       "remaining_work": [
-        "Inventory native analytic consumers and verify crop handle, mask brush, focus mask, native warning and annotation paint/input order in each supported mode. Keep processed analysis separated from native instruments unless a supported adapter can provide verified ownership.",
-        "Confirm DPI/monitor profile and proof behavior in VE-10. The panel reports the settled sRGB preview code values."
+        "Measure matching calibrated chart patches through the visible film frame, the Spektrafilm histogram and picker, and Capture One's distinct numerical services. Inventory further native analytical consumers before any adapter claims verified ownership.",
+        "Confirm mixed DPI, real monitor profiles and physical proofing behaviour in VE-10. The panel reports the settled sRGB preview code values."
       ],
       "original_acceptance_tests": [
         "Patch chart where film crushes whites or changes hue; compare visible result and processed histogram/picker values.",

@@ -50,6 +50,7 @@ param(
     [switch] $NativeSourceMutations,
     [string] $ViewerCropProfile,
     [switch] $ViewerStress,
+    [switch] $NativeViewerTools,
     [switch] $ViewerCacheAllowance,
     [switch] $PanelInventory,
     [switch] $NativeEffectExport,
@@ -82,6 +83,12 @@ param(
     [string] $ResultsDirectory
 )
 $ErrorActionPreference='Stop'
+if ($NativeViewerTools) {
+    $allowed=@('NativeViewerTools','SourceCatalog','CaptureOnePath','HostCompatibilityFixtureDirectory','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'The native Viewer tools fixture requires an isolated catalog and a verified preferences backup.'
+    }
+}
 if ($OrdinaryLaunchOnly) {
     $allowed=@('OrdinaryLaunchOnly','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
@@ -877,7 +884,7 @@ if (!$OrdinaryLaunchOnly) {
 $names=@(
     'DOTNET_STARTUP_HOOKS','SPEKTRAFILM_ROOT','SPEKTRAFILM_CATALOG','SPEKTRAFILM_DATA_ROOT',
     'SPEKTRAFILM_PANEL_LOG','SPEKTRAFILM_HOST_SMOKE','SPEKTRAFILM_LAUNCH_ID','SPEKTRAFILM_HOST_SMOKE_COLOR_MATRIX',
-    'SPEKTRAFILM_HOST_VIEWER_STRESS','SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE','SPEKTRAFILM_HOST_PANEL_INVENTORY','SPEKTRAFILM_EXPECTED_CONTROL_INVENTORY',
+    'SPEKTRAFILM_HOST_VIEWER_STRESS','SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS','SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE','SPEKTRAFILM_HOST_PANEL_INVENTORY','SPEKTRAFILM_EXPECTED_CONTROL_INVENTORY',
     'SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT','SPEKTRAFILM_HOST_MOVED_LOOK_BACKUP',
     'SPEKTRAFILM_SHOW_TOOL','SPEKTRAFILM_HOST_PROOF_TEST','SPEKTRAFILM_HOST_CATALOG_ISOLATION',
     'SPEKTRAFILM_HOST_VIEWER_LAYOUTS','SPEKTRAFILM_HOST_FLOATING_WORKSPACE','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_ORDER','SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL',
@@ -902,6 +909,7 @@ try {
     $env:SPEKTRAFILM_HOST_SMOKE=$folder
     $env:SPEKTRAFILM_HOST_SMOKE_COLOR_MATRIX=if($ViewerCropProfile){'profile-crop'}elseif($NativeSourceMutations){'source-mutations'}elseif($ColorMatrix){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_STRESS=if($ViewerStress){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS=if($NativeViewerTools){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE=if($ViewerCacheAllowance){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_PANEL_INVENTORY=if($PanelInventory){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeRetrySourceApproval){'retry-source-approval'}elseif($NativeDeliveryProfileApproval){'delivery-approval'}elseif($NativeExportSelection){'selection'}elseif($NativeEffectExportMatrix){'matrix'}elseif($NativeEffectClone){'clone'}elseif($NativeEffectGrain){'grain'}elseif($NativeEffectCompression){'compression'}elseif($NativeEffectOutputProfiles){'profiles'}elseif($NativeEffectFolders){'folders'}elseif($NativeEffectPanelModes){'panel-modes'}elseif($NativeEffectSourceRevision){'source-revision'}elseif($NativeEffectMaskedSource){'masked-source'}elseif($NativeEffectProfileSidecars){'profile-sidecars'}elseif($NativeEffectRecipeRestart){'recipe-restart'}elseif($NativeEffectRecipeDestination){'recipe-destination'}elseif($NativeEffectInputSharpening){'input-sharpening'}elseif($NativeEffectWatermark){'watermark'}elseif($NativeEffectExport){'1'}else{$null}
