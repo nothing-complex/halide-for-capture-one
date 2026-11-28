@@ -3588,7 +3588,8 @@
         "Add the optional v2 packedRegion capability in the native preview worker. With the full source resident, REGION8 submits only intersecting tiles from the unchanged full-frame grid and keeps their optical margins and absolute coordinates. Credit tkawecki’s 16.9 fork for the visible-region idea.",
         "Verify exact BGRA crops for twelve physical-GPU requests across four graphs, including tile seams, print metering, halation boost with diffusion and production grain, inverted scan with DIR and scanner processing, and opaque enlargement. Check the numbered protocol, region caching, bounds, synthesis refusal and exact return to the full frame. In one 3073 × 2049 fixture a 600 × 450 region uses four of 35 tiles and returns 1,080,016 versus 25,186,448 readback bytes.",
         "Integrate capability-gated high-zoom drag into the native scheduler and WPF paint pass. Reuse the exact accepted source and worker, invert the native clip to compute padded bounds, keep the draft within the selected pixel budget, and use the complete backdrop on loss of coverage. Validate gesture and source before publishing. Whole-frame consumers only use the settled bitmap. Portable checks cover bounds, small and large pans, rotation, mirror, budgets and legacy worker fallback.",
-        "Pass 63 licensed Viewer checks on a disposable four-RAW catalog. Paint a 1144 × 765 drag patch from the loaded 2048 × 1365 RGB16 development without reuploading the source, observe whole-frame fallback on zoom-out, and verify the full bitmap and Save Preview on release. The real paint telemetry reports 90.3 ms for one regional request. The donor catalog hash verified."
+        "Pass 63 licensed Viewer checks on a disposable four-RAW catalog. Paint a 1144 × 765 drag patch from the loaded 2048 × 1365 RGB16 development without reuploading the source, observe whole-frame fallback on zoom-out, and verify the full bitmap and Save Preview on release. The real paint telemetry reports 90.3 ms for one regional request. The donor catalog hash verified.",
+        "Pass 77 licensed Viewer checks with an original DNG, asymmetric native crop and the same crop after a quarter-turn. Inspect the real WPF drawing rectangle, transform and clip. All three regional frames match the crops from their corresponding full settled frames byte for byte. Each drag retains the source and worker without another upload, zoom-out repaints the full backdrop, and the original catalog hash verifies."
       ],
       "evidence_paths": [
         "NativePanel/ViewportQuality.cs",
@@ -3612,11 +3613,14 @@
         "qa/HostSmoke/ViewerMotion.cs",
         ".test-results/host-regional-viewer-qualified-20261128/regional-drag.json",
         ".test-results/host-regional-viewer-qualified-20261128/panel.log",
-        ".test-results/host-regional-viewer-qualified-20261128/host-smoke.log"
+        ".test-results/host-regional-viewer-qualified-20261128/host-smoke.log",
+        ".test-results/host-regional-crop-rotation-synchronized-20261128/first.passed",
+        ".test-results/host-regional-crop-rotation-synchronized-20261128/regional-drag.json",
+        ".test-results/host-regional-crop-rotation-synchronized-20261128/host-smoke.log"
       ],
       "remaining_work": [
         "Measure mixed-DPI and monitor movement, rapid zoom and drag latency across GPUs, then use measured latency to tune optional quality presets and pressure hysteresis. Native resize and zoom tier transitions have licensed coverage.",
-        "Verify regional patch placement and continuity while changing the native crop and rotation in licensed Capture One. Existing portable geometry covers both rotation and mirroring. Whole-frame preview continues for missing capability, fractional strength, non-sRGB output, Grain Synthesis, enlargement and commands that need a complete bitmap.",
+        "Verify regional placement under mixed DPI. The licensed DNG fixture covers crop and quarter-turn, and portable geometry covers rotation and mirroring. Whole-frame preview continues for missing capability, fractional strength, non-sRGB output, Grain Synthesis, enlargement and commands that need a complete bitmap.",
         "Publish a complete end-to-end pan, zoom, p95 drag, memory and seam matrix. Stable native pan and manual zoom retain the same developed source and bitmap in both licensed runs."
       ],
       "original_acceptance_tests": [

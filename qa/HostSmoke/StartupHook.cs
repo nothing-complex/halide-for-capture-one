@@ -763,7 +763,10 @@ public static partial class StartupHook
             await TestNativePresentationMotion(spatial, view, variant, manual);
             if (regionalPanel is not null && Field(spatial, "renderer") is { } worker
                 && worker.GetType().GetProperty("SupportsPackedRegion", Flags)?.GetValue(worker) is true)
+            {
                 await TestNativeRegionalDrag(regionalPanel, spatial, view, variant);
+                manual = await WaitForSource(() => Field(spatial, "sourceSize") is "2048");
+            }
             await TestSaveViewerPng(spatial);
             await TestNativeDraftPyramid(spatial, manual);
             var manualProjection = Call(view, "ProjectedLongEdge", variant) as double?;

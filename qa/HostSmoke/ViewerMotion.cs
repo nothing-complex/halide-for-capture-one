@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -197,7 +198,16 @@ public static partial class StartupHook
 
     private static async Task TestNativeRegionalDrag(object panel, object spatial, object viewer, Guid variant)
     {
-        var model = LiveViewerModel(Prop(Field(viewer, "attachment")!, "View")!);
+        var nativeView = Prop(Field(viewer, "attachment")!, "View")!;
+        var model = LiveViewerModel(nativeView);
+        var nativeVariant = Prop(nativeView, "Variant")!;
+        var core = AppDomain.CurrentDomain.GetAssemblies().Single(item => item.GetName().Name == "P1.C1.Core")
+            .GetType("P1.C1.Core.ICoreVariant", true)!;
+        var crop = core.GetProperty("CropRawUnconstrained")!;
+        var originalCrop = crop.GetValue(nativeVariant);
+        var rotation = core.GetProperty("Rotation")!;
+        var originalRotation = rotation.GetValue(nativeVariant);
+        var rawSize = (System.Drawing.Size)Prop(core.GetProperty("CoreImage")!.GetValue(nativeVariant)!, "ImageDimensions")!;
         var fit = model.GetType().GetProperty("ZoomToFit", Flags)!;
         var zoom = model.GetType().GetProperty("DisplayZoom", Flags)!;
         var center = model.GetType().GetProperty("ViewCenter", Flags)!;
@@ -216,6 +226,11 @@ public static partial class StartupHook
         var quality = (ComboBox)Field(spatial, "dragPreviewSize")!;
         var beforeQuality = quality.SelectedItem;
         var loading = spatial.GetType().GetField("loading", Flags)!;
+        var geometry = viewer.GetType().GetMethod("TryGetDragRegion", Flags)!;
+        var host = spatial.GetType().Assembly.GetType("HostImageSource", true)!;
+        var readRevision = host.GetMethod("GetRevision", Flags)!;
+        var window = Field(spatial, "window")!;
+        var results = new List<object>();
         void SelectQuality(object option)
         {
             loading.SetValue(spatial, true);
@@ -233,13 +248,16 @@ public static partial class StartupHook
             throw new TimeoutException("The native regional Viewer did not finish " + operation);
         }
 
-        try
+        bool Settled() => save.IsEnabled && Field(spatial, "pendingDraft") is null
+            && Field(spatial, "viewerFrame") is BitmapSource frame
+            && Field(viewer, "attachment") is { } attachment && ReferenceEquals(Prop(attachment, "PaintedBitmap"), frame)
+            && Field(spatial, "source") is { } source && Equals(
+                Prop(Prop(Prop(source, "Description")!, "Source")!, "AdjustmentKey"),
+                readRevision.Invoke(null, new[] { window, (object)variant }));
+
+        async Task RenderCase(string name)
         {
-            compare.IsChecked = false;
-            strengthValue.SetValue(strength, 100d);
-            SelectQuality(quality.Items.Cast<object>().Single(option => Prop(option, "LongEdge") is 1600));
-            Call(spatial, "RequestRefresh");
-            await WaitFor(() => save.IsEnabled && Field(spatial, "pendingDraft") is null, "its full baseline");
+            await WaitFor(Settled, name + " baseline");
             var input = Field(spatial, "source")!;
             var width = (int)Prop(input, "Width")!;
             var height = (int)Prop(input, "Height")!;
@@ -247,47 +265,88 @@ public static partial class StartupHook
             var worker = Field(spatial, "renderer")!;
             var processId = Prop(Prop(worker, "LastRender")!, "ProcessId");
             Call(model, "ZoomToPointRelative", new PointF(.5f, .5f), 1.0f);
-            var geometry = viewer.GetType().GetMethod("TryGetDragRegion", Flags)!;
-            await WaitFor(() => geometry.Invoke(viewer, new object?[] { variant, width, height, 1600, null }) is true, "native zoom");
+            await WaitFor(() => geometry.Invoke(viewer, new object?[] { variant, width, height, 1600, null }) is true, name + " native zoom");
             Call(spatial, "BeginSliderDrag");
             BitmapSource? sharp = null;
             var started = Stopwatch.GetTimestamp();
-            for (var step = 1; step <= 20 && sharp is null; step++)
+            var startExposure = (double)exposureValue.GetValue(exposure)!;
+            exposureValue.SetValue(exposure, startExposure + (startExposure > 0 ? -.15 : .15));
+            await WaitFor(() =>
             {
-                exposureValue.SetValue(exposure, baseline + (baseline > 0 ? -1 : 1) * step * .05);
-                await Task.Delay(85);
                 sharp = Prop(Field(viewer, "attachment")!, "PaintedRegion") as BitmapSource;
-            }
+                return sharp is not null;
+            }, name + " regional paint");
             var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             Check(sharp is not null && (long)sharp.PixelWidth * sharp.PixelHeight < (long)width * height / 2
                 && ReferenceEquals(Field(spatial, "viewerFrame"), bitmap) && ReferenceEquals(Field(spatial, "source"), input)
                 && Prop(input, "BitDepth") is 16 && !save.IsEnabled,
-                "actual slider changes at high zoom paint a bounded patch of the same RGB16 source and keep the full preview separate");
+                $"{name}: slider changes paint a bounded patch of the same RGB16 source and keep the full preview separate "
+                + $"({sharp?.PixelWidth} by {sharp?.PixelHeight} within {width} by {height}, "
+                + $"same source {ReferenceEquals(Field(spatial, "source"), input)}, Save enabled {save.IsEnabled})");
+            var patch = Field(viewer, "region")!;
+            var bounds = (Rectangle)Field(patch, "Item2")!;
+            var placement = ReadCropPaint(viewer, spatial);
+            var painter = (Visual)Prop(Field(viewer, "attachment")!, "Painter")!;
+            Check(placement.ClipMatches && placement.CornerError <= .55
+                && UsesRegionalDrawing(painter, sharp!, bounds, placement.Transform, placement.Clip),
+                $"{name}: the native WPF drawing uses the exact patch rectangle, affine placement and clip");
             var receipt = Prop(worker, "LastRender")!;
             Check(Equals(Prop(receipt, "ProcessId"), processId) && Prop(receipt, "SourceUploaded") is false
                 && Prop(receipt, "PackedDisplay") is true && ReferenceEquals(Field(spatial, "renderer"), worker),
-                "the painted drag patch uses the settled worker without resending the RAW development");
+                $"{name}: the painted patch uses the settled worker without resending RAW development");
             // Zooming out exposes pixels beyond the patch. The next native
             // paint must use the full backdrop even before a new render settles.
             fit.SetValue(model, true);
-            await WaitFor(() => Prop(Field(viewer, "attachment")!, "PaintedRegion") is null, "zoom-out fallback");
-            Check(ReferenceEquals(Field(spatial, "viewerFrame"), bitmap),
-                "the native paint pass falls back to the retained whole image when the patch no longer covers it");
+            await WaitFor(() => Prop(Field(viewer, "attachment")!, "PaintedRegion") is null
+                && !ImageLayers(painter).Any(image => ReferenceEquals(image, sharp)), name + " zoom-out fallback");
+            Check(ReferenceEquals(Field(spatial, "viewerFrame"), bitmap)
+                && ImageLayers(painter).Any(image => ReferenceEquals(image, bitmap)),
+                $"{name}: zoom-out paints the retained whole image as soon as the patch no longer covers it");
             Call(spatial, "EndSliderDrag");
-            await WaitFor(() => save.IsEnabled && Field(viewer, "region") is null
+            await WaitFor(() => Settled() && Field(viewer, "region") is null
                 && Field(spatial, "viewerFrame") is BitmapSource settled && !ReferenceEquals(settled, bitmap), "the full settled frame");
             Check(ReferenceEquals(Field(spatial, "source"), input)
                 && Field(spatial, "viewerFrame") is BitmapSource full && full.PixelWidth == width && full.PixelHeight == height,
-                "releasing the slider settles the complete bitmap for the existing Viewer consumers");
-            File.WriteAllText(Path.Combine(folder, "regional-drag.json"), JsonSerializer.Serialize(new
+                $"{name}: releasing the slider settles a full bitmap of the same source");
+            var complete = (BitmapSource)Field(spatial, "viewerFrame")!;
+            Check(RegionPixels(sharp!, new Int32Rect(0, 0, bounds.Width, bounds.Height)).AsSpan().SequenceEqual(
+                RegionPixels(complete, new Int32Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height))),
+                $"{name}: the regional drawing is pixel-identical to its rectangle in the settled frame");
+            results.Add(new
             {
-                Width = width, Height = height, RegionWidth = sharp!.PixelWidth, RegionHeight = sharp.PixelHeight,
-                SourceBitDepth = 16, WorkerProcessId = processId, FirstObservedRegionalPaintMs = elapsed,
-            }, new JsonSerializerOptions { WriteIndented = true }));
+                name, Width = width, Height = height, Region = new { bounds.X, bounds.Y, bounds.Width, bounds.Height },
+                SourceBitDepth = 16, WorkerProcessId = processId, FirstObservedRegionalPaintMs = elapsed, placement.CornerError,
+            });
+            File.WriteAllText(Path.Combine(folder, "regional-drag.json"), JsonSerializer.Serialize(results,
+                new JsonSerializerOptions { WriteIndented = true }));
+        }
+
+        try
+        {
+            compare.IsChecked = false;
+            strengthValue.SetValue(strength, 100d);
+            SelectQuality(quality.Items.Cast<object>().Single(option => Prop(option, "LongEdge") is 1600));
+            Call(spatial, "RequestRefresh");
+            await RenderCase("original");
+            var originalPaint = ReadCropPaint(viewer, spatial);
+            var cropShape = Activator.CreateInstance(crop.PropertyType, new PointF(rawSize.Width * .55f, rawSize.Height * .44f),
+                new SizeF(rawSize.Width * .62f, rawSize.Height * .56f))!;
+            crop.SetValue(nativeVariant, cropShape);
+            await WaitFor(() => Settled() && ReadCropPaint(viewer, spatial).Transform != originalPaint.Transform,
+                "asymmetric native crop");
+            await RenderCase("off-center crop");
+            var landscape = (BitmapSource)Field(spatial, "viewerFrame")!;
+            core.GetMethod("RotateRight")!.Invoke(nativeVariant, null);
+            await WaitFor(() => Settled() && Field(spatial, "viewerFrame") is BitmapSource portrait
+                && landscape.PixelWidth == portrait.PixelHeight && Math.Abs(landscape.PixelHeight - portrait.PixelWidth) <= 1,
+                "native quarter-turn");
+            await RenderCase("rotated crop");
         }
         finally
         {
             Call(spatial, "EndSliderDrag");
+            rotation.SetValue(nativeVariant, originalRotation);
+            crop.SetValue(nativeVariant, originalCrop);
             exposureValue.SetValue(exposure, baseline);
             strengthValue.SetValue(strength, beforeStrength);
             compare.IsChecked = beforeCompare;
@@ -297,7 +356,35 @@ public static partial class StartupHook
             fit.SetValue(model, beforeFit);
             Call(spatial, "RequestRefresh");
         }
-        await WaitFor(() => save.IsEnabled && Prop(viewer, "HasPainted") is true, "restoring the original view");
+        await WaitFor(Settled, "restoring the original view");
+    }
+
+    private static byte[] RegionPixels(BitmapSource bitmap, Int32Rect bounds)
+    {
+        var stride = checked(bounds.Width * 4);
+        var bytes = new byte[checked(stride * bounds.Height)];
+        bitmap.CopyPixels(bounds, bytes, stride, 0);
+        return bytes;
+    }
+
+    private static bool UsesRegionalDrawing(Visual visual, BitmapSource bitmap, Rectangle bounds, Matrix transform, Rect clip)
+    {
+        var destination = new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+        if (Matches(VisualTreeHelper.GetDrawing(visual), false, false)) return true;
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(visual); index++)
+            if (VisualTreeHelper.GetChild(visual, index) is Visual child && UsesRegionalDrawing(child, bitmap, bounds, transform, clip))
+                return true;
+        return false;
+
+        bool Matches(Drawing? drawing, bool matchedTransform, bool matchedClip)
+        {
+            if (drawing is ImageDrawing image)
+                return ReferenceEquals(image.ImageSource, bitmap) && image.Rect == destination && matchedTransform && matchedClip;
+            if (drawing is not DrawingGroup group) return false;
+            matchedTransform |= group.Transform?.Value == transform;
+            matchedClip |= group.ClipGeometry is RectangleGeometry rectangle && rectangle.Rect == clip;
+            return group.Children.Any(child => Matches(child, matchedTransform, matchedClip));
+        }
     }
 
     private static async Task TestNativeAutoQualityMotion(object spatial, object viewer, Guid variant)
