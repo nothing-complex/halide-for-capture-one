@@ -152,6 +152,41 @@ public static partial class StartupHook
 
                 async Task TestWheelAndFocus()
                 {
+                    Check(editor.Focus() && editor.IsKeyboardFocused, "Film exposure receives focus for the keyboard reset");
+                    Check(peer?.GetAcceleratorKey() == "Alt+Home" && peer.GetHelpText().Contains("Alt+Home", StringComparison.Ordinal),
+                        "the live numeric editor exposes the reset shortcut to assistive technology");
+                    var automation = await Task.Run(() =>
+                    {
+                        var focused = AutomationElement.FocusedElement;
+                        if (focused is null || focused.Current.ProcessId != Environment.ProcessId)
+                            return false;
+                        return focused.Current.AutomationId == "film-exposure-value" && focused.Current.Name == "Film exposure"
+                            && focused.Current.AcceleratorKey == "Alt+Home"
+                            && focused.Current.HelpText.Contains("Default 0 EV", StringComparison.Ordinal)
+                            && focused.TryGetCurrentPattern(ValuePattern.Pattern, out var valuePattern)
+                            && valuePattern is ValuePattern { Current.IsReadOnly: false };
+                    }).WaitAsync(TimeSpan.FromSeconds(5));
+                    Check(automation, "Windows UI Automation exposes the focused Film exposure name, default, shortcut and editable value");
+
+                    SetValue(1.7);
+                    var printExposure = Field(panel, "printExposure")!;
+                    var printBefore = Prop(printExposure, "Value");
+                    PressKeyboardReset("3.6");
+                    Confirm(0, "Alt+Home cancels the draft and durably resets only Film exposure");
+                    Check(Equals(Prop(printExposure, "Value"), printBefore) && editor.IsKeyboardFocused,
+                        "the keyboard reset retains focus and leaves the neighboring control unchanged");
+                    var durable = (string)Call(store, "GetPath", variant)!;
+                    var resetBytes = File.ReadAllBytes(durable);
+                    PressKeyboardReset("5.3");
+                    defaults.Focus();
+                    await editor.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                    Check(File.ReadAllBytes(durable).SequenceEqual(resetBytes),
+                        "resetting an existing default cancels draft text and focus loss never publishes it");
+                    revert.Invoke(undo, new object[] { true });
+                    Confirm(1.7, "one native Undo reverses the keyboard reset, including after the no-op reset");
+                    contract.GetMethod("Redo")!.Invoke(undo, null);
+                    Confirm(0, "native Redo restores the keyboard reset result");
+
                     var settingsType = control.GetType().Assembly.GetType("P1.C1.ApplicationSettings", true)!;
                     var settings = settingsType.GetProperty("Default", Flags)!.GetValue(null)!;
                     var wheelPriority = settingsType.GetProperty("InputElementHasPriorityOverScrollViewer", Flags)!;
@@ -249,6 +284,9 @@ public static partial class StartupHook
                                 "the native numeric editor stays horizontally visible at the narrow floating width");
                             Check(UIElementAutomationPeer.CreatePeerForElement(editor)?.GetName() == "Film exposure",
                                 "the native editor keeps its accessible name when floated");
+                            Check(editor.Focus() && editor.IsKeyboardFocused, "the floating editor receives keyboard focus");
+                            PressKeyboardReset("2.9");
+                            Confirm(0, "the focused floating editor uses the same native keyboard reset");
                             Check(ReferenceEquals(Field(Field(owner, "panel")!, "lookEdits"), editSession),
                                 "floating the tool retains the same variant editing session");
                             Check(ReferenceEquals(Field(Field(owner, "panel")!, "opticalPreview"), spatial)
@@ -272,6 +310,20 @@ public static partial class StartupHook
                     }
 
                     void SetValue(double amount) => value.SetValue(exposure, amount);
+
+                    void PressKeyboardReset(string draft)
+                    {
+                        editor.SetCurrentValue(TextBox.TextProperty, draft);
+                        var source = PresentationSource.FromVisual(editor)
+                            ?? throw new InvalidOperationException("The focused editor has no native presentation source.");
+                        var resetKey = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Home)
+                        {
+                            RoutedEvent = Keyboard.PreviewKeyDownEvent,
+                            Source = editor,
+                        };
+                        WithSliderModifier(ModifierKeys.Alt, () => editor.RaiseEvent(resetKey));
+                        Check(resetKey.Handled && editor.Text != draft, "the focused numeric editor handles Alt+Home and clears its draft");
+                    }
                 }
             }
             finally { culture.SetValue(input, previousCulture); }

@@ -10,10 +10,12 @@ using P1.C1.WPF.Styles;
 internal sealed class NativeSlider : Grid
 {
     private static readonly Uri StyleSource = new("/CaptureOne;component/WPF/Styles/DefaultStyle.xaml", UriKind.Relative);
+    private const string ResetShortcut = "Alt+Home";
     private readonly ToolSliderWPF control;
     private readonly decimal displayScale;
     private readonly double defaultValue;
     private TextBox? editor;
+    private Action? cancelNumericEdit;
     private double publishedValue;
     private bool requiresInteger;
 
@@ -49,13 +51,20 @@ internal sealed class NativeSlider : Grid
         control.Loaded += (_, _) =>
         {
             editor = null;
+            cancelNumericEdit = null;
             if (control.Template?.FindName("PART_Input", control) is not Control input) return;
             input.ApplyTemplate();
             if (FindNumericEditor(input) is not { } numericEditor) return;
             editor = numericEditor;
+            cancelNumericEdit = input.GetType().GetMethod("CancelEdit", Type.EmptyTypes)?.CreateDelegate<Action>(input);
+            var shortcut = cancelNumericEdit is null ? string.Empty : ResetShortcut;
+            var accessibleHelp = cancelNumericEdit is null ? help : help + $" Press {ResetShortcut} to reset from the numeric field.";
+            AutomationProperties.SetAcceleratorKey(control, shortcut);
+            AutomationProperties.SetHelpText(control, accessibleHelp);
             AutomationProperties.SetAutomationId(numericEditor, automationId + "-value");
             AutomationProperties.SetName(numericEditor, title);
-            AutomationProperties.SetHelpText(numericEditor, help);
+            AutomationProperties.SetHelpText(numericEditor, accessibleHelp);
+            AutomationProperties.SetAcceleratorKey(numericEditor, shortcut);
             AutomationProperties.SetItemStatus(numericEditor, AutomationProperties.GetItemStatus(control));
         };
         ToolTip = title;
@@ -73,6 +82,7 @@ internal sealed class NativeSlider : Grid
             args.Handled = true;
         };
         PreviewMouseLeftButtonDown += ResetOnDoubleClick;
+        PreviewKeyDown += ResetFromEditor;
     }
 
     internal double Value
@@ -149,6 +159,20 @@ internal sealed class NativeSlider : Grid
             ResetToDefault();
             args.Handled = true;
         }
+    }
+
+    private void ResetFromEditor(object sender, KeyEventArgs args)
+    {
+        var key = args.Key == Key.System ? args.SystemKey : args.Key;
+        if (key != Key.Home || Keyboard.Modifiers != ModifierKeys.Alt
+            || !IsEnabled || editor?.IsKeyboardFocused != true || cancelNumericEdit is not { } cancelEdit)
+            return;
+
+        // The committed value may already be the default. Discard the
+        // uncommitted text even when setting the slider raises no change event.
+        cancelEdit();
+        ResetToDefault();
+        args.Handled = true;
     }
 
     private static bool IsWithin(Visual source, object? part) =>

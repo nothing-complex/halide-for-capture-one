@@ -152,6 +152,9 @@ public static partial class StartupHook
             Control<CheckBox>("auto-exposure").IsChecked = true;
             Control<CheckBox>("scanner-enabled").IsChecked = true;
             Control<CheckBox>("scanner-white").IsChecked = true;
+            var halation = PanelElements(panel).Single(element => element.GetType().Name == "NativeSlider"
+                && Field(element, "control") is Control slider && AutomationProperties.GetAutomationId(slider) == "halation-amount");
+            halation.GetType().GetProperty("Value", Flags)!.SetValue(halation, .25);
             Control<CheckBox>("custom-halation-rgb").IsChecked = true;
             Select("camera-diffusion-family", "black_pro_mist");
             await panel.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);

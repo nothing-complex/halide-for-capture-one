@@ -3898,7 +3898,8 @@
         "The real numeric editor routes Up and Down at the 0.1 EV increment. Keyboard focus moves to the actual Defaults button and commits the pending number. Its Defaults action persists and restores the complete look through Capture One's native Undo and Redo. The first and restart general checks total 336 and 340.",
         "Give the actual focusable numeric editor its accessible name and displayed default, beyond the containing slider. The 58-check licensed fixture covers the editable Windows UI Automation peer, the three exposure/strength Tab stops with a durable focus-loss commit, narrow floating layout, both native wheel settings, Shift larger increments, Alt bypass, native wheel Undo/Redo and exact clamping. The test restored the changed preference and verified the source catalog was unchanged. Both reference builds match all 643 managed host references.",
         "Restore keyboard focus for Capture One-styled checkboxes and section-header toggles. The licensed 16.4 fixture passes 146 checks, including exact Tab ordering for all 96 active controls in both docked and narrow floating Print Simulation layouts. Verify stable accessible identifiers, editable numeric values, default descriptions, a disabled prerequisite and native toggle/expand patterns. Windows Viewer and export contracts pass 12,651 checks. The source catalog hash verifies.",
-        "The 238-check licensed 16.4 fixture verifies forward and reverse traversal of all 99 active Scan Negative controls with alternate optics enabled and all 87 active controls with Camera diffusion collapsed and metering and white-point correction disabled. Scan excludes the unavailable print section and exposes the reason through UI Automation. Restore the entire staged Print Simulation look and verify the donor catalog hash."
+        "The 238-check licensed 16.4 fixture verifies forward and reverse traversal of all 99 active Scan Negative controls with alternate optics enabled and all 87 active controls with Camera diffusion collapsed and metering and white-point correction disabled. Scan excludes the unavailable print section and exposes the reason through UI Automation. Restore the entire staged Print Simulation look and verify the donor catalog hash.",
+        "Add Alt+Home to reset one focused native slider, discarding unfinished numeric text through Capture One's CancelEdit method. The focused editor exposes the shortcut to Windows UI Automation. A separate MTA thread verifies the actual Windows UI Automation client's name, ID, default, accelerator and editable current-value pattern. Licensed 16.4.6 passes 235 interaction checks, including docked and floating resets, unchanged neighboring settings, exact durable defaults, a no-op reset with no extra history, and one native Undo/Redo for an actual reset. The donor catalog verifies and no images are exported. The extracted signed 16.7.8.3529 reference exposes the same CancelEdit signature. The Scan keyboard fixture now enables its own Halation prerequisite."
       ],
       "evidence_paths": [
         "NativePanel/NativeSlider.cs",
@@ -3920,10 +3921,12 @@
         ".test-results/host-panel-keyboard-controls-20261128/host-smoke.log",
         ".test-results/host-panel-scan-focus-20261128/tab-order-scan-with-optics.json",
         ".test-results/host-panel-scan-focus-20261128/tab-order-scan-collapsed.json",
-        ".test-results/host-panel-scan-focus-20261128/host-smoke.log"
+        ".test-results/host-panel-scan-focus-20261128/host-smoke.log",
+        ".test-results/host-slider-keyboard-reset-final-20261128/host-smoke.log",
+        ".test-results/host-slider-keyboard-reset-final-20261128/native-slider-16.7-template.json"
       ],
       "remaining_work": [
-        "Verify actual screen-reader announcements and physical mixed-DPI behavior, and cover additional bounded manifest annotations under HS-11."
+        "Verify actual screen-reader speech and physical mixed-DPI behavior. The Windows UI Automation client verifies the focused editor's values in licensed 16.4.6. Additional bounded manifest annotations remain under HS-11."
       ],
       "original_acceptance_tests": [
         "Keyboard and pointer edit/reset/cancel sequences produce identical persisted values and one intended undo gesture.",
