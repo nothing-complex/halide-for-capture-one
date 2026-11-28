@@ -1010,7 +1010,8 @@
       "implemented": [
         "Some contracts are extracted into LookSettings, validation, preferences, cancellation, colour transfer, and native LUT helpers.",
         "Captured editable look snapshots now have a separate native undo action and atomic expected-state replacement. The state-only suite checks durability and conflicts without WPF or Capture One.",
-        "Extract per-variant edit baselines, pending edit queueing and gesture grouping into a WPF-independent edit session. The real-store suite passes 999 checks including binding lifetime, stale-edit refusal and per-movement flushing. The licensed 16.4 fixture passes 245 checks including native grouped Undo/Redo and the same session instance across floating and redocking. The source catalog hash verifies."
+        "Extract per-variant edit baselines, pending edit queueing and gesture grouping into a WPF-independent edit session. The real-store suite passes 999 checks including binding lifetime, stale-edit refusal and per-movement flushing. The licensed 16.4 fixture passes 245 checks including native grouped Undo/Redo and the same session instance across floating and redocking. The source catalog hash verifies.",
+        "Move selected-variant state, saved-look retry timing, preset mapping and explicit recovery to the edit session. Pass 1,008 state and recovery checks and 109 launch plus 17 restart checks on disposable Capture One 16.4. Verify native variant switching and Undo, full and selective presets, locked and corrupt look handling, exact default recovery, archival of rejected input, and a restart that restores the same variant and saved bytes. The source catalog hash verifies."
       ],
       "evidence_paths": [
         "NativePanel/LookSettings.cs",
@@ -1020,10 +1021,13 @@
         "NativePanel/NativeLookUndoAction.cs",
         "tests/state/Program.cs",
         "NativePanel/VariantLookEditSession.cs",
-        ".test-results/host-look-edit-session-20261128/host-smoke.log"
+        ".test-results/host-look-edit-session-20261128/host-smoke.log",
+        ".test-results/host-recovered-look-session-restart-20261128/host-smoke.log",
+        ".test-results/host-recovered-look-session-restart-20261128/look-session-checkpoint.json",
+        ".test-results/host-recovered-look-session-restart-20261128/restart.passed"
       ],
       "remaining_work": [
-        "Extend the edit-session extraction to selection, preset and recovery workflows, separate native host adaptation from render scheduling, and verify exact old-look pixel parity across the full refactor."
+        "Separate native host adaptation from render scheduling, finish immutable input snapshots, and verify exact old-look pixel parity across the full refactor. The separate broad smoke fixture still has a legacy synchronous Save callback expectation."
       ],
       "original_acceptance_tests": [
         "headless selection/edit/undo/preset/recovery tests",

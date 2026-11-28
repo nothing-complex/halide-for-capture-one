@@ -162,7 +162,7 @@ public static partial class StartupHook
         const int idleChecks = 1000;
         for (var index = 0; index < idleChecks; index++) tick(null, EventArgs.Empty);
         var milliseconds = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        Check(timer.Interval == 4000 && Equals(Field(panel, "displayedVariant"), expected),
+        Check(timer.Interval == 4000 && Equals(Prop(panel, "DisplayedVariant"), expected),
             "stable attachment backs off the defensive watchdog from one second to four");
         notify.Invoke(null, null);
         notify.Invoke(null, null);
@@ -172,9 +172,9 @@ public static partial class StartupHook
             "document notification wakes the actual UI dispatcher and restores fast checks");
         for (var index = 0; index < 3; index++) tick(null, EventArgs.Empty);
         Check(timer.Interval == 4000, "quiet attachment returns to the slow watchdog after the event");
-        panel.GetType().GetField("displayedVariant", Flags)!.SetValue(panel, null);
+        Call(panel, "InvalidateLookSelection");
         tick(null, EventArgs.Empty);
-        Check(Equals(Field(panel, "displayedVariant"), expected), "the defensive watchdog recovers a missed selection event");
+        Check(Equals(Prop(panel, "DisplayedVariant"), expected), "the defensive watchdog recovers a missed selection event");
         var details = JsonSerializer.Serialize(new { idleChecks, totalMilliseconds = milliseconds, meanMilliseconds = milliseconds / idleChecks,
             recoveryIntervalMs = 1000, stableIntervalMs = timer.Interval }, new JsonSerializerOptions { WriteIndented = true });
         File.WriteAllText(Path.Combine(folder, "watchdog-" + File.ReadAllText(Path.Combine(folder, "phase.txt")) + ".json"), details);

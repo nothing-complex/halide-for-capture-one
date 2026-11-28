@@ -1001,7 +1001,8 @@ return 0;
 
 void CheckLookEditSession()
 {
-    var store = new VariantLookStore(Path.Combine(scratch, "session-looks"), Path.Combine(scratch, "session.cocatalogdb"));
+    var sessionRoot = Path.Combine(scratch, "session-looks");
+    var store = new VariantLookStore(sessionRoot, Path.Combine(scratch, "session.cocatalogdb"));
     var session = new VariantLookEditSession(store);
     var first = Guid.NewGuid();
     var other = Guid.NewGuid();
@@ -1010,7 +1011,7 @@ void CheckLookEditSession()
     store.Queue(first, initial);
     store.Queue(other, disabled);
     store.Flush();
-    session.Bind(first, store.Read(first));
+    Load(first);
     session.StartGesture(first);
     Check("a slider move is queued immediately without recording individual Undo", session.Queue(first, Sample(.5), "individual") is null
         && store.HasPending);
@@ -1025,11 +1026,11 @@ void CheckLookEditSession()
         && VariantLookStore.Equivalent(gesture.Before, initial) && VariantLookStore.Equivalent(gesture.After, Sample(.8))
         && session.FinishGesture(first) is null);
     store.ReplaceIfCurrent(first, gesture!.After, gesture.Before);
-    session.Bind(first, store.Read(first));
+    Load(first);
     Check("reloading a native Undo result makes identical values a no-op", session.Queue(first, Sample(.2), "unchanged") is null
         && !store.HasPending);
     session.StartGesture(first);
-    session.Bind(other, store.Read(other));
+    Load(other);
     Check("switching variants clears the prior gesture and adopts the current master switch",
         session.FinishGesture(first) is null && session.IsDisabled(other) && !session.IsDisabled(first));
     Throws<InvalidOperationException>("a stale control cannot queue into the previously bound image",
@@ -1043,9 +1044,46 @@ void CheckLookEditSession()
     session.Clear();
     Throws<InvalidOperationException>("an unbound or blocked look cannot accept edits",
         () => session.Queue(other, disabled, "unbound"));
-    session.Bind(other, store.Read(other));
+    Load(other);
     Check("only a reloaded binding can accept edits again", session.Queue(other, disabled, "Disable look") is { Variant: var id }
         && id == other);
+    store.FlushVariant(other);
+
+    var preset = LookPreset.From(Sample(1.3));
+    var planned = session.PlanPreset(other, disabled, preset, LookSections.Film);
+    Check("selective preset planning changes the film and leaves optics and switches alone",
+        planned is { } change && change.Film.Exposure == 1.3 && ReferenceEquals(change.Optics, disabled.Optics)
+        && change.Enabled is null && change.Grain is null
+        && session.PlanPreset(first, initial, preset, LookSections.All) is null);
+    var otherPath = StateFile(sessionRoot, other);
+    using (var locked = new FileStream(otherPath, FileMode.Open, FileAccess.Read, FileShare.None))
+    {
+        var outcome = session.Load(other, () => 900);
+        Check("locked saved look defers retries for a full interval and allows prompt switching",
+            outcome.State == LookLoadState.TransientIo && session.AwaitingRead && !session.NeedsLoad(other, 1899)
+            && session.NeedsLoad(other, 1900) && session.NeedsLoad(first, 900));
+        Check("an unreadable selection cannot apply a preset", session.PlanPreset(other, disabled, preset, LookSections.All) is null);
+        Throws<InvalidOperationException>("an unreadable selection cannot accept an edit",
+            () => session.Queue(other, initial, "unreadable"));
+    }
+    Load(other);
+    Check("reloading after a read failure clears the deadline", !session.AwaitingRead && !session.NeedsLoad(other, 9999));
+
+    var corrupt = new byte[] { 0x7b, 0x22 };
+    File.WriteAllBytes(otherPath, corrupt);
+    var blocked = session.Load(other, () => 0);
+    Check("a blocked look exposes its previous verified version without enabling a preset",
+        blocked is { State: LookLoadState.Recovered, ReadOnly: true } && session.PreviousSavedLook is { }
+        && session.PlanPreset(other, disabled, preset, LookSections.All) is null);
+    Throws<InvalidOperationException>("stale recovery cannot overwrite a different selected variant",
+        () => session.Recover(first, null, initial));
+    Check("stale recovery leaves the rejected file untouched", File.ReadAllBytes(otherPath).SequenceEqual(corrupt));
+    session.Recover(other, session.PreviousSavedLook, initial);
+    Check("recovery publishes the previous look and requires a new native binding",
+        session.Variant is null && session.PreviousSavedLook is null
+        && VariantLookStore.Equivalent(store.Read(other), enabled) && VariantLookStore.Equivalent(store.Read(first), initial));
+
+    void Load(Guid selected) => session.AcceptLoaded(selected, session.Load(selected, () => 0).Look);
 }
 
 static VariantLook Sample(double exposure) => new(new("kodak_portra_400", "kodak_portra_endura", exposure, .2, 1,

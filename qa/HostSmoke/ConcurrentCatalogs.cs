@@ -100,7 +100,7 @@ public static partial class StartupHook
                     catch (TargetInvocationException failure) { accessState = failure.GetBaseException().Message; }
                     throw new TimeoutException($"{error.Message} Active A {ReferenceEquals(Active(), catalogA)}, manager A path " +
                         $"{Equals(Prop(manager, "ActiveDocumentPath"), firstPath)}, current owner {ReferenceEquals(hookField.GetValue(null), hosted)}, " +
-                        $"source {accessState}, panel variant {Field(panel, "displayedVariant")}, enabled {enabled.IsChecked}/{enabled.IsEnabled}, " +
+                        $"source {accessState}, panel variant {Prop(panel, "DisplayedVariant")}, enabled {enabled.IsChecked}/{enabled.IsEnabled}, " +
                         $"Viewer {Prop(spatial, "Health")}/{Prop(viewer, "UnavailableReason")}, pending drain " +
                         $"{(Field(spatial, "previewWorkersExited") as Task)?.Status}.", error);
                 }
@@ -147,7 +147,7 @@ public static partial class StartupHook
                 && exportField.GetValue(null) is { } reopenedExport && !ReferenceEquals(originalExport, reopenedExport),
                 "reopening the approved catalog creates an independent native form and plugin panel in the same process");
             Check(Prop(Field(reopenedPanel, "exposure")!, "Value") is 1.25
-                && Equals(Field(reopenedPanel, "displayedVariant"), variant) && File.ReadAllBytes(lookPath).SequenceEqual(savedA),
+                && Equals(Prop(reopenedPanel, "DisplayedVariant"), variant) && File.ReadAllBytes(lookPath).SequenceEqual(savedA),
                 "reopening loads the exact original variant and durable film settings");
             Check(!secondWindow.IsDisposed && OpenDocuments().Contains(catalogB),
                 "the unapproved window remains independent across teardown and replacement");

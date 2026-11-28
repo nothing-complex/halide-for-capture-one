@@ -1,14 +1,49 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 
 public static partial class StartupHook
 {
+    private static async Task TestNativeLookSession(object panel, object spatial, object window, object store,
+        Guid variant, object exposure, CheckBox toggle)
+    {
+        var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
+        var checkpoint = Path.Combine(folder, "look-session-checkpoint.json");
+        var lookPath = (string)Call(store, "GetPath", variant)!;
+        string Hash() => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(lookPath)));
+        if (phase == "first")
+        {
+            toggle.IsChecked = true;
+            exposure.GetType().GetProperty("Value", Flags)!.SetValue(exposure, 1.2d);
+            TestProductionUndo(panel, spatial, window, store, variant, exposure);
+            TestPresetHistory(panel, window, store, variant, exposure, toggle);
+            await TestLockedLook(panel, store, variant, exposure, toggle);
+            TestBlockedLookInputs(panel, store, variant, exposure, toggle);
+            toggle.IsChecked = false;
+            File.WriteAllText(checkpoint, JsonSerializer.Serialize(new { variant, hash = Hash() }));
+        }
+        else
+        {
+            using var saved = JsonDocument.Parse(File.ReadAllText(checkpoint));
+            Check(saved.RootElement.GetProperty("variant").GetGuid() == variant && Equals(Prop(panel, "DisplayedVariant"), variant),
+                "the restarted native panel binds the original variant");
+            Check(saved.RootElement.GetProperty("hash").GetString() == Hash()
+                && toggle.IsEnabled && toggle.IsChecked == false && Prop(exposure, "Value") is 1.2d,
+                "the restart restores the master switch and exposure from the exact saved look");
+            var edits = Field(panel, "lookEdits")!;
+            Check(Call(edits, "IsDisabled", variant) is true && Prop(edits, "AwaitingRead") is false,
+                "the restarted edit session adopts the writable disabled look");
+        }
+        File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native look session assertions");
+    }
+
     private static void TestBlockedLookInputs(object panel, object store, Guid variant, object exposure, CheckBox toggle)
     {
         var path = (string)Call(store, "GetPath", variant)!;
@@ -17,7 +52,6 @@ public static partial class StartupHook
         var backup = Path.Combine(folder, "format-recovery-" + File.ReadAllText(Path.Combine(folder, "phase.txt")) + ".json");
         File.WriteAllBytes(backup, before);
         Check(File.ReadAllBytes(backup).SequenceEqual(before), "verified format-recovery fixture backup before corrupting the disposable file");
-        var field = panel.GetType().GetField("displayedVariant", Flags)!;
         var value = exposure.GetType().GetProperty("Value", Flags)!;
         var recovery = (Button)Field(panel, "recoverSavedLook")!;
         var warning = (TextBlock)Field(panel, "saveError")!;
@@ -38,7 +72,7 @@ public static partial class StartupHook
 
         void Reload()
         {
-            field.SetValue(panel, null);
+            Call(panel, "InvalidateLookSelection");
             Call(panel, "SyncSelection");
         }
 
@@ -58,7 +92,7 @@ public static partial class StartupHook
                 $"licensed panel visibly protects {name} and offers explicit recovery");
             var outcome = Call(store, "ReadOutcome", variant)!;
             Check(Prop(outcome, "State")?.ToString() == expectedState, $"the protected {name} has the intended typed outcome");
-            var previous = Field(panel, "previousSavedLook");
+            var previous = Prop(Field(panel, "lookEdits")!, "PreviousSavedLook");
             if (expectedState == "Recovered")
                 Check(previous is not null && (double)value.GetValue(exposure)! == originalExposure
                     && (string)recovery.Content == "Restore previous saved look…",
@@ -83,6 +117,40 @@ public static partial class StartupHook
             var archives = Directory.EnumerateFiles(Path.Combine(folder, "Look recovery"), "*.json", SearchOption.AllDirectories);
             Check(archives.Any(file => File.ReadAllBytes(file).SequenceEqual(rejected)),
                 $"explicit recovery archives the original {name} bytes");
+        }
+
+        future["Version"] = 10000;
+        var resetInput = Encoding.UTF8.GetBytes(future.ToJsonString());
+        File.WriteAllBytes(path, resetInput);
+        Reload();
+        try
+        {
+            Check(Call(store, "IsBlocked", variant) is true
+                && Prop(Field(panel, "lookEdits")!, "PreviousSavedLook") is null,
+                "unsupported look requires explicit reset with no compatible previous look");
+            Call(panel, "RecoverSelectedLook", variant, null);
+            var defaults = Field(panel, "defaultLook")!;
+            var stored = Call(store, "Read", variant)!;
+            var displayed = Call(panel, "CaptureLook")!;
+            var expected = JsonSerializer.SerializeToNode(defaults, defaults.GetType());
+            Check(toggle.IsEnabled && toggle.IsChecked == true
+                && JsonNode.DeepEquals(expected, JsonSerializer.SerializeToNode(stored, stored.GetType()))
+                && JsonNode.DeepEquals(expected, JsonSerializer.SerializeToNode(displayed, displayed.GetType())),
+                "explicit reset publishes the exact default snapshot and binds it to the native controls");
+            Check(Directory.EnumerateFiles(Path.Combine(folder, "Look recovery"), "*.json", SearchOption.AllDirectories)
+                .Any(file => File.ReadAllBytes(file).SequenceEqual(resetInput)),
+                "the default reset archives its exact unsupported input");
+        }
+        finally
+        {
+            if (Call(store, "IsBlocked", variant) is true)
+                Call(store, "ResetBlocked", variant, original);
+            else
+            {
+                Call(store, "Queue", variant, original);
+                Call(store, "FlushVariant", variant);
+            }
+            Reload();
         }
     }
 }

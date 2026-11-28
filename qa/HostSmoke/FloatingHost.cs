@@ -90,7 +90,7 @@ public static partial class StartupHook
                 && Prop(livePanel, "ExportBridgeStatus")?.ToString() == "Connected",
                 "docking after the real workspace transitions preserves the panel and connected native Export bridge");
             var main = (Forms.Form)Field(returned, "mainWindow")!;
-            var variant = (Guid)Field(livePanel, "displayedVariant")!;
+            var variant = (Guid)Prop(livePanel, "DisplayedVariant")!;
             var exposure = Field(livePanel, "exposure")!;
             exposure.GetType().GetProperty("Value", Flags)!.SetValue(exposure, 1.37d);
             var priorTab = hook.GetField("tab", Flags)!.GetValue(null)!;
@@ -105,7 +105,7 @@ public static partial class StartupHook
             Check(changes > beforeReset && tabs.Contains(currentTab)
                 && tabs.Cast<object>().Count(item => item.GetType() == priorTab.GetType()) == 1,
                 "Capture One reset to Default and the watchdog kept exactly one attached Spektrafilm tab");
-            Check(Equals(Field(resetPanel, "displayedVariant"), variant)
+            Check(Equals(Prop(resetPanel, "DisplayedVariant"), variant)
                 && Equals(Prop(Field(resetPanel, "exposure")!, "Value"), 1.37d)
                 && Prop(resetPanel, "ExportBridgeStatus")?.ToString() == "Connected",
                 "the native reset preserves the selected variant's durable look and connected Export command");

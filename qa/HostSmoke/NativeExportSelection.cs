@@ -108,7 +108,7 @@ public static partial class StartupHook
                     Check(Equals(Prop(receipt, "VariantId"), first) && Equals(Prop(receipt, "Destination"), path) && held,
                         "primary-only Export accepts unchanged primary selection and freezes the original destination");
                     selection.Select(second, second);
-                    Check(Equals(Field(panel, "displayedVariant"), second) && owner.IsVisible,
+                    Check(Equals(Prop(panel, "DisplayedVariant"), second) && owner.IsVisible,
                         "Capture One switches the browser selection while the accepted Export dialog is open");
                     switched = true;
                     held = false;

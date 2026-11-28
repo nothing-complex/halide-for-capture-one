@@ -66,7 +66,7 @@ public static partial class StartupHook
             && status.Text.Contains("Saved 2 of 3 images", StringComparison.Ordinal)
             && status.Text.Contains("1 failed", StringComparison.Ordinal),
             "a changed destination fails only the middle image and the batch completes the remaining one");
-        Check(File.ReadAllBytes(collision).SequenceEqual(acceptedOutput) && Equals(Field(panel, "displayedVariant"), outside),
+        Check(File.ReadAllBytes(collision).SequenceEqual(acceptedOutput) && Equals(Prop(panel, "DisplayedVariant"), outside),
             "batch preserves the file that appeared after approval and does not move the Viewer selection");
         var receipts = ReadReceipts(firstFolder);
         Check(receipts.Count(item => item.Stage == "Completed") == 2 && receipts.Single(item => item.Id == order[1]).Stage == "Failed",

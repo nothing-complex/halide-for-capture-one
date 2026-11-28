@@ -510,11 +510,9 @@ internal static class SpektraFilmTool
         private readonly IUndoManager? nativeUndo;
         private readonly Action<Guid, Exception?> historyChanged;
         private readonly VariantLookEditSession lookEdits;
-        private Guid? displayedVariant;
+        private Guid? DisplayedVariant => lookEdits.Variant;
         private Guid? displayedImageForIdentity;
         private readonly Guid documentIdentity;
-        private long? retryLookReadAt;
-        private VariantLook? previousSavedLook;
         private DispatcherOperation? selectionSync;
         private LookOptions? options;
         private VariantLook? defaultLook;
@@ -699,8 +697,8 @@ internal static class SpektraFilmTool
             }));
         }
 
-        private bool IsSpektraFilmEnabled => !disposed && retryLookReadAt is null && enableSpektraFilm.IsChecked == true
-            && (displayedVariant is not { } variant || !looks.IsBlocked(variant));
+        private bool IsSpektraFilmEnabled => !disposed && !lookEdits.AwaitingRead && enableSpektraFilm.IsChecked == true
+            && (DisplayedVariant is not { } variant || !looks.IsBlocked(variant));
 
         internal ExportBridgeState ExportBridgeStatus { get; private set; } = ExportBridgeState.Checking;
 
@@ -731,12 +729,12 @@ internal static class SpektraFilmTool
         {
             if (disposed)
                 return;
-            var enabled = displayedVariant is not null && IsSpektraFilmEnabled;
-            recoverSavedLook.Content = previousSavedLook is null ? "Recover saved look…" : "Restore previous saved look…";
-            recoverSavedLook.Visibility = displayedVariant is { } selected && looks.IsBlocked(selected)
+            var enabled = DisplayedVariant is not null && IsSpektraFilmEnabled;
+            recoverSavedLook.Content = lookEdits.PreviousSavedLook is null ? "Recover saved look…" : "Restore previous saved look…";
+            recoverSavedLook.Visibility = DisplayedVariant is { } selected && looks.IsBlocked(selected)
                 ? Visibility.Visible : Visibility.Collapsed;
-            enableSpektraFilm.IsEnabled = displayedVariant is { } variant && StocksReady
-                && retryLookReadAt is null && !looks.IsBlocked(variant);
+            enableSpektraFilm.IsEnabled = DisplayedVariant is { } variant && StocksReady
+                && !lookEdits.AwaitingRead && !looks.IsBlocked(variant);
             controls.IsEnabled = enabled && StocksReady;
             opticalPreview.Element.IsEnabled = enabled && StocksReady;
             nativeGrainSection.IsEnabled = enableSpektraFilm.IsEnabled;
@@ -888,7 +886,7 @@ internal static class SpektraFilmTool
             {
                 try
                 {
-                    if (copied is { } entry && SyncSelection() && displayedVariant is { } variant)
+                    if (copied is { } entry && SyncSelection() && DisplayedVariant is { } variant)
                         ApplyPresetSections(variant, entry.Preset, Selected() & entry.Included, "Apply Spektrafilm settings");
                 }
                 catch (Exception error) { Report(error); }
@@ -1000,7 +998,7 @@ internal static class SpektraFilmTool
                     looks.CommitBatchChange(change.Variant, change.SavedBefore, change.After,
                         (before, after) => journal.Prepare(change.Variant, before, after));
                     committed.Add(change);
-                    needsRefresh = displayedVariant == change.Variant;
+                    needsRefresh = DisplayedVariant == change.Variant;
                     journal.Committed(change.Variant);
                     if (needsRefresh)
                     {
@@ -1049,7 +1047,7 @@ internal static class SpektraFilmTool
                         failure = "The changes were saved. Capture One could not record Undo.";
                         StartupHook.Log("Could not record Spektrafilm batch Undo: " + error);
                     }
-                    if (needsRefresh && displayedVariant is { } current) OnHistoryChanged(current, null);
+                    if (needsRefresh && DisplayedVariant is { } current) OnHistoryChanged(current, null);
                 }
                 if (!disposed && confirmed)
                 {
@@ -1116,7 +1114,7 @@ internal static class SpektraFilmTool
 
         internal bool WouldLoseSavedLook(Guid variant)
         {
-            if (displayedVariant == variant && lookEdits.IsDisabled(variant) && !looks.IsBlocked(variant))
+            if (DisplayedVariant == variant && lookEdits.IsDisabled(variant) && !looks.IsBlocked(variant))
                 return false;
             var outcome = looks.ReadOutcome(variant);
             return outcome.ReadOnly || outcome.Look?.Enabled == true;
@@ -1192,8 +1190,8 @@ internal static class SpektraFilmTool
 
         private string SupportStorageState()
         {
-            if (retryLookReadAt is not null) return "ReadUnavailable";
-            if (displayedVariant is not { } selected) return "NoImage";
+            if (lookEdits.AwaitingRead) return "ReadUnavailable";
+            if (DisplayedVariant is not { } selected) return "NoImage";
             if (looks.IsBlocked(selected)) return "RecoveryRequired";
             if (looks.HasUnprotectedPending) return "SaveUnprotected";
             if (looks.HasPending) return "RecoveryCheckpoint";
@@ -1202,7 +1200,7 @@ internal static class SpektraFilmTool
 
         private string SupportExportRoute(string storage)
         {
-            if (!StocksReady || displayedVariant is null) return "Waiting";
+            if (!StocksReady || DisplayedVariant is null) return "Waiting";
             if (storage is "ReadUnavailable" or "RecoveryRequired") return "LookUnavailable";
             if (!IsSpektraFilmEnabled) return "CaptureOne";
             return ExportBridgeStatus == ExportBridgeState.Connected ? "Spektrafilm" : "UsePanel";
@@ -1255,7 +1253,7 @@ internal static class SpektraFilmTool
 
         private async Task LoadPresetAsync(LookSections sections, string? filename = null)
         {
-            if (sections == LookSections.None || !SyncSelection() || !enableSpektraFilm.IsEnabled || displayedVariant is not { } variant)
+            if (sections == LookSections.None || !SyncSelection() || !enableSpektraFilm.IsEnabled || DisplayedVariant is not { } variant)
                 return;
             try
             {
@@ -1302,12 +1300,12 @@ internal static class SpektraFilmTool
 
         private bool ApplyPresetSections(Guid variant, LookPreset preset, LookSections sections, string historyName)
         {
-            preset.Validate();
-            if (sections == LookSections.None || !SyncSelection() || displayedVariant != variant
-                || !enableSpektraFilm.IsEnabled || CaptureLook() is not { } current)
+            if (sections == LookSections.None || !SyncSelection() || DisplayedVariant != variant
+                || !enableSpektraFilm.IsEnabled || CaptureLook() is not { } current
+                || lookEdits.PlanPreset(variant, current, preset, sections) is not { } change)
                 return false;
             UpdateHistoryGesture(false);
-            var (film, optics, enabled, grain) = preset.SelectSections(current, sections);
+            var (film, optics, enabled, grain) = change;
             ApplyControls(film, optics, enabled, grain);
             PersistLook(historyName);
             return true;
@@ -1356,13 +1354,10 @@ internal static class SpektraFilmTool
                 UseSelectedLook(variant);
                 return true;
             }
-            if (displayedVariant is not null)
+            if (DisplayedVariant is not null)
             {
                 UpdateHistoryGesture(false);
-                displayedVariant = null;
-                lookEdits.Clear();
-                retryLookReadAt = null;
-                previousSavedLook = null;
+                InvalidateLookSelection();
                 UpdateEnabledState();
             }
             return false;
@@ -1372,30 +1367,20 @@ internal static class SpektraFilmTool
         {
             if (!StocksReady || variant == Guid.Empty)
                 return false;
-            if (displayedVariant != variant || retryLookReadAt is long retryAt && Environment.TickCount64 >= retryAt)
+            if (lookEdits.NeedsLoad(variant, Environment.TickCount64))
             {
                 UpdateHistoryGesture(false);
-                lookEdits.Clear();
-                previousSavedLook = null;
-                retryLookReadAt = null;
+                InvalidateLookSelection();
                 status.Text = string.Empty;
                 FlushLooks();
-                displayedVariant = variant;
                 displayedImageForIdentity = ReadDisplayedImageIdentity(variant);
                 try
                 {
-                    var outcome = looks.ReadOutcome(variant);
-                    if (outcome.State == LookLoadState.TransientIo)
-                        retryLookReadAt = Environment.TickCount64 + 1000;
+                    var outcome = lookEdits.Load(variant, static () => Environment.TickCount64);
                     var saved = outcome.Look;
                     ApplyControls(saved?.Look, saved?.Optics, saved?.Enabled ?? !outcome.ReadOnly, saved?.Grain ?? DefaultGrain);
                     if (!outcome.ReadOnly)
-                        lookEdits.Bind(variant, CaptureLook());
-                    else if (saved is not null)
-                    {
-                        previousSavedLook = saved;
-                        UpdateEnabledState();
-                    }
+                        lookEdits.AcceptLoaded(variant, CaptureLook());
                     if (outcome.Detail is { } detail)
                     {
                         status.Text = detail;
@@ -1404,8 +1389,7 @@ internal static class SpektraFilmTool
                 }
                 catch (Exception error)
                 {
-                    looks.ProtectUnreadable(variant, error);
-                    previousSavedLook = null;
+                    lookEdits.ProtectUnreadable(variant, error);
                     ApplyControls(null, null, false, DefaultGrain);
                     status.Text = $"Could not load this image’s Spektrafilm look. {error.Message}";
                     StartupHook.Log(status.Text);
@@ -1456,8 +1440,8 @@ internal static class SpektraFilmTool
 
         private void PersistLook(string entryName)
         {
-            if (settingValues || !StocksReady || retryLookReadAt is not null
-                || displayedVariant is not { } variant || looks.IsBlocked(variant) || CaptureLook() is not { } look)
+            if (settingValues || !StocksReady || lookEdits.AwaitingRead
+                || DisplayedVariant is not { } variant || looks.IsBlocked(variant) || CaptureLook() is not { } look)
                 return;
             // The key belongs to the displayed controls, even if the host selection has just changed.
             try
@@ -1479,9 +1463,9 @@ internal static class SpektraFilmTool
             if (nativeUndo is null)
                 return;
             if (active)
-                lookEdits.StartGesture(displayedVariant);
+                lookEdits.StartGesture(DisplayedVariant);
             else
-                RecordLookEdit(lookEdits.FinishGesture(displayedVariant));
+                RecordLookEdit(lookEdits.FinishGesture(DisplayedVariant));
         }
 
         private void RecordLookEdit(SavedLookEdit? edit)
@@ -1498,14 +1482,16 @@ internal static class SpektraFilmTool
 
         private void OnHistoryChanged(Guid variant, Exception? error)
         {
-            if (displayedVariant == variant)
+            if (DisplayedVariant == variant)
             {
-                displayedVariant = null;
+                InvalidateLookSelection();
                 UseSelectedLook(variant);
             }
             if (error is not null)
                 ShowSaveError(error.Message);
         }
+
+        private void InvalidateLookSelection() => lookEdits.Clear();
 
         internal void RetryPendingLookWrites()
         {
@@ -1527,8 +1513,8 @@ internal static class SpektraFilmTool
             {
                 if (variant is { } edited) looks.FlushVariant(edited);
                 else looks.Flush();
-                if (!looks.HasPending && retryLookReadAt is null
-                    && (displayedVariant is not { } selected || !looks.IsBlocked(selected))
+                if (!looks.HasPending && !lookEdits.AwaitingRead
+                    && (DisplayedVariant is not { } selected || !looks.IsBlocked(selected))
                     && saveError.Visibility == Visibility.Visible)
                 {
                     saveError.Visibility = Visibility.Collapsed;
@@ -1541,7 +1527,7 @@ internal static class SpektraFilmTool
             }
         }
 
-        internal bool AwaitingLookRead => retryLookReadAt is not null;
+        internal bool AwaitingLookRead => lookEdits.AwaitingRead;
 
         private void ShowSaveError(string message)
         {
@@ -1558,19 +1544,19 @@ internal static class SpektraFilmTool
 
         private Task TryRecoverSelectedLook()
         {
-            if (!SyncSelection() || displayedVariant is not { } variant || !looks.IsBlocked(variant))
+            if (!SyncSelection() || DisplayedVariant is not { } variant || !looks.IsBlocked(variant))
             {
                 status.Text = "This image has no blocked saved look to reset.";
                 return Task.CompletedTask;
             }
-            var previous = previousSavedLook;
+            var previous = lookEdits.PreviousSavedLook;
             var prompt = previous is null
                 ? "Reset this image’s Spektrafilm look to defaults? The original file and any recovery edit will be archived before replacement."
                 : "Restore this image’s previous verified Spektrafilm look? The current file and any recovery edit will be archived before replacement.";
             if (System.Windows.MessageBox.Show(prompt, StartupHook.ProductName, MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes)
                 return Task.CompletedTask;
-            if (!SyncSelection() || displayedVariant != variant || !looks.IsBlocked(variant))
+            if (!SyncSelection() || DisplayedVariant != variant || !looks.IsBlocked(variant))
                 return Task.CompletedTask;
             try
             {
@@ -1580,7 +1566,7 @@ internal static class SpektraFilmTool
             {
                 if (!looks.IsBlocked(variant))
                 {
-                    displayedVariant = null;
+                    InvalidateLookSelection();
                     UseSelectedLook(variant);
                 }
                 ShowSaveError($"The saved look could not be recovered. {error.Message}");
@@ -1591,16 +1577,10 @@ internal static class SpektraFilmTool
 
         private void RecoverSelectedLook(Guid variant, VariantLook? previous)
         {
+            if (DisplayedVariant != variant)
+                throw new InvalidOperationException("Select the image before recovering its saved look.");
             RememberDisplayedVariantIdentity(variant);
-            if (previous is not null)
-                looks.RestorePrevious(variant, previous);
-            else
-            {
-                ApplyControls(null, null, false, DefaultGrain);
-                var look = CurrentSettings() ?? throw new InvalidOperationException("Film stocks are not ready.");
-                looks.ResetBlocked(variant, new VariantLook(look, opticalPreview.CaptureSettings(), true, Grain: DefaultGrain));
-            }
-            displayedVariant = null;
+            lookEdits.Recover(variant, previous, defaultLook);
             UseSelectedLook(variant);
             saveError.Visibility = Visibility.Collapsed;
             status.Text = previous is null
@@ -1766,7 +1746,7 @@ internal static class SpektraFilmTool
         {
             if (disposed || !force && !nativeGrainSection.IsExpanded)
                 return;
-            if (displayedVariant is not { } variant)
+            if (DisplayedVariant is not { } variant)
             {
                 nativeGrainText.Text = "Select a photo to see its Capture One Grain.";
                 applyGrain.IsEnabled = restoreGrain.IsEnabled = false;
@@ -1799,7 +1779,7 @@ internal static class SpektraFilmTool
 
         private Task ApplyNativeGrainAsync()
         {
-            if (SyncSelection() && displayedVariant is { } variant && nativeGrainSection.IsEnabled)
+            if (SyncSelection() && DisplayedVariant is { } variant && nativeGrainSection.IsEnabled)
                 Run(() => NativeGrain.Apply(window, looks, variant,
                     grainType.SelectedIndex, grainImpact.Value, grainSize.Value), "Capture One Grain applied.");
             RefreshNativeGrain(force: true);
@@ -1808,7 +1788,7 @@ internal static class SpektraFilmTool
 
         private Task RestoreNativeGrainAsync()
         {
-            if (SyncSelection() && displayedVariant is { } variant && nativeGrainSection.IsEnabled)
+            if (SyncSelection() && DisplayedVariant is { } variant && nativeGrainSection.IsEnabled)
                 Run(() => NativeGrain.Restore(window, looks, variant), "Prior grain restored.");
             RefreshNativeGrain(force: true);
             return Task.CompletedTask;

@@ -54,7 +54,7 @@ public static partial class StartupHook
     private static void TestMixedNativeExportSelection(object bridge, object panel, object spatial,
         FixtureSelection selection, string phase)
     {
-        var originallyDisplayed = (Guid)Field(panel, "displayedVariant")!;
+        var originallyDisplayed = (Guid)Prop(panel, "DisplayedVariant")!;
         var primary = selection.Variants[0];
         var secondary = selection.Variants[1];
         var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
@@ -127,7 +127,7 @@ public static partial class StartupHook
 
     private static void TestSelectedVariantSave(object panel, FixtureSelection selection)
     {
-        var originallyDisplayed = (Guid)Field(panel, "displayedVariant")!;
+        var originallyDisplayed = (Guid)Prop(panel, "DisplayedVariant")!;
         var earlier = selection.Variants[0];
         var current = selection.Variants[1];
         var store = Field(panel, "looks")!;
@@ -194,7 +194,7 @@ public static partial class StartupHook
     {
         var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
         var inputEncoding = (string)Prop(((ComboBox)Field(spatial, "inputSpace")!).SelectedItem, "Id")!;
-        var expectedVariant = (Guid)Field(panel, "displayedVariant")!;
+        var expectedVariant = (Guid)Prop(panel, "DisplayedVariant")!;
         var strength = Field(panel, "strength")!;
         var exposure = Field(panel, "exposure")!;
         var choices = (IDictionary)Field(spatial, "choices")!;
@@ -1947,7 +1947,7 @@ public static partial class StartupHook
                 finally
                 {
                     Call(panel, "SyncSelection");
-                    if (!Equals(Field(panel, "displayedVariant"), expectedVariant)) selection.Select(expectedVariant, expectedVariant);
+                    if (!Equals(Prop(panel, "DisplayedVariant"), expectedVariant)) selection.Select(expectedVariant, expectedVariant);
                     if (CanRestore(expectedVariant)) Click(restore);
                     opticalGrain.SelectedItem = initialChoice;
                     amount.GetType().GetProperty("Value", Flags)!.SetValue(amount, initialAmount);
@@ -1977,7 +1977,7 @@ public static partial class StartupHook
                     while (true)
                     {
                         Call(panel, "SyncSelection");
-                        if (Field(panel, "displayedVariant") is Guid selected && selected != expectedVariant)
+                        if (Prop(panel, "DisplayedVariant") is Guid selected && selected != expectedVariant)
                         {
                             clone = selected;
                             break;

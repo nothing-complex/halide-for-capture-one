@@ -70,7 +70,7 @@ public static partial class StartupHook
             selector.Select(other, other);
             return true;
         });
-        Check(confirmedCount == 2 && applied == 2 && Equals(Field(panel, "displayedVariant"), other),
+        Check(confirmedCount == 2 && applied == 2 && Equals(Prop(panel, "DisplayedVariant"), other),
             "selection churn after capture cannot add or retarget a batch variant");
         var firstApplied = Saved(first)!;
         var secondApplied = Saved(second)!;

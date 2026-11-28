@@ -19,7 +19,7 @@ public static partial class StartupHook
         var app = AppDomain.CurrentDomain.GetAssemblies().Single(assembly => assembly.GetName().Name == "CaptureOne");
         var selection = new FixtureSelection(panel);
         var candidates = selection.Variants;
-        var selected = (Guid)Field(panel, "displayedVariant")!;
+        var selected = (Guid)Prop(panel, "DisplayedVariant")!;
         Check(candidates.Length == 4 && candidates[0] == selected, "disposable catalog provides four real still-image targets");
 
         var settingsType = app.GetType("P1.C1.ApplicationSettings", true)!;
@@ -47,7 +47,7 @@ public static partial class StartupHook
                 var list = ((IEnumerable)Prop(model, "ViewedVariants")!).Cast<object>().ToArray();
                 var inspected = NativeViewerNodes(grid, selection).ToArray();
                 lastSeen = $"list {list.Length}, visible {inspected.Length}, requested {expected}, " +
-                    $"selected {Field(panel, "displayedVariant")}, state {Prop(viewer, "UnavailableReason")}";
+                    $"selected {Prop(panel, "DisplayedVariant")}, state {Prop(viewer, "UnavailableReason")}";
                 if (list.Length == count && inspected.Length == count && Field(spatial, "frameCurrent") is true
                     && Field(viewer, "attachment") is { } attachment && Equals(Prop(attachment, "VariantId"), expected)
                     && Prop(viewer, "HasPainted") is true && Field(spatial, "viewerFrame") is BitmapSource bitmap)

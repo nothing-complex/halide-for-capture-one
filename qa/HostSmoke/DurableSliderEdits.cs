@@ -253,7 +253,7 @@ public static partial class StartupHook
         internal string Format(Guid variant) =>
             Path.GetExtension((string)sourcePath.GetValue(coreImage.GetValue(variants[variant])!)!).TrimStart('.').ToUpperInvariant();
 
-        private Guid? Selected() => panel is not null ? (Guid?)Field(panel, "displayedVariant")
+        private Guid? Selected() => panel is not null ? (Guid?)Prop(panel, "DisplayedVariant")
             : primaryVariant.GetValue(selection) is { } current ? Identity(current) : null;
 
         internal void Select(Guid primary, params Guid[] members)

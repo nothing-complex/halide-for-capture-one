@@ -219,7 +219,7 @@ public static partial class StartupHook
         selected.Select(interrupted.Variants[0], interrupted.Variants[0]);
         Check(await Resume(true).WaitAsync(TimeSpan.FromSeconds(80)) == 1 && Stage(2) == "Completed"
             && Stage(3) == "Skipped" && !File.Exists(interrupted.Paths[3]) && Digest(movedSkipFile) == interrupted.SkippedSha256
-            && Equals(Field(panel, "displayedVariant"), interrupted.Variants[0]),
+            && Equals(Prop(panel, "DisplayedVariant"), interrupted.Variants[0]),
             "recovery exports the disabled variant and does not reuse the filename approved for Skip");
         VerifyFile(interrupted.Paths[2]);
         var thirdSha = Digest(interrupted.Paths[2]);

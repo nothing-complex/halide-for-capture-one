@@ -53,7 +53,7 @@ public static partial class StartupHook
                     System.Text.Encoding.UTF8.GetBytes(string.Join("\n", group.Select(field => field.Line))))));
             File.WriteAllText(Path.Combine(folder, phase + "-retry-model-fields.json"), JsonSerializer.Serialize(fields));
         }
-        var variant = (Guid)Field(panel, "displayedVariant")!;
+        var variant = (Guid)Prop(panel, "DisplayedVariant")!;
         if (phase == "first")
         {
             Check(!File.Exists(evidence) && !File.Exists(target), "the hard-interruption test is using a new private output");

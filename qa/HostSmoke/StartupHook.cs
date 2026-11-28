@@ -99,8 +99,8 @@ public static partial class StartupHook
                 return;
             }
             Call(panel, "SyncSelection");
-            Check(Field(panel, "displayedVariant") is Guid, "selected image bound to panel");
-            var variant = (Guid)Field(panel, "displayedVariant")!;
+            Check(Prop(panel, "DisplayedVariant") is Guid, "selected image bound to panel");
+            var variant = (Guid)Prop(panel, "DisplayedVariant")!;
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE") == "1")
             {
                 await TestViewerCacheAllowance(panel, spatial);
@@ -310,6 +310,11 @@ public static partial class StartupHook
             }
             var exposure = Field(panel, "exposure")!;
             var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_LOOK_SESSION") == "1")
+            {
+                await TestNativeLookSession(panel, spatial, window, store, variant, exposure, toggle);
+                return;
+            }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS") == "1")
             {
                 await TestNativeSupportDiagnostics(hookField, exportHook!, hosted, panel, window, spatial, store, variant, exposure, toggle);
@@ -389,8 +394,8 @@ public static partial class StartupHook
                     && diagnostic?.GetProperty("estimatedFullFrameGpuBytes").GetInt64() > 0,
                     "Vulkan budget and frame estimate available on the real host export worker");
 
-                var bitmap = (BitmapSource)spatial.GetType().GetMethod("DecodeExport",Flags)!.Invoke(null,new object[] {
-                    lastFrame!,pixels,1d,space,"srgb",PixelFormats.Rgb48,new System.Drawing.Rectangle(0,0,width,height),CancellationToken.None,96d })!;
+                var bitmap = (BitmapSource)spatial.GetType().GetMethod("DecodeExport",Flags)!.Invoke(null,new object?[] {
+                    lastFrame!,pixels,1d,space,"srgb",PixelFormats.Rgb48,new System.Drawing.Rectangle(0,0,width,height),CancellationToken.None,96d,null })!;
                 var output = Path.Combine(folder,"host-export.tif");
                 panelAssembly.GetType("SpektraExport")!.GetMethod("Save",Flags)!.Invoke(null,new object[] {
                     output,bitmap,CancellationToken.None,Prop(target!,"SourcePath")! });
@@ -1288,7 +1293,7 @@ public static partial class StartupHook
         {
             SelectWithoutHistory(other);
             var shown = value.GetValue(exposure);
-            Check(Equals(Field(panel, "displayedVariant"), uuid.GetValue(other)), "a different native variant is active for scoped Undo");
+            Check(Equals(Prop(panel, "DisplayedVariant"), uuid.GetValue(other)), "a different native variant is active for scoped Undo");
             Check(Equals(name.GetValue(undoManager), "Spektrafilm settings"), "captured film edit is next in native Undo");
             Undo(false);
             Check(Is(1.2) && Equals(shown, value.GetValue(exposure)), "Undo writes only the original variant while another remains selected");
@@ -1793,7 +1798,7 @@ public static partial class StartupHook
         var warning = (TextBlock)Field(panel, "saveError")!;
         using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            panel.GetType().GetField("displayedVariant", Flags)!.SetValue(panel, null);
+            Call(panel, "InvalidateLookSelection");
             Call(panel, "SyncSelection");
             Check(!toggle.IsEnabled && warning.Visibility == Visibility.Visible
                 && warning.Text.Contains("retry", StringComparison.OrdinalIgnoreCase),
@@ -2114,7 +2119,7 @@ public static partial class StartupHook
         {
             variantSelection.GetMethod("SelectAndSetAsPrimary")!.Invoke(selectedVariants, new[] { item, (object)false });
             Call(panel, "SyncSelection");
-            if (!Equals(Field(panel, "displayedVariant"), Id(item)))
+            if (!Equals(Prop(panel, "DisplayedVariant"), Id(item)))
                 throw new InvalidOperationException("Capture One did not activate the requested fixture variant.");
         }
         Select(disabledVariant);

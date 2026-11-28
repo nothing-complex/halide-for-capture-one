@@ -7,14 +7,39 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
     private Guid? variant;
     private VariantLook? current;
     private VariantLook? gestureStart;
+    private long? retryAt;
+
+    internal Guid? Variant => variant;
+    internal VariantLook? PreviousSavedLook { get; private set; }
+    internal bool AwaitingRead => retryAt is not null;
 
     internal bool IsDisabled(Guid selected) => variant == selected && current is { Enabled: false };
 
-    internal void Bind(Guid selected, VariantLook? loaded)
+    internal bool NeedsLoad(Guid selected, long now) => variant != selected || retryAt is { } retry && now >= retry;
+
+    internal LookLoadOutcome Load(Guid selected, Func<long> clock)
     {
+        Clear();
         variant = selected;
+        var outcome = store.ReadOutcome(selected);
+        if (outcome.State == LookLoadState.TransientIo)
+            retryAt = clock() + 1000;
+        if (outcome.ReadOnly)
+            PreviousSavedLook = outcome.Look;
+        return outcome;
+    }
+
+    internal void AcceptLoaded(Guid selected, VariantLook? loaded)
+    {
+        RequireSelection(selected);
         current = loaded;
-        gestureStart = null;
+    }
+
+    internal void ProtectUnreadable(Guid selected, Exception error)
+    {
+        RequireSelection(selected);
+        current = PreviousSavedLook = null;
+        store.ProtectUnreadable(selected, error);
     }
 
     internal void Clear()
@@ -22,12 +47,15 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
         variant = null;
         current = null;
         gestureStart = null;
+        PreviousSavedLook = null;
+        retryAt = null;
     }
 
     internal SavedLookEdit? Queue(Guid selected, VariantLook look, string name)
     {
-        if (variant != selected)
-            throw new InvalidOperationException("The controls no longer belong to the requested image.");
+        RequireSelection(selected);
+        if (AwaitingRead)
+            throw new InvalidOperationException("Wait for the saved look to finish loading.");
         var before = current;
         store.Queue(selected, look);
         current = look;
@@ -45,6 +73,31 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
         gestureStart = null;
         return selected is { } owner && variant == owner && current is { } end
             ? Changed(owner, start, end, "Spektrafilm slider") : null;
+    }
+
+    internal (LookSettings Film, SpatialPreview.Settings? Optics, bool? Enabled, GrainControls? Grain)? PlanPreset(
+        Guid selected, VariantLook observed, LookPreset preset, LookSections sections)
+    {
+        preset.Validate();
+        if (variant != selected || sections == LookSections.None || AwaitingRead || store.IsBlocked(selected))
+            return null;
+        return preset.SelectSections(observed, sections);
+    }
+
+    internal void Recover(Guid selected, VariantLook? previous, VariantLook? defaults)
+    {
+        RequireSelection(selected);
+        if (previous is not null)
+            store.RestorePrevious(selected, previous);
+        else
+            store.ResetBlocked(selected, defaults ?? throw new InvalidOperationException("Film stocks are not ready."));
+        Clear();
+    }
+
+    private void RequireSelection(Guid selected)
+    {
+        if (variant != selected)
+            throw new InvalidOperationException("The controls no longer belong to the requested image.");
     }
 
     private static SavedLookEdit? Changed(Guid selected, VariantLook? before, VariantLook after, string name) =>

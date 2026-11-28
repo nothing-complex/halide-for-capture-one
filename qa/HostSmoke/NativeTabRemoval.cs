@@ -35,7 +35,7 @@ public static partial class StartupHook
         var apply = contract.GetMethod("ApplyWorkspace")!;
         var original = active.GetValue(manager)!;
         var key = (string)Field(hosted, "workspaceKey")!;
-        var variant = (Guid)Field(panel, "displayedVariant")!;
+        var variant = (Guid)Prop(panel, "DisplayedVariant")!;
         var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
         var slider = Field(panel, "exposure")!;
         var value = slider.GetType().GetProperty("Value", Flags)!;
