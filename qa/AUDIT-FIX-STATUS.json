@@ -3366,9 +3366,11 @@
       "status": "partial",
       "implemented": [
         "In native one-, two- and four-image layouts, bind one film preview to the unique visible view of the selected document and variant. Recheck the live native viewed list and current document in every paint.",
-        "Each paint delegate captures its actual attachment. A callback retained by a retired painter cannot draw a newer attachment's bitmap. Ambiguous views and Before/After remain guarded.",
+        "Each paint delegate captures its actual attachment. A callback retained by a retired painter cannot draw a newer attachment's bitmap. Ambiguous views and unverified comparison modes remain guarded.",
         "Passed 22 actual layout assertions with selection changes inside multi-image layouts and one-to-four view transitions. WPF paint tree checks confirmed the selected film drawing and absence of recorded film bitmaps in the other views. The full licensed suite passed 202 first and 206 restart assertions.",
-        "A focused 26-assertion live fixture activated Capture One Before/After in its FullScreen comparison mode. The before view existed, WPF contained no film drawing, and returning to the regular Viewer repainted the identical cached film bitmap. The fixture restored the initial native preference."
+        "A focused 26-assertion live fixture activated Capture One Before/After in its FullScreen comparison mode. The before view existed, WPF contained no film drawing, and returning to the regular Viewer repainted the identical cached film bitmap. The fixture restored the initial native preference.",
+        "In the native Split View Slider, draw the live film only in the selected After viewer when the host realizes separate complementary clips for the same original and document. Keep native Before, including its composition corrections. Show source continues to mean the current Capture One development before the film effect. Use the existing whole-frame render in the split and restrict film pixel readouts to the native After clip.",
+        "Pass 30 licensed Capture One 16.4.6.2414 assertions on the copied four-RAW catalog. Inspect the actual WPF clips and paint tree at three split positions across DNG and NEF, measure film pixel readouts on each side, verify live exposure and selection updates, and restore the original comparison preferences. The donor catalog verifies. The Windows contracts pass 12,709 assertions with the unrelated symlink case skipped for lack of privilege."
       ],
       "evidence_paths": [
         "NativePanel/ViewerPreview.cs",
@@ -3376,13 +3378,16 @@
         ".test-results/host-viewer-layouts-selection-20261120",
         ".test-results/host-viewer-reattachment-regression-20261120",
         ".test-results/contracts-viewer-reattachment-20261120",
-        ".test-results/host-viewer-native-comparison-exact-20261120/host-smoke.log"
+        ".test-results/host-viewer-native-comparison-exact-20261120/host-smoke.log",
+        ".test-results/host-native-split-film-20261128/viewer-split-comparison.json",
+        ".test-results/host-native-split-rebind-final-20261128/viewer-split-comparison.json",
+        ".test-results/host-native-split-rebind-final-20261128/host-smoke.log",
+        ".test-results/split-compare-viewer-contracts-20261128.log"
       ],
       "remaining_work": [
         "Expand beyond the sole selected attachment only after a shared memory/GPU budget and per-view identity registry are verified.",
-        "Test virtualization, replacement, OS fullscreen, split comparison and secondary display on the native host. Confirm layout change event ownership.",
-        "Define Before/After semantics explicitly: native pre-adjustments, Capture One-developed source before film, or original raw baseline are distinct.",
-        "Implement comparison and multi-view as separate capability-gated increments; preserve safe suspension until each mode is tested."
+        "Verify virtualization and replacement under Viewer layout churn, layout resize, OS fullscreen, secondary display, mixed DPI and tool-tab switching. Confirm layout change event ownership.",
+        "Keep unverified comparison modes suspended. Test additional split layouts and simultaneous film-bearing views against original alignment and resource-budget requirements."
       ],
       "original_acceptance_tests": [
         "Two/four view layouts, same variant in before/after halves, view virtualization and replacement, main/secondary display.",

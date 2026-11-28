@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,6 +29,10 @@ public static partial class StartupHook
         var wasOnlyPrimary = (bool)onlyPrimary.GetValue(settings)!;
         var comparison = app.GetType("P1.C1.Program", true)!.GetProperty("VariantViewToggleManager", Flags)!.GetValue(null)!;
         var wasComparisonEnabled = (bool)Prop(comparison, "IsEnabled")!;
+        var selectedMode = comparison.GetType().GetProperty("SelectedMode", Flags)!;
+        var originalMode = selectedMode.GetValue(comparison);
+        var splitter = comparison.GetType().GetProperty("SplitterRelativePosition", Flags)!;
+        var originalSplitter = splitter.GetValue(comparison);
         var viewer = Field(spatial, "viewer")!;
         var allFilmFrames = new HashSet<BitmapSource>(ReferenceEqualityComparer.Instance);
         var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
@@ -70,6 +75,107 @@ public static partial class StartupHook
             throw new InvalidOperationException($"Native Viewer did not settle for {count} images and primary slot {primary + 1}: {lastSeen}");
         }
 
+        async Task TestSplitComparison()
+        {
+            var initial = (BitmapSource)Field(spatial, "viewerFrame")!;
+            var exposure = Field(panel, "exposure")!;
+            var edit = exposure.GetType().GetProperty("Value", Flags)!;
+            var oldExposure = (double)edit.GetValue(exposure)!;
+            var readings = new List<object>();
+            try
+            {
+                selectedMode.SetValue(comparison, Enum.Parse(selectedMode.PropertyType, "Split"));
+                Call(comparison, "ToggleOn");
+                var edge = await CheckSplit(.25, selected, unchanged: initial, differentFrom: null, minimumEdge: null);
+                edit.SetValue(exposure, oldExposure >= 1 ? oldExposure - .25 : oldExposure + .25);
+                await CheckSplit(.75, selected, unchanged: null, differentFrom: initial, minimumEdge: edge);
+                var edited = (BitmapSource)Field(spatial, "viewerFrame")!;
+                edit.SetValue(exposure, oldExposure);
+                selection.Select(candidates[1], candidates[1]);
+                if (Prop(comparison, "IsEnabled") is false) Call(comparison, "ToggleOn");
+                await CheckSplit(.5, candidates[1], unchanged: null, differentFrom: edited, minimumEdge: null);
+            }
+            finally
+            {
+                if (Equals(Prop(panel, "DisplayedVariant"), selected)) edit.SetValue(exposure, oldExposure);
+                Call(comparison, "ToggleOff");
+                File.WriteAllText(Path.Combine(folder, "viewer-split-comparison.json"), JsonSerializer.Serialize(readings,
+                    new JsonSerializerOptions { WriteIndented = true }));
+            }
+
+            async Task<double> CheckSplit(double position, Guid expected, BitmapSource? unchanged,
+                BitmapSource? differentFrom, double? minimumEdge)
+            {
+                splitter.SetValue(comparison, Convert.ChangeType(position, splitter.PropertyType));
+                var started = Stopwatch.GetTimestamp();
+                object? lastReading = null;
+                do
+                {
+                    if (Field(viewer, "attachment") is { } current
+                        && Prop(current, "Item") is FrameworkElement item
+                        && Prop(Prop(item, "BeforeAfterLabelsViewModel")!, "HasBeforeView") is true
+                        && Field(item, "CompareView") is FrameworkElement { IsVisible: true, Clip: RectangleGeometry leftClip } before
+                        && Prop(current, "View") is FrameworkElement { IsVisible: true, Clip: RectangleGeometry rightClip } after)
+                    {
+                        var left = before.TransformToAncestor(item).TransformBounds(leftClip.Bounds);
+                        var right = after.TransformToAncestor(item).TransformBounds(rightClip.Bounds);
+                        var beforeVariant = Prop(before, "Variant")!;
+                        var afterVariant = Prop(after, "Variant")!;
+                        var afterId = selection.Identity(afterVariant);
+                        var beforeImage = Prop(Prop(beforeVariant, "CoreImage")!, "UUID");
+                        var afterImage = Prop(Prop(afterVariant, "CoreImage")!, "UUID");
+                        var bitmap = Field(spatial, "viewerFrame") as BitmapSource;
+                        if (bitmap is not null) allFilmFrames.Add(bitmap);
+                        var filmOnBefore = ImageLayers(before).OfType<BitmapSource>().Any(allFilmFrames.Contains);
+                        var afterLayers = ImageLayers(after).OfType<BitmapSource>().Where(allFilmFrames.Contains).ToArray();
+                        var filmOnAfter = afterLayers is [var visible] && ReferenceEquals(visible, bitmap);
+                        var expectedFrame = unchanged is not null
+                            ? ReferenceEquals(bitmap, unchanged) : !ReferenceEquals(bitmap, differentFrom);
+                        var hasSplitFrame = left.Width > 24 && right.Width > 24 && Math.Abs(left.Right - right.Left) <= 1
+                            && (!minimumEdge.HasValue || right.Left > minimumEdge.Value)
+                            && afterId == expected && beforeImage is Guid && Equals(beforeImage, afterImage)
+                            && !filmOnBefore && filmOnAfter && expectedFrame
+                            && Field(spatial, "frameCurrent") is true && Prop(viewer, "HasPainted") is true;
+                        bool? beforeReadout = null;
+                        bool? afterReadout = null;
+                        if (hasSplitFrame && Prop(current, "Painter") is FrameworkElement painter)
+                        {
+                            var y = (right.Top + right.Bottom) / 2;
+                            object? ReadAt(double x) => Call(viewer, "ReadPixel", item.TranslatePoint(new Point(x, y), painter));
+                            beforeReadout = ReadAt(right.Left - 12) is not null;
+                            afterReadout = ReadAt(right.Left + 12) is { } pixel && ReferenceEquals(Prop(pixel, "Frame"), bitmap);
+                        }
+                        var painted = hasSplitFrame && beforeReadout is false && afterReadout is true;
+                        lastReading = new
+                        {
+                            position, expected, expectedFrame, painted, filmOnBefore, filmOnAfter, beforeReadout, afterReadout,
+                            mode = Prop(item, "CompareMode")?.ToString(),
+                            beforeId = selection.Identity(beforeVariant), afterId, left = Bounds(left), right = Bounds(right),
+                            sameDocument = ReferenceEquals(Prop(before, "Document"), Prop(after, "Document")),
+                            beforeImage, afterImage,
+                            unavailable = Prop(viewer, "UnavailableReason"),
+                        };
+                        if (painted)
+                        {
+                            readings.Add(lastReading);
+                            Check(true, position switch
+                            {
+                                .25 => "native split paints and reads the cached film frame only on the selected After side",
+                                .75 => "dragging the native split and editing film exposure updates only the live After side",
+                                _ => "native split rebinds to a second RAW with no retained film from the first selection",
+                            });
+                            return right.Left;
+                        }
+                    }
+                    await Task.Delay(100);
+                } while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20));
+                readings.Add(lastReading ?? new { position, unavailable = Prop(viewer, "UnavailableReason") });
+                throw new InvalidOperationException($"Native split did not settle for variant {expected} at {position:P0}.");
+            }
+
+            static object Bounds(Rect rect) => new { rect.Left, rect.Top, rect.Right, rect.Bottom };
+        }
+
         async Task TestNativeComparison()
         {
             var previous = Field(spatial, "viewerFrame") as BitmapSource;
@@ -80,6 +186,7 @@ public static partial class StartupHook
                 new[] { modelType.FullName! }.Concat(modelType.GetMembers(Flags)
                     .Where(member => System.Text.RegularExpressions.Regex.IsMatch(member.Name, "scale|zoom|pan|translat", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                     .Select(member => member.ToString()!)));
+            selectedMode.SetValue(comparison, Enum.Parse(selectedMode.PropertyType, "FullScreen"));
             Call(comparison, "ToggleOn");
             var started = Stopwatch.GetTimestamp();
             do
@@ -115,9 +222,12 @@ public static partial class StartupHook
             await RenderLayout(4, 3);
             await RenderLayout(1, 0);
             await TestNativeComparison();
+            await TestSplitComparison();
         }
         finally
         {
+            selectedMode.SetValue(comparison, originalMode);
+            splitter.SetValue(comparison, originalSplitter);
             if (Prop(comparison, "IsEnabled") is bool enabled && enabled != wasComparisonEnabled)
                 Call(comparison, wasComparisonEnabled ? "ToggleOn" : "ToggleOff");
             selection.Select(candidates[0], candidates[0]);
@@ -125,6 +235,8 @@ public static partial class StartupHook
             onlyPrimary.SetValue(settings, wasOnlyPrimary);
         }
         Check(Equals(Prop(comparison, "IsEnabled"), wasComparisonEnabled), "disposable layout fixture restored the native Before/After setting");
+        Check(Equals(selectedMode.GetValue(comparison), originalMode) && Equals(splitter.GetValue(comparison), originalSplitter),
+            "disposable layout fixture restored the native comparison mode and split position");
         Check(Equals(onlyPrimary.GetValue(settings), wasOnlyPrimary), "disposable Viewer fixture restores the native primary-only preference");
         File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native Viewer layout assertions");
     }

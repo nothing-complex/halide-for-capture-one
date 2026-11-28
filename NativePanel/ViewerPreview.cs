@@ -25,6 +25,9 @@ internal sealed class ViewerPreview : IDisposable
     private const string InactiveDocument = "Activate the selected catalog to resume the Spektrafilm preview.";
     private const string WaitingForGeometry = "Waiting for a visible image in the main Viewer.";
     private const string RecipeProofing = "Turn off Capture One Recipe Proofing to show the Spektrafilm Viewer.";
+    private const string BeforeAfterUnavailable = "Switch to the Split View Slider or exit Before/After to see the live preview.";
+    private static readonly FieldInfo? ComparisonView = typeof(CompareCapableVariantGridItem).GetField("CompareView", Instance);
+    private static readonly PropertyInfo? ComparisonMode = typeof(CompareCapableVariantGridItem).GetProperty("CompareMode", Instance);
     private readonly object window;
     private readonly byte[] sampleBytes = new byte[4];
     private Attachment? attachment;
@@ -51,6 +54,7 @@ internal sealed class ViewerPreview : IDisposable
     {
         bounds = default;
         return attachment is { } current && current.VariantId == variant && Availability(current) is null
+            && current.Item.BeforeAfterLabelsViewModel is { HasBeforeView: false }
             && TryReadGeometry(current, width, height, out var geometry)
             && geometry.TryGetDragRegion(width, height, dragEdge, out bounds);
     }
@@ -58,6 +62,7 @@ internal sealed class ViewerPreview : IDisposable
     internal bool ShowRegion(Guid variant, BitmapSource bitmap, SourceRectangle bounds, int width, int height, ViewerFrameTiming? timing)
     {
         if (attachment is not { } current || current.VariantId != variant || Availability(current) is not null
+            || current.Item.BeforeAfterLabelsViewModel is not { HasBeforeView: false }
             || bitmap.PixelWidth != bounds.Width || bitmap.PixelHeight != bounds.Height
             || !TryReadGeometry(current, width, height, out var geometry) || !geometry.CanPaintRegion(width, height, bounds))
             return false;
@@ -96,7 +101,7 @@ internal sealed class ViewerPreview : IDisposable
             if (manager?.ActiveDocument() is not { } document || !ApprovedCatalog.IsApproved(manager.ActivePath(), document.Path)
                 || !IsSelected(document, variant) || ReadGrid() is not { IsVisible: true } grid
                 || FindVisibleItems(grid, document, variant) is not [{ Item: var item, View: var view }]
-                || item.BeforeAfterLabelsViewModel is not { HasBeforeView: false }
+                || !CanPaintAfterView(item, view)
                 || !view.IsEnabled || view.IsMovie || view.BlackWhiteMode
                 || view.WpfViewer is not { InSlideShowMode: false }
                 || view.ViewerModel is not { IsDrawable: true, ViewMode: ViewMode.Default or ViewMode.Canvas } model)
@@ -305,6 +310,9 @@ internal sealed class ViewerPreview : IDisposable
             || current.Bitmap.Format != PixelFormats.Bgra32 || Availability(current) is not null)
             return null;
         var dpi = VisualTreeHelper.GetDpi(current.Painter);
+        if (current.Item.BeforeAfterLabelsViewModel is { HasBeforeView: true }
+            && current.View.Clip?.FillContains(current.Painter.TranslatePoint(position, current.View)) != true)
+            return null;
         var physical = new Point(position.X * dpi.DpiScaleX, position.Y * dpi.DpiScaleY);
         var image = current.Bitmap;
         if (!geometry.TryMapPixel(physical, image.PixelWidth, image.PixelHeight, out var pixel))
@@ -354,7 +362,8 @@ internal sealed class ViewerPreview : IDisposable
             BitmapSource? paintedRegion = null;
             try
             {
-                if (region is { } patch && TryReadGeometry(current, patch.Width, patch.Height, out var regionGeometry)
+                if (current.Item.BeforeAfterLabelsViewModel is { HasBeforeView: false } && region is { } patch
+                    && TryReadGeometry(current, patch.Width, patch.Height, out var regionGeometry)
                     && regionGeometry.CanPaintRegion(patch.Width, patch.Height, patch.Bounds))
                 {
                     var bounds = patch.Bounds;
@@ -441,8 +450,8 @@ internal sealed class ViewerPreview : IDisposable
             return "Capture One’s exposure warning is showing the source image. Turn it off to see the film preview.";
         if ((int)view.ShowLocalAdjustmentsMask != 0)
             return "Capture One’s layer mask is showing the source image. Hide the mask to see the film preview.";
-        if (current.Item.BeforeAfterLabelsViewModel is not { HasBeforeView: false })
-            return "Exit Before/After comparison to resume live preview.";
+        if (!CanPaintAfterView(current.Item, view))
+            return BeforeAfterUnavailable;
         if (!current.Grid.IsVisible || !view.IsVisible)
             return "Show the main Viewer to see the live preview.";
         if (!view.IsEnabled)
@@ -470,6 +479,26 @@ internal sealed class ViewerPreview : IDisposable
             return "Waiting for the selected image to become drawable.";
         return model.ViewMode is ViewMode.Default or ViewMode.Canvas
             ? null : "Exit the Viewer’s current viewing mode to resume live preview.";
+    }
+
+    private static bool CanPaintAfterView(CompareCapableVariantGridItem item, VariantViewWpf view)
+    {
+        if (item.BeforeAfterLabelsViewModel is { HasBeforeView: false })
+            return true;
+        // The native split clips the two sibling viewers in WPF. Attach to
+        // the selected After viewer only after both independent clips exist.
+        if (item.BeforeAfterLabelsViewModel is not { HasBeforeView: true }
+            || ComparisonMode?.GetValue(item)?.ToString() != "Split"
+            || ComparisonView?.GetValue(item) is not VariantViewWpf { IsVisible: true, Clip: RectangleGeometry beforeClip } before
+            || view.Clip is not RectangleGeometry afterClip || ReferenceEquals(before.WpfViewer, view.WpfViewer)
+            || !ReferenceEquals(before.Document, view.Document)
+            || view.Variant?.CoreImage is not { } image || before.Variant?.CoreImage?.UUID != image.UUID
+            || !item.IsAncestorOf(view) || !item.IsAncestorOf(before))
+            return false;
+        var left = before.TransformToAncestor(item).TransformBounds(beforeClip.Bounds);
+        var right = view.TransformToAncestor(item).TransformBounds(afterClip.Bounds);
+        return !left.IsEmpty && !right.IsEmpty && left.Width > 0 && right.Width > 0
+            && left.Height > 0 && right.Height > 0 && left.Right <= right.Left + 1e-6;
     }
 
     private static List<(CompareCapableVariantGridItem Item, VariantViewWpf View)> FindVisibleItems(
