@@ -2968,7 +2968,10 @@
         "Cache the tiled halation highlight peak for one immutable accepted source. Source replacement, effective film exposure, input encoding, film stock and spectral prerequisites invalidate it. Compute the current boost curve on every request. This reuses a single scalar while export preserves its existing device-source upload policy.",
         "Pass the full standalone Vulkan suite on a physical RTX 3090. The 48 targeted multi-tile Viewer/export frame comparisons and 70 benchmark SHA-256 pairs match forced recomputation exactly. Tile counts, upload sizes and peak scratch match in the paired 6 MP and 24 MP measurements. The cached preparation stage drops from 2.14–2.41 ms at 6 MP and 7.70–7.96 ms at 24 MP to under 0.01 ms. The isolated 6 MP worker medians improve by roughly 2 ms, while 24 MP Viewer wall timing is mixed.",
         "Retain the grained negative in existing full-frame scratch and key reuse on the matched negative plus the exact grain shader inputs. Preview skips one pass, Production and Synthesis skip ten. Source and grain edits, static film resources, backing buffer changes and tiled processing invalidate reuse. The physical Vulkan suite adds 71 exact recomputation comparisons with the same scratch allocations.",
-        "Across 62 paired benchmark replies, all hashes and scratch sizes match. With stacked optics on the RTX 3090, warm worker median/p95 falls from 22.91/23.22 ms to 16.09/16.39 ms at 2048 × 1365 and from 49.09/49.53 ms to 34.85/36.42 ms at 3000 × 2000. Capture One 16.4.6 passes 80 Viewer checks, including two cache hits from one DNG RGB16 source and an exact return to the original placed bitmap. Two native warm paints measured 61 and 127 ms without a paired native baseline."
+        "Across 62 paired benchmark replies, all hashes and scratch sizes match. With stacked optics on the RTX 3090, warm worker median/p95 falls from 22.91/23.22 ms to 16.09/16.39 ms at 2048 × 1365 and from 49.09/49.53 ms to 34.85/36.42 ms at 3000 × 2000. Capture One 16.4.6 passes 80 Viewer checks, including two cache hits from one DNG RGB16 source and an exact return to the original placed bitmap. Two native warm paints measured 61 and 127 ms without a paired native baseline.",
+        "Reuse the ordinary scanner scratch after print/scan, paper glare and MTF, guarded by the exact upstream negative, grain, print and scanner inputs, output colour space and device buffer. Retain the corresponding unsharp blur for the same radius. Sharpening amount and final output gamut changes reuse both, while radius recomputes only the blur. New sources, dimensions, film, input or output colour space, paper, print optics, MTF and glare invalidate the matching data. The physical Vulkan suite adds 82 byte-identical float, packed and tiled comparisons with unchanged scratch.",
+        "Verify 102 paired full-image SHA-256 replies with the same worker and scanner-only recomputation. At 2048 × 1365, median and p95 worker time move from 16.13/16.47 ms to 7.93/8.17 ms. At 3000 × 2000 they move from 34.95/36.36 ms to 16.86/17.14 ms. Warm full-frame sharpening amount requests reduce from 48 or 54 reported compute passes to one. Cached scratch is the same on every paired frame. The 6 MP median command-buffer time at the CPU fence falls from 19.75 to 1.76 ms.",
+        "The exact benchmark worker passes 84 licensed Capture One Viewer checks on launch and 84 after restart. The fixture changes real scanner amount, radius and MTF controls under a single RGB16 development and proves distinct reuse decisions. Returning to the original sharpening amount restores the actual painted bitmap byte-for-byte. The copied donor catalog retains its original hash. Both licensed native Export commands also pass the 89-check multi-recipe TIFF and PNG regression with applied film, 16-bit output, exact delivery profiles, an unchanged donor and nine verified recipe backups."
       ],
       "evidence_paths": [
         "upstream-ofx/src/SpektraVulkanRenderer.cpp",
@@ -2991,11 +2994,20 @@
         ".test-results/grain-density-checkpoint-20261128/gpu-smoke.log",
         ".test-results/grain-density-checkpoint-20261128/benchmark-comparison.json",
         ".test-results/host-grain-density-checkpoint-20261128/first.passed",
-        ".test-results/host-grain-density-checkpoint-20261128/native-grain-density.json"
+        ".test-results/host-grain-density-checkpoint-20261128/native-grain-density.json",
+        ".test-results/scanner-cache-20261128/vulkan-smoke-final.log",
+        ".test-results/scanner-cache-20261128/comparison.json",
+        ".test-results/host-scanner-cache-20261128/first.passed",
+        ".test-results/host-scanner-cache-20261128/restart.passed",
+        ".test-results/host-scanner-cache-20261128/native-scanner-cache.json",
+        ".test-results/host-native-export-scanner-regression-20261128/first.passed",
+        ".test-results/scanner-cache-20261128/vulkan-sync-diagnosis.log",
+        ".test-results/scanner-cache-20261128/validation/matrix.log"
       ],
       "remaining_work": [
-        "Map and measure further reuse after printing and within scanner processing. Negative and grained negative reuse remain full-frame. The tiled routes use the measured pre-development halation peak.",
-        "Run paired native print-slider timings on displayed frames with additional RAW sources. The installed 16.4.6 fixture measures actual paint and proves Production reuse on one DNG. Use GPU timestamps where supported for individual stage attribution."
+        "Measure whether a separate post-print frame can benefit glare and MTF edits within the same memory budget. The negative, grained negative and pre-sharpen checkpoints are currently full-frame. The tiled routes use the measured pre-development halation peak.",
+        "Run paired native print-slider timings on displayed frames with additional RAW sources. The installed 16.4.6 fixture measures actual paint and proves Production reuse on one DNG. Use GPU timestamps where supported for individual stage attribution.",
+        "Shelve the optional synchronization validation repeat until the test harness can isolate Vulkan layer diagnostics from the binary worker reply. The environment-based activation reported VALIDATION-SETTINGS into stdout and the separate layer settings and log configuration still yielded a diagnostic prefix in the reply stream. The ordinary physical Vulkan smoke and exact recomputation matrix pass."
       ],
       "original_acceptance_tests": [
         "Parameter mutation invalidation matrix",

@@ -400,7 +400,7 @@ public static partial class StartupHook
                 }
                 await Task.Delay(15);
             } while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(12));
-            throw new TimeoutException("The native Viewer did not paint the grain cache fixture edit.");
+            throw new TimeoutException("The native Viewer did not paint the renderer cache fixture edit.");
         }
 
         var step = previousExposure > 0 ? -.4 : .4;
@@ -435,12 +435,67 @@ public static partial class StartupHook
                 Warmer = new { changed.PaintMs, changed.Metrics },
                 Return = new { back.PaintMs, back.Metrics },
             }, new JsonSerializerOptions { WriteIndented = true }));
+            if (back.Metrics.TryGetProperty("scannerBaseCacheHit", out _))
+                await TestScannerReuse();
         }
         finally
         {
             grain.SelectedItem = previousGrain;
             strengthValue.SetValue(strength, previousStrength);
             exposureValue.SetValue(printExposure, previousExposure);
+        }
+
+        async Task TestScannerReuse()
+        {
+            var enabled = (CheckBox)((IDictionary)Field(spatial, "toggles")!)["scanner-enabled"]!;
+            var values = (IDictionary)Field(spatial, "values")!;
+            var ids = new[] { "scanner-mtf", "scanner-unsharp-radius", "scanner-unsharp-amount" };
+            var sliders = ids.Select(id => values[id]!).Select(control => (Control: control,
+                Property: control.GetType().GetProperty("Value", Flags)!, Previous: Prop(control, "Value"))).ToArray();
+            var previousEnabled = enabled.IsChecked;
+            void Set(int index, double value) => sliders[index].Property.SetValue(sliders[index].Control, value);
+            static bool Hit(JsonElement metrics, string key) => metrics.GetProperty(key).GetBoolean();
+            try
+            {
+                var initial = await Edit(() =>
+                {
+                    enabled.IsChecked = true;
+                    Set(0, 15d);
+                    Set(1, 60d);
+                    Set(2, .45d);
+                });
+                var source = Field(spatial, "source")!;
+                var worker = Field(spatial, "renderer")!;
+                var amount = await Edit(() => Set(2, 2.4d));
+                var returned = await Edit(() => Set(2, .45d));
+                var radius = await Edit(() => Set(1, 48d));
+                var mtf = await Edit(() => Set(0, 50d));
+                Check(Prop(source, "BitDepth") is 16 && ReferenceEquals(source, Field(spatial, "source"))
+                    && ReferenceEquals(worker, Field(spatial, "renderer")), "native scanner edits use one developed RGB16 source and worker");
+                Check(new[] { amount, returned }.All(frame => Hit(frame.Metrics, "scannerBaseCacheHit")
+                    && Hit(frame.Metrics, "scannerUnsharpCacheHit")), "native sharpening amount reuses the scanner base and sharpening blur");
+                Check(Hit(radius.Metrics, "scannerBaseCacheHit") && !Hit(radius.Metrics, "scannerUnsharpCacheHit")
+                    && !Hit(mtf.Metrics, "scannerBaseCacheHit"), "native sharpening radius rebuilds only the blur and an MTF edit invalidates the base");
+                var area = new Int32Rect(0, 0, initial.Bitmap.PixelWidth, initial.Bitmap.PixelHeight);
+                var original = RegionPixels(initial.Bitmap, area);
+                Check(!original.AsSpan().SequenceEqual(RegionPixels(amount.Bitmap, area))
+                    && original.AsSpan().SequenceEqual(RegionPixels(returned.Bitmap, area)),
+                    "the actual scanner edit changes the painted image and restores it pixel for pixel");
+                File.WriteAllText(Path.Combine(folder, "native-scanner-cache.json"), JsonSerializer.Serialize(new
+                {
+                    area.Width, area.Height, SourceBitDepth = 16,
+                    Initial = new { initial.PaintMs, initial.Metrics },
+                    Amount = new { amount.PaintMs, amount.Metrics },
+                    Return = new { returned.PaintMs, returned.Metrics },
+                    Radius = new { radius.PaintMs, radius.Metrics },
+                    Mtf = new { mtf.PaintMs, mtf.Metrics },
+                }, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            finally
+            {
+                foreach (var slider in sliders) slider.Property.SetValue(slider.Control, slider.Previous);
+                enabled.IsChecked = previousEnabled;
+            }
         }
     }
 

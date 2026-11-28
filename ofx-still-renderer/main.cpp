@@ -964,6 +964,8 @@ void writeMetrics(const Renderer *renderer, uint64_t renderSequence, const Input
          << ",\"meteringCacheHit\":" << (d.meteringCacheHit ? "true" : "false")
          << ",\"negativeDensityCacheHit\":" << (d.negativeDensityCacheHit ? "true" : "false")
          << ",\"grainDensityCacheHit\":" << (d.grainDensityCacheHit ? "true" : "false")
+         << ",\"scannerBaseCacheHit\":" << (d.scannerBaseCacheHit ? "true" : "false")
+         << ",\"scannerUnsharpCacheHit\":" << (d.scannerUnsharpCacheHit ? "true" : "false")
          << ",\"tiledHalationBoostMs\":" << d.tiledHalationBoostMs
          << ",\"tiledHalationPeakCacheHit\":" << (d.tiledHalationPeakCacheHit ? "true" : "false")
          << ",\"commandEncodingMs\":" << d.commandEncodingMs

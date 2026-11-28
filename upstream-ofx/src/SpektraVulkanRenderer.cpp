@@ -1410,6 +1410,32 @@ struct GrainDensityKey {
   }
 };
 
+constexpr uint32_t kOutputGamutFlags =
+  kColorAdaptationOutputLightnessCompression | kColorAdaptationOutputChromaCompression;
+constexpr size_t kScannerUnsharpSigmaFrameIndex = 41u;
+constexpr size_t kScannerUnsharpAmountFrameIndex = 42u;
+
+// Scanner finalization reads the result of printing, glare, and scanner MTF.
+// Its source and (optional) unsharp blur survive in the ordinary A/B scratch.
+struct ScannerBaseKey {
+  VkBuffer buffer = VK_NULL_HANDLE;
+  std::array<float, kCoreFrameFloatCount> floats{};
+  std::array<uint32_t, kCoreFrameIntCount> ints{};
+  VulkanDiffusionInfo printDiffusion{};
+  std::vector<VulkanDiffusionComponent> printDiffusionComponents;
+  uint32_t paths = 0;
+
+  bool matches(const ScannerBaseKey &other) const {
+    return buffer != VK_NULL_HANDLE && buffer == other.buffer && paths == other.paths && ints == other.ints &&
+      std::memcmp(floats.data(), other.floats.data(), sizeof(floats)) == 0 &&
+      std::memcmp(&printDiffusion, &other.printDiffusion, sizeof(printDiffusion)) == 0 &&
+      printDiffusionComponents.size() == other.printDiffusionComponents.size() &&
+      (printDiffusionComponents.empty() ||
+       std::memcmp(printDiffusionComponents.data(), other.printDiffusionComponents.data(),
+                   printDiffusionComponents.size() * sizeof(VulkanDiffusionComponent)) == 0);
+  }
+};
+
 // The tiled boost reduction measures the peak of the exposed film RGB before
 // optics and development. The boost curve itself is rebuilt from current controls.
 struct TiledHalationPeak {
@@ -2880,6 +2906,8 @@ struct VulkanRenderer::Impl {
     ScratchBuffer filmDensity;
     NegativeDensityKey negativeDensity;
     GrainDensityKey grainDensity;
+    ScannerBaseKey scannerBase;
+    float scannerUnsharpSigma = 0.0f;
     TiledHalationPeak halationPeak;
     ScratchBuffer destination;
     ScratchBuffer destinationConverted;
@@ -4228,6 +4256,8 @@ bool VulkanRenderer::Impl::prepareStaticFilmResources(
   }
   coreFrame.negativeDensity.sourceRevision = 0;
   coreFrame.grainDensity = {};
+  coreFrame.scannerBase = {};
+  coreFrame.scannerUnsharpSigma = 0.0f;
 
   const ProfileCurveSet *curves = filmProfileCurves(params.film);
   if (!curves) {
@@ -4697,6 +4727,8 @@ void VulkanRenderer::Impl::destroyCoreFrameResources() {
   coreFrame.alternateSourceRevision = 0;
   coreFrame.negativeDensity = {};
   coreFrame.grainDensity = {};
+  coreFrame.scannerBase = {};
+  coreFrame.scannerUnsharpSigma = 0.0f;
   coreFrame.halationPeak = {};
   if (coreFrame.fence != VK_NULL_HANDLE) {
     vkDestroyFence(device, coreFrame.fence, nullptr);
@@ -5263,12 +5295,12 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   const uint32_t dirExtraPassCount = dirPath
     ? 2u + (dirBlurPath ? 2u : 0u) + (dirTailPath ? 7u : 0u)
     : 0u;
+  const uint32_t scannerBasePassCount = (printGlarePath ? 2u + (printGlareBlurPath ? 2u : 0u) : 0u) +
+    (scannerBlurPath ? 2u : 0u);
+  const uint32_t printScanPassCount = printScanPassEnabled
+    ? 1u + (printDiffusionPath ? printDiffusionExtraPassCount : 1u) : 0u;
   const uint32_t scannerPostExtraPassCount = scannerPostPath
-    ? (printGlarePath ? 2u + (printGlareBlurPath ? 2u : 0u) : 0u) +
-      (scannerBlurPath ? 2u : 0u) +
-      (scannerUnsharpPath ? 2u : 0u) +
-      1u
-    : 0u;
+    ? scannerBasePassCount + (scannerUnsharpPath ? 2u : 0u) + 1u : 0u;
   const uint32_t grainExtraPassCount =
     previewGrainPath ? 1u : ((productionGrainPath || grainSynthesisPath) ? 10u : 0u);
   const uint32_t cameraDiffusionRadius = cameraDiffusionPath ? kVulkanSpatialEffectRadiusPx : 0u;
@@ -5314,7 +5346,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     halationExtraPassCount +
     dirExtraPassCount +
     grainExtraPassCount +
-    (printScanPassEnabled ? 1u + (printDiffusionPath ? printDiffusionExtraPassCount : 1u) : 0u) +
+    printScanPassCount +
     scannerPostExtraPassCount;
   diagnostics.privateScratchEnabled = false;
   diagnostics.halationPath = halationPassEnabled;
@@ -5375,6 +5407,12 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   const size_t opticsScratchCount = (halationPassEnabled || printGlarePath) ? 5u
     : (dirPath || scannerPostPath) ? 3u : 0u;
   for (size_t slot = 0; slot < opticsScratchCount; ++slot) {
+    const ScratchBuffer &scratch = coreFrame.opticalScratch[slot];
+    if (scratch.capacity < pixelStorageByteCount ||
+        (scratch.memoryFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == 0u) {
+      coreFrame.scannerBase = {};
+      coreFrame.scannerUnsharpSigma = 0.0f;
+    }
     if (!ensurePrivateScratchBuffer(coreFrame.opticalScratch[slot], pixelStorageByteCount, "core optical work buffer")) {
       return false;
     }
@@ -5514,12 +5552,19 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     envFlagEnabledOrDefault("SPEKTRAFILM_VULKAN_NEGATIVE_DENSITY_CACHE", true);
   const bool canReuseGrainDensity = canReuseNegativeDensity && grainPath &&
     envFlagEnabledOrDefault("SPEKTRAFILM_VULKAN_GRAIN_DENSITY_CACHE", true);
+  const bool canReuseScannerBase = canReuseNegativeDensity && scannerPostPath &&
+    (!grainPath || canReuseGrainDensity) &&
+    envFlagEnabledOrDefault("SPEKTRAFILM_VULKAN_SCANNER_CACHE", true);
   NegativeDensityKey negativeDensity{};
   GrainDensityKey grainDensity{};
+  ScannerBaseKey scannerBase{};
+  float scannerUnsharpSigma = 0.0f;
   if (canReuseNegativeDensity) {
     negativeDensity.sourceRevision = sourceRevision;
     negativeDensity.constants = pushConstants;
-    negativeDensity.constants._pad1 = colorAdaptationFlags(params);
+    // The negative shaders use input compression and curve smoothing. Output
+    // gamut compression belongs to finalization, after scanner processing.
+    negativeDensity.constants._pad1 = colorAdaptationFlags(params) & ~kOutputGamutFlags;
     negativeDensity.diffusion = cameraDiffusionInfo;
     negativeDensity.diffusionComponents = cameraDiffusionComponents;
     negativeDensity.halationFlags = (halationScatterEnabled ? 1u : 0u) |
@@ -5587,8 +5632,9 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     frameFloats[38] = bounceSigmas[1];
     frameFloats[39] = bounceSigmas[2];
     frameFloats[40] = scannerSigmaUmFromMtf50(params.scannerMtf50LpMm) / std::max(filmPixelSizeUm, 1.0e-6f);
-    frameFloats[41] = std::max(params.scannerUnsharpRadiusUm, 0.0f) / std::max(filmPixelSizeUm, 1.0e-6f);
-    frameFloats[42] = params.scannerUnsharpAmount;
+    frameFloats[kScannerUnsharpSigmaFrameIndex] = std::max(params.scannerUnsharpRadiusUm, 0.0f) /
+      std::max(filmPixelSizeUm, 1.0e-6f);
+    frameFloats[kScannerUnsharpAmountFrameIndex] = params.scannerUnsharpAmount;
     frameFloats[43] = params.glarePercent;
     frameFloats[44] = params.glareRoughness;
     frameFloats[45] = params.glareBlur;
@@ -5702,6 +5748,23 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       std::copy_n(frameInts.data() + 22, grainDensity.synthesisAndBlur.size(), grainDensity.synthesisAndBlur.begin());
     }
 
+    if (canReuseScannerBase) {
+      scannerBase.buffer = coreFrame.opticalScratch[printGlarePath && !scannerBlurPath ? 1u : 0u].buffer;
+      scannerBase.floats = frameFloats;
+      scannerBase.ints = frameInts;
+      // The deferred print output retains the colour space but has not
+      // undergone output gamut mapping or scanner sharpening.
+      scannerBase.floats[kScannerUnsharpSigmaFrameIndex] = 0.0f;
+      scannerBase.floats[kScannerUnsharpAmountFrameIndex] = 0.0f;
+      scannerBase.ints[27] &= ~kOutputGamutFlags;
+      scannerBase.paths = (grainPath ? 1u : 0u) | (printDiffusionPath ? 2u : 0u) |
+        (printGlarePath ? 4u : 0u) | (printGlareBlurPath ? 8u : 0u) | (scannerBlurPath ? 16u : 0u) |
+        (diffusionDownsamplePath ? 32u : 0u);
+      scannerBase.printDiffusion = printDiffusionInfo;
+      scannerBase.printDiffusionComponents = printDiffusionComponents;
+      scannerUnsharpSigma = frameFloats[kScannerUnsharpSigmaFrameIndex];
+    }
+
     if (!coreFrame.frameFloats.mapped || !coreFrame.frameInts.mapped) {
       lastError = "Vulkan frame parameter buffers are not mapped.";
       return false;
@@ -5716,8 +5779,26 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
 
   const bool reuseNegativeDensity = negativeDensity.matches(coreFrame.negativeDensity);
   const bool reuseGrainDensity = reuseNegativeDensity && grainDensity.matches(coreFrame.grainDensity);
+  const bool reuseScannerBase = reuseNegativeDensity && (!grainPath || reuseGrainDensity) &&
+    scannerBase.matches(coreFrame.scannerBase);
+  const bool reuseScannerUnsharp = reuseScannerBase && scannerUnsharpPath &&
+    scannerUnsharpSigma == coreFrame.scannerUnsharpSigma;
   diagnostics.negativeDensityCacheHit = reuseNegativeDensity;
   diagnostics.grainDensityCacheHit = reuseGrainDensity;
+  diagnostics.scannerBaseCacheHit = reuseScannerBase;
+  diagnostics.scannerUnsharpCacheHit = reuseScannerUnsharp;
+  if (reuseScannerBase) {
+    diagnostics.passCount -= printScanPassCount + scannerBasePassCount;
+  } else {
+    // Camera, DIR, print, or scanner work can overwrite either scratch slot.
+    coreFrame.scannerBase = {};
+    coreFrame.scannerUnsharpSigma = 0.0f;
+  }
+  if (reuseScannerUnsharp) {
+    diagnostics.passCount -= 2u;
+  } else if (scannerUnsharpPath) {
+    coreFrame.scannerUnsharpSigma = 0.0f;
+  }
   if (reuseGrainDensity) {
     diagnostics.passCount -= grainExtraPassCount;
   } else {
@@ -5740,7 +5821,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
        ))) {
     return false;
   }
-  if (printDiffusionPath &&
+  if (printDiffusionPath && !reuseScannerBase &&
       (!uploadScratchBuffer(coreFrame.printDiffusionInfo, &printDiffusionInfo, sizeof(printDiffusionInfo), "print diffusion info") ||
        !uploadScratchBuffer(
          coreFrame.printDiffusionComponents,
@@ -6857,7 +6938,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     }
   }
 
-  if (printScanPassEnabled) {
+  if (printScanPassEnabled && !reuseScannerBase) {
     // Finish all camera reads before print diffusion reuses the diffused raw.
     insertComputeBarrier();
 
@@ -6913,7 +6994,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
 
   if (scannerPostPath) {
     insertComputeBarrier();
-    if (printGlarePath) {
+    if (printGlarePath && !reuseScannerBase) {
       dispatchScannerPost(coreFrame.scannerPostDescriptorSets[0], kScannerPostOpPrintGlareGenerate);
       if (printGlareBlurPath) {
         dispatchScannerPost(coreFrame.scannerPostDescriptorSets[1], kScannerPostOpPrintGlareBlurX);
@@ -6921,11 +7002,11 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       }
       dispatchScannerPost(coreFrame.scannerPostDescriptorSets[3], kScannerPostOpPrintGlareApply);
     }
-    if (scannerBlurPath) {
+    if (scannerBlurPath && !reuseScannerBase) {
       dispatchScannerPost(coreFrame.scannerPostDescriptorSets[4], kScannerPostOpScannerBlurX);
       dispatchScannerPost(coreFrame.scannerPostDescriptorSets[5], kScannerPostOpScannerBlurY);
     }
-    if (scannerUnsharpPath) {
+    if (scannerUnsharpPath && !reuseScannerUnsharp) {
       dispatchScannerPost(coreFrame.scannerPostDescriptorSets[6], kScannerPostOpUnsharpBlurX);
       dispatchScannerPost(coreFrame.scannerPostDescriptorSets[7], kScannerPostOpUnsharpBlurY);
     }
@@ -7126,6 +7207,14 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   if (canReuseGrainDensity && !reuseGrainDensity) {
     coreFrame.grainDensity = grainDensity;
   }
+  if (canReuseScannerBase) {
+    if (!reuseScannerBase) {
+      coreFrame.scannerBase = std::move(scannerBase);
+    }
+    if (scannerUnsharpPath) {
+      coreFrame.scannerUnsharpSigma = scannerUnsharpSigma;
+    }
+  }
 
   RendererPassDiagnostics exposurePass{};
   exposurePass.name = preExposureRawPath ? "spektrafilm_raw_exposure" : "spektrafilm_film_exposure";
@@ -7313,7 +7402,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     addComputePass("spektrafilm_grain_synthesis_copy_density");
   }
 
-  if (printScanPassEnabled) {
+  if (printScanPassEnabled && !reuseScannerBase) {
     if (printDiffusionPath) {
       addComputePass(finalProcessNegative ? "spektrafilm_print_raw_from_negative_light" : "spektrafilm_print_raw_from_film_density");
       addDiffusionPasses("spektrafilm_print", printDiffusionComponents);
@@ -7324,7 +7413,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   }
 
   if (scannerPostPath) {
-    if (printGlarePath) {
+    if (printGlarePath && !reuseScannerBase) {
       addComputePass("spektrafilm_print_glare_generate");
       if (printGlareBlurPath) {
         addComputePass("spektrafilm_print_glare_blur_x");
@@ -7332,11 +7421,11 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       }
       addComputePass("spektrafilm_print_glare_apply");
     }
-    if (scannerBlurPath) {
+    if (scannerBlurPath && !reuseScannerBase) {
       addComputePass("spektrafilm_scanner_blur_x");
       addComputePass("spektrafilm_scanner_blur_y");
     }
-    if (scannerUnsharpPath) {
+    if (scannerUnsharpPath && !reuseScannerUnsharp) {
       addComputePass("spektrafilm_scanner_unsharp_blur_x");
       addComputePass("spektrafilm_scanner_unsharp_blur_y");
     }
