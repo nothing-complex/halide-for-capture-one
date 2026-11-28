@@ -229,6 +229,12 @@ public static partial class StartupHook
         var outputSpace = (ComboBox)Field(spatial, "outputSpace")!;
         var beforeInput = inputSpace.SelectedItem;
         var beforeOutput = outputSpace.SelectedItem;
+        var opticalValues = (IDictionary)Field(spatial, "values")!;
+        var enlargerScale = opticalValues["enlarger-scale"]!;
+        var enlargerOffset = opticalValues["enlarger-x"]!;
+        var enlargerValue = enlargerScale.GetType().GetProperty("Value", Flags)!;
+        var beforeScale = enlargerValue.GetValue(enlargerScale);
+        var beforeOffset = enlargerValue.GetValue(enlargerOffset);
         var loading = spatial.GetType().GetField("loading", Flags)!;
         var geometry = viewer.GetType().GetMethod("TryGetDragRegion", Flags)!;
         var host = spatial.GetType().Assembly.GetType("HostImageSource", true)!;
@@ -371,6 +377,16 @@ public static partial class StartupHook
                 && landscape.PixelWidth == portrait.PixelHeight && Math.Abs(landscape.PixelHeight - portrait.PixelWidth) <= 1,
                 "native quarter-turn");
             await RenderCase("rotated crop");
+            if (worker.GetType().GetProperty("SupportsPackedEnlargerAlpha", Flags)?.GetValue(worker) is true)
+            {
+                enlargerValue.SetValue(enlargerScale, 1.2d);
+                enlargerValue.SetValue(enlargerOffset, 18d);
+                await WaitFor(() => Settled() && Field(spatial, "renderedArguments") is string[] args
+                    && Option(args, "--enlarger-scale") == "1.2", "the enlarger transform");
+                await RenderCase("enlarged native image");
+                enlargerValue.SetValue(enlargerScale, beforeScale);
+                enlargerValue.SetValue(enlargerOffset, beforeOffset);
+            }
             if (worker.GetType().GetProperty("SupportsPackedColorStrength", Flags)?.GetValue(worker) is true)
             {
                 foreach (var (input, output, lookStrength) in new[]
@@ -397,6 +413,8 @@ public static partial class StartupHook
             rotation.SetValue(nativeVariant, originalRotation);
             crop.SetValue(nativeVariant, originalCrop);
             exposureValue.SetValue(exposure, baseline);
+            enlargerValue.SetValue(enlargerScale, beforeScale);
+            enlargerValue.SetValue(enlargerOffset, beforeOffset);
             strengthValue.SetValue(strength, beforeStrength);
             inputSpace.SelectedItem = beforeInput;
             outputSpace.SelectedItem = beforeOutput;

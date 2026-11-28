@@ -41,6 +41,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
     private bool negotiatedPackedRegion;
     private bool negotiatedPackedSrgbStrength;
     private bool negotiatedPackedColorStrength;
+    private bool negotiatedPackedEnlargerAlpha;
     private bool negotiatedCancellation;
     private bool negotiatedProgress;
     private bool negotiatedGpuPlan;
@@ -55,6 +56,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
     internal bool SupportsPackedRegion => negotiatedPackedRegion;
     internal bool SupportsPackedSrgbStrength => negotiatedPackedSrgbStrength;
     internal bool SupportsPackedColorStrength => negotiatedPackedColorStrength;
+    internal bool SupportsPackedEnlargerAlpha => negotiatedPackedEnlargerAlpha;
 
     internal Task<byte[]> RenderAsync(int width, int height, byte[] rgba, string[] arguments, CancellationToken stop,
         bool displayPixels = false) =>
@@ -552,6 +554,8 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
             && value.TryGetProperty("packedSrgbStrength", out var strength) && strength.ValueKind == JsonValueKind.True;
         negotiatedPackedColorStrength = negotiatedPackedRegion
             && value.TryGetProperty("packedColorStrength", out var colorStrength) && colorStrength.ValueKind == JsonValueKind.True;
+        negotiatedPackedEnlargerAlpha = negotiatedPackedRegion
+            && value.TryGetProperty("packedEnlargerAlpha", out var enlargerAlpha) && enlargerAlpha.ValueKind == JsonValueKind.True;
         negotiatedCancellation = value.TryGetProperty("requestCancellation", out var cancellation)
             && cancellation.ValueKind == JsonValueKind.True && requestCancellation is not null;
         negotiatedProgress = negotiatedCancellation && ReportProgress is not null
@@ -745,6 +749,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         negotiatedPackedRegion = false;
         negotiatedPackedSrgbStrength = false;
         negotiatedPackedColorStrength = false;
+        negotiatedPackedEnlargerAlpha = false;
         negotiatedCancellation = false;
         negotiatedProgress = false;
         negotiatedGpuPlan = false;

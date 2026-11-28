@@ -2240,8 +2240,12 @@ internal sealed partial class SpatialPreview : IDisposable
         HostImageSource.Frame frame, OpticalInput input, OpticalOption encoding, DraftRenderSettings draft, string viewerSize, int dragEdge)
     {
         if (renderSession.Renderer is not { SupportsPackedRegion: true } worker || draft.Strength <= 0
-            || SelectedOpticalChoice("grain-model") == "synthesis" || values["enlarger-scale"].Value != 1
-            || !viewer.TryGetDragRegion(variant, frame.Width, frame.Height, dragEdge, out var region))
+            || SelectedOpticalChoice("grain-model") == "synthesis")
+            return false;
+        if (values["enlarger-scale"].Value != 1
+            && (!worker.SupportsPackedEnlargerAlpha || draft.Strength != 1 || encoding.Id != "srgb"))
+            return false;
+        if (!viewer.TryGetDragRegion(variant, frame.Width, frame.Height, dragEdge, out var region))
             return false;
         double? strength = null;
         var colorConversion = encoding.Id != "srgb" || draft.Strength < 1 && input.Space != PreviewInputSpace.Srgb;

@@ -376,11 +376,12 @@ def check_packed_readback(exe, base):
         ("Adobe full", "legacy", "--input-color adobe_rgb --auto-exposure true", frame, False),
         ("ProPhoto tiled", "tiled", "--input-color prophoto", frame, False),
         ("linear Rec.2020 tiled", "tiled", "--input-color linear_rec2020 --scanner-enabled true", frame, False),
-        ("enlarger preserves original alpha", "legacy", "--enlarger-scale 1.4 --enlarger-x -4", frame, True),
+        ("translucent enlarger full", "legacy", "--enlarger-scale 1.4 --enlarger-x -4", frame, True),
+        ("translucent enlarger outside source", "tiled", "--enlarger-scale 1.1 --enlarger-x 18", frame, True),
         ("opaque enlarger full", "legacy", "--enlarger-scale 1.4 --enlarger-x -4", opaque, False),
         ("opaque enlarger outside source", "tiled", "--enlarger-scale 1.1 --enlarger-x 18", opaque, False),
     )
-    for name, tiling, extra, source, expect_cpu in cases:
+    for name, tiling, extra, source, restores_alpha in cases:
         env = {**clean, "SPEKTRAFILM_VULKAN_TILE_MODE": tiling, "SPEKTRAFILM_VULKAN_TILE_WIDTH": "512",
                "SPEKTRAFILM_VULKAN_TILE_HEIGHT": "512"}
         options = f"{base} --output-color srgb {extra}"
@@ -401,9 +402,10 @@ def check_packed_readback(exe, base):
             assert render_metrics["tileCount"] > 1
         assert reference_metrics["readbackBytes"] == frame.nbytes, name
         expected_gpu_bytes = height * width * 4 + 4 * max(1, render_metrics["tileCount"])
-        assert render_metrics["readbackBytes"] == (frame.nbytes if expect_cpu else expected_gpu_bytes), name
-        assert render_metrics["renderSequence"] == 1 and reference_metrics["renderSequence"] == (1 if expect_cpu else 2), name
-    print("GPU BGRA8 matched the scalar reference over seven full/tiled/crop cases, with exact readback size, original alpha and float reuse")
+        assert render_metrics["readbackBytes"] == expected_gpu_bytes, name
+        assert (render_metrics["originalAlphaMs"] > 0) == restores_alpha and reference_metrics["originalAlphaMs"] == 0, name
+        assert render_metrics["renderSequence"] == 1 and reference_metrics["renderSequence"] == 2, name
+    print("GPU BGRA8 matched the scalar reference over eight full/tiled/crop cases, with exact readback size, original alpha and float reuse")
 
 
 def check_metering_cache(exe, frame, base):
@@ -1171,6 +1173,7 @@ def check_regional_viewer(exe, base):
          "--mode scan_inverted --dir-amount 1.5 --dir-diffusion 60 --scanner-enabled true "
          "--scanner-unsharp-amount 2 --scanner-unsharp-radius 40"),
         ("opaque enlarger", opaque, "--enlarger-scale 1.2 --enlarger-x 3 --enlarger-y -1"),
+        ("translucent enlarger", translucent, "--enlarger-scale 1.1 --enlarger-x 18 --enlarger-y -3"),
     ]
     env = {name: value for name, value in os.environ.items() if not name.startswith("SPEKTRAFILM_VULKAN_")}
     env.update(SPEKTRAFILM_VULKAN_TILE_MODE="tiled", SPEKTRAFILM_VULKAN_TILE_WIDTH="256",
@@ -1191,10 +1194,11 @@ def check_regional_viewer(exe, base):
             f"REQUEST {number+4} REUSE8 {width} {height} {options}\n".encode(),
         ))
         capabilities, replies = run_numbered_preview(exe, b"".join(commands), env=env, timeout=40)
-        assert capabilities["packedRegion"] is True
+        assert capabilities["packedRegion"] is True and capabilities["packedEnlargerAlpha"] is True
         assert [request for request, _, _ in replies] == list(range(1, number + 5))
         assert replies[0][1] == 0 and replies[1][1] == 0
         original = np.frombuffer(replies[0][2], dtype=np.uint8).reshape(height, width, 4)
+        np.testing.assert_array_equal(original[..., 3], np.rint(np.clip(frame[..., 3], 0, 1) * np.float32(255)))
         full = json.loads(replies[1][2])
         previous = full
         for index, (left, top, w, h) in enumerate(spans):

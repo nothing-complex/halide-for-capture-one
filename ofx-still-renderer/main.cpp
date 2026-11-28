@@ -695,6 +695,7 @@ struct FrameMemoryPlan {
 struct FrameMetrics {
     FrameMemoryPlan memory;
     double enlargerMs = 0;
+    double originalAlphaMs = 0;
     bool enlargerCacheHit = false;
     uint64_t enlargerCachedBytes = 0;
 };
@@ -897,6 +898,34 @@ __m128i displayPixel(const float *rendered, const float *source) {
     return _mm_or_si128(_mm_andnot_si128(alphaMask, bgra), _mm_and_si128(alphaMask, alpha));
 }
 
+void restorePackedAlpha(const InputFrame &input, std::vector<uint32_t> &packed,
+                        const std::optional<RenderWindow> &outputRegion, const RequestCancellation *stop) {
+    const auto bounds = outputRegion.value_or(RenderWindow{0, 0, input.size.width, input.size.height});
+    const auto width = bounds.x2 - bounds.x1;
+    const auto zero = _mm_setzero_ps();
+    const auto one = _mm_set1_ps(1.0f);
+    const auto scale = _mm_set1_ps(255.0f);
+    const auto rgbMask = _mm_set1_epi32(0x00ffffff);
+    auto *row = packed.data();
+    for (int y = bounds.y1; y < bounds.y2; ++y, row += width) {
+        if (stop) stop->check();
+        const auto *source = input.pixels.data() + (static_cast<size_t>(y) * input.size.width + bounds.x1) * 4;
+        int x = 0;
+        for (; x + 4 <= width; x += 4, source += 16) {
+            const auto a = _mm_set_ps(source[15], source[11], source[7], source[3]);
+            const auto codes = _mm_cvtps_epi32(_mm_mul_ps(_mm_min_ps(one, _mm_max_ps(zero, a)), scale));
+            const auto colors = _mm_loadu_si128(reinterpret_cast<const __m128i *>(row + x));
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(row + x),
+                _mm_or_si128(_mm_and_si128(colors, rgbMask), _mm_slli_epi32(codes, 24)));
+        }
+        for (; x < width; ++x, source += 4) {
+            const auto a = _mm_set_ss(std::clamp(source[3], 0.0f, 1.0f) * 255.0f);
+            const auto code = static_cast<uint32_t>(_mm_cvtss_si32(a));
+            row[x] = (row[x] & 0x00ffffffu) | (code << 24u);
+        }
+    }
+}
+
 void writePackedPreview(const InputFrame &input, const std::vector<float> &rendered, std::optional<uint64_t> request) {
     alignas(16) std::array<char, 64 * 1024> buffer;
     writeReplyHeader(0, static_cast<uint32_t>(rendered.size()), request);
@@ -946,6 +975,8 @@ void writeCapabilities(const FrameLimit &limit, int protocol, bool cancelAvailab
              << ",\"packedRegion\":" << (&limit == &kNativePreviewLimit ? "true" : "false")
              << ",\"packedSrgbStrength\":" << (&limit == &kNativePreviewLimit ? "true" : "false")
              << ",\"packedColorStrength\":" << (&limit == &kNativePreviewLimit ? "true" : "false");
+    if (protocol == kProtocolVersion && &limit == &kNativePreviewLimit)
+        json << ",\"packedEnlargerAlpha\":true";
     json << '}';
     const auto text = json.str();
     writeReply(0, text.data(), static_cast<uint32_t>(text.size()));
@@ -978,6 +1009,7 @@ void writeMetrics(const Renderer *renderer, uint64_t renderSequence, const Input
          << ",\"readbackBytes\":" << d.readbackBytes
          << ",\"uploadBytes\":" << d.uploadBytes
          << ",\"enlargerMs\":" << metrics.enlargerMs
+         << ",\"originalAlphaMs\":" << metrics.originalAlphaMs
          << ",\"enlargerCacheHit\":" << (metrics.enlargerCacheHit ? "true" : "false")
          << ",\"enlargerCachedBytes\":" << metrics.enlargerCachedBytes
          << ",\"staticAllocationBytes\":" << d.staticAllocationBytes
@@ -1210,19 +1242,24 @@ void processStream(const FrameLimit &limit) {
                     writeProgress(progress, WorkerStage::Preparing);
                     if (!renderer) renderer = startRenderer();
                     auto &source = replacesInput ? replacement : input;
-                    const bool gpuPackingAvailable = packedPreview && copyExperimentLength == 0;
+                    const bool packOnGpu = packedPreview && copyExperimentLength == 0;
                     const bool enlarged = std::abs(params.enlargerScale - 1.0f) > 1.0e-6f;
-                    // Resampling keeps opaque alpha at 1 even outside the source. A
-                    // translucent source still needs the original alpha from the CPU packer.
-                    if (gpuPackingAvailable && enlarged && !source.opaqueAlpha.has_value())
+                    if (packOnGpu && enlarged && !source.opaqueAlpha.has_value())
                         source.opaqueAlpha = hasOpaqueAlpha(source.pixels, stop);
-                    const bool packOnGpu = gpuPackingAvailable && (!enlarged || source.opaqueAlpha.value_or(false));
                     if (outputRegion && !packOnGpu)
-                        throw std::invalid_argument("Regional Viewer pixels require GPU packing and an opaque enlarged source.");
+                        throw std::invalid_argument("Regional Viewer pixels require GPU packing.");
                     if (!packOnGpu && !packedOutput.empty()) std::vector<uint32_t>().swap(packedOutput);
                     metrics = renderFrame(*renderer, source, params, output,
                                           nativePreview ? &enlarger : nullptr, packOnGpu ? &packedOutput : nullptr, stop, progress,
                                           outputRegion ? &*outputRegion : nullptr);
+                    if (packOnGpu && enlarged && !source.opaqueAlpha.value_or(false)) {
+                        // Film uses the resampled RGBA source. Display alpha
+                        // follows the original canvas, even outside the enlargement.
+                        const auto started = std::chrono::steady_clock::now();
+                        restorePackedAlpha(source, packedOutput, outputRegion, stop);
+                        metrics.originalAlphaMs = std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - started).count();
+                    }
                     if (stop) stop->check();
                     ++renderSequence;
                     if (replacesInput) input = std::move(replacement);
