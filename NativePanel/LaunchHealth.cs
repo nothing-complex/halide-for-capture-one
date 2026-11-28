@@ -1,74 +1,45 @@
 using System;
 using System.IO;
-using System.Text.Json.Serialization;
-
-[JsonConverter(typeof(JsonStringEnumConverter<LaunchPhase>))]
-internal enum LaunchPhase
-{
-    Starting,
-    UnsupportedHost,
-    CatalogUnavailable,
-    WaitingForCatalog,
-    WaitingForPalette,
-    LoadingControls,
-    Ready,
-    Closed,
-    Failed,
-}
-
-[JsonConverter(typeof(JsonStringEnumConverter<ViewerHealth>))]
-internal enum ViewerHealth { Unchecked, Disabled, WaitingForImage, Rendering, Visible, ProcessingError }
+using System.Threading.Tasks;
 
 internal static class LaunchHealth
 {
-    private static readonly Guid? Session = Guid.TryParseExact(Environment.GetEnvironmentVariable("SPEKTRAFILM_LAUNCH_ID"),
-        "N", out var id) ? id : null;
-    private static readonly string? Path = StatusPath();
-    private static Snapshot? published;
+    private static readonly LaunchStatusWriter? Writer = CreateWriter();
     private static string? hostVersion;
-    private static bool writeErrorLogged;
 
     internal static string? HostVersion => hostVersion;
     internal static void SetHostVersion(string? version) => hostVersion = version;
 
     internal static void Report(LaunchPhase phase, ExportBridgeState export = ExportBridgeState.Checking,
-        ViewerHealth viewer = ViewerHealth.Unchecked)
-    {
-        if (Path is null || Session is not { } id)
-            return;
-        var current = new Snapshot(phase, export.ToString(), viewer, hostVersion);
-        if (current == published)
-            return;
-        try
-        {
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
-            PanelFiles.WriteCompactPreset(Path, new ReportFile(1, id.ToString("N"), Environment.ProcessId,
-                DateTime.UtcNow, current.Phase, current.HostVersion, current.Export, current.Viewer));
-            published = current;
-            writeErrorLogged = false;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            if (!writeErrorLogged)
-                StartupHook.Log("Could not record Spektrafilm launch status: " + error.GetBaseException().Message);
-            writeErrorLogged = true;
-        }
-    }
+        ViewerHealth viewer = ViewerHealth.Unchecked) => Writer?.Report(new(phase, export.ToString(), viewer, hostVersion));
 
-    private static string? StatusPath()
+    internal static Task Complete() => Writer?.Complete() ?? Task.CompletedTask;
+
+    private static LaunchStatusWriter? CreateWriter()
     {
-        if (Session is not { } id || Environment.GetEnvironmentVariable("SPEKTRAFILM_PANEL_LOG") is not { } log
-            || !System.IO.Path.IsPathFullyQualified(log))
+        if (!Guid.TryParseExact(Environment.GetEnvironmentVariable("SPEKTRAFILM_LAUNCH_ID"), "N", out var id)
+            || Environment.GetEnvironmentVariable("SPEKTRAFILM_PANEL_LOG") is not { } log || !Path.IsPathFullyQualified(log))
             return null;
         try
         {
-            var directory = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(log));
-            return directory is null ? null : System.IO.Path.Combine(directory, "Launch status", id.ToString("N") + ".json");
+            if (Path.GetDirectoryName(Path.GetFullPath(log)) is not { } folder)
+                return null;
+            var directory = Path.Combine(folder, "Launch status");
+            var session = id.ToString("N");
+            var path = Path.Combine(directory, session + ".json");
+            return new LaunchStatusWriter((current, validateCurrent) =>
+            {
+                Directory.CreateDirectory(directory);
+                var data = PanelFiles.EncodeCompactPreset(new ReportFile(1, session, Environment.ProcessId, DateTime.UtcNow,
+                    current.Phase.ToString(), current.HostVersion, current.Export, current.Viewer.ToString()));
+                // This receipt is diagnostic. Durable edits use their own flush policy.
+                PanelFiles.WriteAtomically(path, stream => stream.Write(data), beforeCommit: validateCurrent,
+                    discardOnProcessExit: true, flushToDisk: false);
+            }, error => StartupHook.Log("Could not record Spektrafilm launch status: " + error.GetBaseException().Message));
         }
         catch (ArgumentException) { return null; }
     }
 
-    private sealed record Snapshot(LaunchPhase Phase, string Export, ViewerHealth Viewer, string? HostVersion);
     private sealed record ReportFile(int SchemaVersion, string SessionId, int ProcessId, DateTime UpdatedUtc,
-        LaunchPhase Phase, string? HostVersion, string Export, ViewerHealth Viewer);
+        string Phase, string? HostVersion, string Export, string Viewer);
 }

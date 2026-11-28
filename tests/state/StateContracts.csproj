@@ -16,6 +16,7 @@
     <Compile Include="../../NativePanel/NativeImageCoreCompatibility.cs" Link="NativeImageCoreCompatibility.cs" />
     <Compile Include="../../NativePanel/PanelFiles.cs" Link="PanelFiles.cs" />
     <Compile Include="../../NativePanel/PanelLog.cs" Link="PanelLog.cs" />
+    <Compile Include="../../NativePanel/LaunchStatusWriter.cs" Link="LaunchStatusWriter.cs" />
     <Compile Include="../../NativePanel/SupportClipboardRetry.cs" Link="SupportClipboardRetry.cs" />
     <Compile Include="../../NativePanel/PanelChoices.cs" Link="PanelChoices.cs" />
     <Compile Include="../../NativePanel/VariantLookStore.cs" Link="VariantLookStore.cs" />

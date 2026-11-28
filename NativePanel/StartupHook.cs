@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -109,8 +110,10 @@ internal static class StartupHook
             LaunchHealth.Report(LaunchPhase.Closed, ExportBridgeState.Detached);
             try
             {
+                var completed = LaunchHealth.Complete();
                 if (PanelLogger.IsValueCreated)
-                    PanelLogger.Value?.Complete().Wait(TimeSpan.FromMilliseconds(150));
+                    completed = Task.WhenAll(completed, PanelLogger.Value?.Complete() ?? Task.CompletedTask);
+                completed.Wait(TimeSpan.FromMilliseconds(150));
             }
             catch (AggregateException) { }
         }

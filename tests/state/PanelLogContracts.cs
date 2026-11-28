@@ -104,5 +104,59 @@ internal static class PanelLogContracts
         await restored.Complete().WaitAsync(TimeSpan.FromSeconds(15));
         check("diagnostic storage recovers after file access is restored",
             restored.Dropped == 0 && File.ReadAllText(busy).Contains("storage restored", StringComparison.Ordinal));
+
+        await CheckLaunchStatusAsync(check);
+    }
+
+    private static async Task CheckLaunchStatusAsync(Action<string, bool> check)
+    {
+        var starting = new LaunchStatus(LaunchPhase.Starting, "Checking", ViewerHealth.Unchecked, null);
+        var ready = new LaunchStatus(LaunchPhase.Ready, "Connected", ViewerHealth.Visible, "16.4.6.2414");
+        var closed = new LaunchStatus(LaunchPhase.Closed, "Detached", ViewerHealth.Unchecked, ready.HostVersion);
+        using var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var published = new List<LaunchStatus>();
+        var writer = new LaunchStatusWriter((snapshot, validateCurrent) =>
+        {
+            if (snapshot == starting)
+            {
+                started.SetResult();
+                if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("The controlled status write did not resume.");
+            }
+            validateCurrent();
+            published.Add(snapshot);
+        }, error => throw error);
+        try
+        {
+            writer.Report(starting);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            for (var version = 0; version < 128; version++)
+                writer.Report(ready with { HostVersion = version.ToString() });
+            writer.Report(closed);
+        }
+        finally { release.Set(); }
+        var completion = writer.Complete();
+        writer.Report(ready);
+        await completion.WaitAsync(TimeSpan.FromSeconds(5));
+        check("launch receipt submissions return while storage is blocked and publish only the current state",
+            published.SequenceEqual(new[] { closed }));
+
+        var failure = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        var retry = new LaunchStatusWriter((_, validateCurrent) =>
+        {
+            validateCurrent();
+            if (++attempts == 1) throw new IOException("Fixture write failure.");
+            written.TrySetResult();
+        }, error => failure.TrySetResult(error));
+        retry.Report(ready);
+        await failure.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        retry.Report(ready);
+        await written.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        retry.Report(ready);
+        await retry.Complete().WaitAsync(TimeSpan.FromSeconds(5));
+        check("an identical launch snapshot retries after a write failure and deduplicates after success",
+            attempts == 2 && failure.Task.Result is IOException);
     }
 }
