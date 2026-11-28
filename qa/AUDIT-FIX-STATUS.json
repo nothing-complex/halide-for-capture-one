@@ -3530,8 +3530,10 @@
         "The licensed four-RAW fixture passed 25 launch and 19 restart assertions. It changed the selection after capture, preserved source and unselected looks, retained separate master settings, optics and grain, exercised real native Undo and Redo, and stopped with exactly one committed look. Restart matched all four serialized looks. A 281-assertion state campaign includes 1,000 durable target writes, group Undo and Redo, conflict refusal and optional-write failure.",
         "A catalog-scoped batch journal makes each pre-write and committed receipt durable. Restart resolves an unfinished receipt against the exact before and after look digests. Unrecognized newer bytes stay intact and appear as uncertain. Reopening checks state without replaying writes. The 301-assertion state suite covers 1,000 receipts, process death before and after atomic publication, a torn final line, live writer exclusion and a Windows sharing violation that forces and verifies compensating group Undo.",
         "The final licensed crash fixture passed 23 assertions before terminating the disposable Capture One process after one write and 20 after restarting. The panel's initial attachment shows one saved look out of two selected, with all four RAW looks matching the pre-crash snapshots and the source catalog unchanged.",
-        "The verified native Clone Variant callback inherits an exact saved look when the original command selects one newly created variant for an unambiguous matching RAW. It uses the host's own affected-variant selector and requires a new unused destination UUID. New Variant and Reset belong to their own native callbacks. Cloning several variants of one RAW reports ambiguity and keeps their independent looks.",
-        "Pass 24 licensed Clone, New Variant, Reset, same-RAW ambiguity and callback-detach assertions, then 22 after normal close and restart. Reopened native groups contain all eight exact original and newly created UUIDs, and each saved look or fresh default matches the fixture. An independent SQLite and file read confirmed eight IDs and the serialized looks in the preceding clean-close probe."
+        "The verified native Clone Variant callback inherits an exact saved look when the original command selects one newly created variant for an unambiguous matching RAW. It uses the host's own affected-variant selector and requires a new unused destination UUID. New Variant and Reset belong to their own native callbacks.",
+        "The earlier single-source-per-RAW implementation passed 24 licensed Clone, New Variant, Reset, same-RAW ambiguity and callback-detach assertions, then 22 after normal close and restart. Reopened native groups contain all eight exact original and newly created UUIDs, and each saved look or fresh default matches the fixture.",
+        "On the exact verified 16.4.6 host and Core assembly, use Capture One's affected-variant order and its synchronous native append contract for same-RAW siblings. Require the unchanged preexisting variant sequence, one new selected UUID per source, and a matching RAW for every result. A source without a saved look still occupies its slot. A count or identity mismatch, a nested command or an unverified build leaves ambiguous clones untouched.",
+        "Pass 43 licensed lineage assertions at launch and 36 on reopen. Distinct native exposure markers independently identify two source-to-clone pairs. An equal-exposure group adds two distinct looks and one fresh default. A read-only SQLite and JSON check confirms all five pairs, 12 fixture variant UUIDs, 10 exact saved looks and source identities, and the donor hash. The runner's final clean close stalled after the restart assertions. A separate attempt stalled at the first close after 43 assertions, with an intact database and the same independently verified rows. Shelve another clean-close and relocation run. Pass 1,033 standalone state checks."
       ],
       "evidence_paths": [
         "NativePanel/SpektraFilmTool.cs",
@@ -3550,11 +3552,16 @@
         ".test-results/host-native-look-batch-crash-final-20261120/host-smoke.log",
         ".test-results/clone-command-discovery/native-command-trace.txt",
         ".test-results/host-native-variant-lineage-final-20261120/host-smoke.log",
-        ".test-results/host-native-variant-lineage-clean-20261120/independent-reopen-state.json"
+        ".test-results/host-native-variant-lineage-clean-20261120/independent-reopen-state.json",
+        ".test-results/clone-lineage-discovery-20261128/workflow.txt",
+        ".test-results/host-clone-ordered-siblings-20261128/independent-same-raw-clones.json",
+        ".test-results/host-clone-ordered-siblings-20261128/restart.passed",
+        ".test-results/host-clone-ordered-siblings-verified-20261128/independent-same-raw-clones.json",
+        ".test-results/clone-siblings-state-20261128.log"
       ],
       "remaining_work": [
         "Verify longer cross-catalog batch workflows and assess first-attach batch-history cost on slower storage. Group Undo uses Capture One’s current process history.",
-        "Find an authoritative source-to-clone pair for several selected variants of the same RAW, and probe native adjustment clipboard selection semantics. Capture One owns the transaction that publishes newly created variant IDs to its catalog, and abrupt termination before that transaction can leave a durable look whose clone never reached the catalog."
+        "Probe native adjustment clipboard selection semantics and qualify ordered same-RAW cloning on additional host builds. Capture One owns the transaction that publishes newly created variant IDs to its catalog. An abrupt termination before that transaction can leave a durable look whose clone never reached the catalog."
       ],
       "original_acceptance_tests": [
         "clone versus reset/new variant semantics, selection changes mid-operation, 1,000-image apply, differing enable flags, error/rollback, native copy excludes unchecked sections, undo consistency."

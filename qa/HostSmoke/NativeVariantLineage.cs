@@ -120,35 +120,77 @@ public static partial class StartupHook
             "native New Variant has fresh Spektrafilm defaults and no inherited look");
         Apply(newVariant, 2.4, enabled: true);
         var newLook = Read(newVariant);
-        Select(first, first, newVariant);
-        var ambiguousBefore = RawVariants();
-        Execute("CloneVariant", multiple: true);
-        var ambiguous = RawVariants().Except(ambiguousBefore).ToArray();
-        Check(ambiguous.Length == 2 && ambiguous.All(id => Read(id) is null),
-            "native Clone creates both same-RAW siblings without assigning uncertain look lineage");
-        Check(((TextBlock)Field(panel, "status")!).Text.Contains("Apply copied settings", StringComparison.Ordinal),
-            "the panel explains how to copy a look when native lineage is ambiguous");
+        var document = Field(panel, "document")!;
+        var affectedVariants = core.GetType("P1.C1.Core.Selection.SelectionHelper", true)!.GetMethods(Flags)
+            .Single(method => method.Name == "GetAffectedVariants" && method.GetParameters() is [var owner, _, _]
+                && owner.ParameterType.IsInstanceOfType(document));
+        void SetNativeExposure(Guid id, float value)
+        {
+            Select(id, id);
+            nativeExposure.SetValue(Selected(), value);
+        }
+        (Guid[] Sources, Guid[] Clones) CloneSiblings(Guid primary, params Guid[] members)
+        {
+            Select(primary, members);
+            var sources = ((IEnumerable)affectedVariants.Invoke(null, [document, true, false])!)
+                .Cast<object>().Select(item => (Guid)uuid.GetValue(item)!).ToArray();
+            Check(sources.Length == members.Length && sources.ToHashSet().SetEquals(members),
+                "Capture One reports the full affected set before cloning siblings of one RAW");
+            var before = RawVariants();
+            Execute("CloneVariant", multiple: true);
+            var after = RawVariants();
+            Check(after.Length == before.Length + sources.Length && after.Take(before.Length).SequenceEqual(before),
+                "the native command preserves the variant prefix and appends one clone per source");
+            return (sources, after[before.Length..]);
+        }
+        SetNativeExposure(first, -.4f);
+        SetNativeExposure(newVariant, .6f);
+        var marked = CloneSiblings(newVariant, first, newVariant);
+        for (var i = 0; i < marked.Clones.Length; i++)
+        {
+            var isFirst = marked.Sources[i] == first;
+            Select(marked.Clones[i], marked.Clones[i]);
+            Check(Equals(nativeExposure.GetValue(Selected()), isFirst ? -.4f : .6f)
+                && JsonNode.DeepEquals(Read(marked.Clones[i]), isFirst ? firstLook : newLook),
+                "native exposure independently identifies the source of each same-RAW film look");
+        }
+        SetNativeExposure(first, 0f);
+        SetNativeExposure(newVariant, 0f);
+        Select(first, first);
+        Execute("NewVariant", multiple: false);
+        var bare = Current();
+        SetNativeExposure(bare, 0f);
+        Check(Read(bare) is null, "the additional source has no saved film look");
+        var matchingExposure = CloneSiblings(first, newVariant, bare, first);
+        foreach (var (source, clone) in matchingExposure.Sources.Zip(matchingExposure.Clones))
+        {
+            var expected = source == first ? firstLook : source == newVariant ? newLook : null;
+            Select(clone, clone);
+            Check(Equals(nativeExposure.GetValue(Selected()), 0f) && JsonNode.DeepEquals(Read(clone), expected),
+                "same-RAW sources with equal native exposure keep their own look or fresh default");
+        }
         Check(JsonNode.DeepEquals(Read(first), firstLook) && JsonNode.DeepEquals(Read(second), secondLook)
             && JsonNode.DeepEquals(Read(newVariant), newLook), "all original variants retain their own saved look after cloning and creating variants");
 
-        var receipt = new JsonObject(new[] { first, second, one, firstClone, secondClone, newVariant }.Concat(ambiguous)
-            .Select(id => new KeyValuePair<string, JsonNode?>(id.ToString(), Read(id))));
-        var document = Field(panel, "document")!;
+        var saved = new[] { first, second, one, firstClone, secondClone, newVariant }
+            .Concat(marked.Clones).Concat(matchingExposure.Clones.Where((_, i) => matchingExposure.Sources[i] != bare)).ToArray();
+        var defaults = new[] { bare, matchingExposure.Clones[Array.IndexOf(matchingExposure.Sources, bare)] };
+        var receipt = new JsonObject(saved.Concat(defaults).Select(id => new KeyValuePair<string, JsonNode?>(id.ToString(), Read(id))));
         var documentId = (Guid)document.GetType().GetInterface("P1.C1.Core.ModelEntities.ICaptureOneDocument")!
             .GetProperty("UUID")!.GetValue(document)!;
         var identities = new JsonObject();
-        foreach (var saved in new[] { first, second, one, firstClone, secondClone, newVariant })
+        foreach (var id in saved)
         {
-            Select(saved, saved);
+            Select(id, id);
             var native = target.Invoke(null, new[] { window })!;
-            var proof = Identity(saved);
+            var proof = Identity(id);
             Check(proof is not null && proof["Version"]!.GetValue<int>() == 1
-                && proof["Document"]!.GetValue<Guid>() == documentId && proof["Variant"]!.GetValue<Guid>() == saved
+                && proof["Document"]!.GetValue<Guid>() == documentId && proof["Variant"]!.GetValue<Guid>() == id
                 && Equals(proof["Image"]!.GetValue<Guid>(), Prop(native, "ImageId")),
                 "the saved look records the matching live native document, variant and RAW IDs");
-            identities[saved.ToString()] = proof;
+            identities[id.ToString()] = proof;
         }
-        Check(ambiguous.All(id => Identity(id) is null), "unsaved ambiguous clones have no inferred look identities");
+        Check(defaults.All(id => Identity(id) is null), "default sources and clones have no inferred look identities");
         var binding = Field(cloneHook!, "binding")!;
         var callbackField = (System.Reflection.FieldInfo)binding.GetType().GetField("Callbacks", Flags)!.GetValue(null)!;
         var cloneCommand = Field(binding, "command")!;
@@ -161,7 +203,10 @@ public static partial class StartupHook
             && restored.SequenceEqual(previous.Select(item => item.Equals(wrapper) ? original : item)),
             "disposing the native Clone hook restores the original callback in place");
         File.WriteAllText(output, new JsonObject { ["Sources"] = JsonSerializer.SerializeToNode(new[] { first, second }),
-            ["Looks"] = receipt, ["Identities"] = identities, ["NewVariant"] = newVariant.ToString() }.ToJsonString());
+            ["Looks"] = receipt, ["Identities"] = identities, ["NewVariant"] = newVariant.ToString(),
+            ["MarkedSiblings"] = JsonSerializer.SerializeToNode(new { marked.Sources, marked.Clones }),
+            ["EqualExposureSiblings"] = JsonSerializer.SerializeToNode(new { matchingExposure.Sources, matchingExposure.Clones }),
+        }.ToJsonString());
         File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native variant lineage assertions");
     }
 }
