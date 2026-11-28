@@ -539,9 +539,9 @@ internal static class SpektraFilmTool
             var catalog = ApprovedCatalog.SelectedDatabase ?? throw new InvalidOperationException("No catalog selected for Spektrafilm.");
             var dataRoot = PanelPreferences.UserDataDirectory();
             var root = Path.Combine(dataRoot, "Variant looks");
-            var journalFixture = ApprovedCatalog.IsJournalSaveFixture(
-                Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_JOURNAL_SAVES"), catalog, dataRoot);
-            looks = new VariantLookStore(root, catalog, useGenerationWriter: journalFixture);
+            var looseFixture = ApprovedCatalog.IsLooseSaveFixture(
+                Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_LOOSE_LOOK_SAVES"), catalog, dataRoot);
+            looks = new VariantLookStore(root, catalog, useGenerationWriter: !looseFixture);
             lookEdits = new VariantLookEditSession(looks);
             Foreground = Brushes.Gainsboro;
             enableSpektraFilm.IsEnabled = false;

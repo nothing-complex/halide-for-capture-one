@@ -14,7 +14,7 @@ internal static class ApprovedCatalog
         SelectedDatabase is not null && PathMatches(documentPath, SelectedDatabase)
         && (PathMatches(activePath, SelectedDatabase) || PathMatches(activePath, SelectedDirectory));
 
-    internal static bool IsJournalSaveFixture(string? requested, string catalog, string dataRoot)
+    internal static bool IsLooseSaveFixture(string? requested, string catalog, string dataRoot)
     {
         if (requested != "1" || !Matches(Path.GetFileName(catalog), "Host Smoke.cocatalogdb")
             || !PathMatches(Path.GetDirectoryName(catalog), Path.TrimEndingDirectorySeparator(dataRoot)))

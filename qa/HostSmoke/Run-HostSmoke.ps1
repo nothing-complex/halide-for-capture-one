@@ -26,6 +26,7 @@ param(
     [switch] $ViewerNativeBaseline,
     [switch] $DurableSliderEdits,
     [switch] $JournalLookSaves,
+    [switch] $LooseLookSaves,
     [switch] $ViewerDuringDurableEdits,
     [switch] $NativeSliderInteraction,
     [switch] $NativeOpticalAvailability,
@@ -326,7 +327,8 @@ if ($CatalogIsolation -and ($SkipRestart -or $CheckOrdinaryLaunch -or $ColorMatr
 if ($ViewerLayouts -and (!$NativeSettingsConfig -or $CatalogIsolation -or $ColorMatrix -or $CheckOrdinaryLaunch)) {
     throw 'The Viewer layouts fixture requires a verified preferences backup and runs as a separate launch.'
 }
-if (($JournalLookSaves -or $ViewerDuringDurableEdits) -and (!$DurableSliderEdits -or !$NativeSettingsConfig)) {
+if ($LooseLookSaves -and $JournalLookSaves) { throw 'Choose only one durability comparison writer.' }
+if (($JournalLookSaves -or $LooseLookSaves -or $ViewerDuringDurableEdits) -and (!$DurableSliderEdits -or !$NativeSettingsConfig)) {
     throw 'Journal and live Viewer measurements need the durable slider fixture and verified preferences backup.'
 }
 if ($ViewerDuringDurableEdits) { $ShowTool=$true }
@@ -866,7 +868,7 @@ $names=@(
     'SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT','SPEKTRAFILM_HOST_MOVED_LOOK_BACKUP',
     'SPEKTRAFILM_SHOW_TOOL','SPEKTRAFILM_HOST_PROOF_TEST','SPEKTRAFILM_HOST_CATALOG_ISOLATION',
     'SPEKTRAFILM_HOST_VIEWER_LAYOUTS','SPEKTRAFILM_HOST_FLOATING_WORKSPACE','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_ORDER','SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL',
-    'SPEKTRAFILM_HOST_DURABLE_EDITS','SPEKTRAFILM_HOST_JOURNAL_SAVES','SPEKTRAFILM_HOST_DURABLE_VIEWER',
+    'SPEKTRAFILM_HOST_DURABLE_EDITS','SPEKTRAFILM_HOST_JOURNAL_SAVES','SPEKTRAFILM_HOST_LOOSE_LOOK_SAVES','SPEKTRAFILM_HOST_DURABLE_VIEWER',
     'SPEKTRAFILM_HOST_SLIDER_INTERACTION','SPEKTRAFILM_HOST_OPTICAL_AVAILABILITY','SPEKTRAFILM_HOST_LOOK_BATCH','SPEKTRAFILM_HOST_BATCH_EXPORT','SPEKTRAFILM_HOST_VARIANT_LINEAGE','SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS','SPEKTRAFILM_HOST_LOOK_SESSION','SPEKTRAFILM_HOST_LOOK_PARITY','SPEKTRAFILM_HOST_RECORD_LOOK_SOURCES','SPEKTRAFILM_HOST_METADATA_FIXTURE',
     'SPEKTRAFILM_HOST_VIEWER_CHURN','SPEKTRAFILM_HOST_VIEWER_CHURN_RESOLUTION','SPEKTRAFILM_HOST_VIEWER_TELEMETRY_SECONDS','SPEKTRAFILM_HOST_EXPORT_INTERRUPTION',
     'SPEKTRAFILM_HOST_NATIVE_VIEWER_BASELINE','SPEKTRAFILM_HOST_OTHER_CATALOG',
@@ -902,6 +904,7 @@ try {
     $env:SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL=if($NativeTabRemoval){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_DURABLE_EDITS=if($DurableSliderEdits){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_JOURNAL_SAVES=if($JournalLookSaves){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_LOOSE_LOOK_SAVES=if($LooseLookSaves){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_DURABLE_VIEWER=if($ViewerDuringDurableEdits){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_LOOK_BATCH=if($NativeLookBatchCrash){'crash'}elseif($NativeLookBatch){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_SLIDER_INTERACTION=if($NativeSliderInteraction){'1'}else{$null}

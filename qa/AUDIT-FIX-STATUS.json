@@ -881,7 +881,8 @@
         "The licensed 16.4 recipe fixture passes 128 assertions on launch and 128 after restart. Both native commands follow the actual TIFF and PNG recipe types, retain applied effects and carry the exact recipe ICC. An independent PNG chunk reader confirms all four recipe-selected PNGs are 3000 by 2000, 16 bits per channel in RGBA with the selected ICC. All nine original recipe files verify and the source catalog remains unchanged.",
         "The signed 16.4 and 16.7 assemblies resolve all nine Viewer attachment members identically by declaring assembly, type and signature. This includes private fields and methods resolved by name as well as Paint. Selection order, realized controls and actual paint delivery still require licensed runtime testing.",
         "Build a separate QA panel for the exact signed 16.7.8.3529 executable and DLL while retaining the existing production gate. Its candidate-only manifest and panel checksum verify. Both versions now match across 700 compiled host references. Test prelaunch denial for a mismatched assembly, modified panel, missing candidate fixture and 16.4 preferences or executable. Rejected runs leave the catalog and settings byte exact. Signed 16.7.8 metadata identifies the Recipes165 and Workspaces130 directories. The runner backs up those exact directories for applicable cases and scopes stability files to the executable version. The licensed 16.4 runner passes 135 native RAW colour and 146 native effects and recipe-profile assertions. Both donors and nine native recipe files verify.",
-        "Classify the earlier unhooked startup crash through the native crash report and application log. Capture One opened the disposable database and then faulted in WinForms/WPF ElementHost activation before a ready window. The initial minimized ordinary test times out on the native Recents window after crash recovery. After recovery, a fresh minimized launch with both hooks disabled opens the disposable catalog and exits zero. The current 16.4 panel passes 178 licensed native export checks, 78 after restart, and 200 in the separate watermark fixture with the minimized setting. The production host gate and launch settings retain their verified scope."
+        "Classify the earlier unhooked startup crash through the native crash report and application log. Capture One opened the disposable database and then faulted in WinForms/WPF ElementHost activation before a ready window. The initial minimized ordinary test times out on the native Recents window after crash recovery. After recovery, a fresh minimized launch with both hooks disabled opens the disposable catalog and exits zero. The current 16.4 panel passes 178 licensed native export checks, 78 after restart, and 200 in the separate watermark fixture with the minimized setting. The production host gate and launch settings retain their verified scope.",
+        "Review tkawecki’s v1.4.0 fork source at 2a3ad6a. It targets .NET 10 and reports Windows 16.9.0.3894. Its Export window is owned by the factory via m_exportDialogWindow, while the current 16.4 binding uses the MainForm property. The 16-bit native bitmap with an empty C2PA handle overlaps our existing version-aware adapter. Capture One’s latest documented point release is 16.9.1. The current workstation tests still run on licensed 16.4.6.2414."
       ],
       "evidence_paths": [
         "capture-one-hosts.json",
@@ -918,11 +919,15 @@
         ".test-results/host-ordinary-minimized-20261121/ordinary-launch.json",
         ".test-results/host-ordinary-minimized-clean-20261121/ordinary-launch.json",
         ".test-results/host-minimized-recipe-20261121/first.ready.json",
-        ".test-results/host-minimized-recipe-20261121/restart.ready.json"
+        ".test-results/host-minimized-recipe-20261121/restart.ready.json",
+        "https://github.com/tkawecki/spektrafilm-darkroom-capture-one/releases/tag/v1.4.0",
+        "https://github.com/tkawecki/spektrafilm-darkroom-capture-one/blob/2a3ad6a/NativePanel/ExportHook.cs#L173-L195",
+        "https://support.captureone.com/hc/en-us/articles/40617282859677-Capture-One-16-9-1-release-notes"
       ],
       "remaining_work": [
         "Extend observed capability diagnostics and independent verification to each supported version, native history, floating and catalog teardown.",
-        "Run the shared source against the exact licensed 16.7.8.3529 host in a disposable catalog. Independently verify actual Viewer paint and geometry, RGB16 native development, both native export routes and recipe behavior including C2PA, Undo, floating, persistence, failure fallback and teardown. Only then admit the signed build fingerprint to the stable manifest."
+        "Run the shared source against the exact licensed 16.7.8.3529 host in a disposable catalog. Independently verify actual Viewer paint and geometry, RGB16 native development, both native export routes and recipe behavior including C2PA, Undo, floating, persistence, failure fallback and teardown. Only then admit the signed build fingerprint to the stable manifest.",
+        "Check the authentic 16.9.1 references and the Export modal owner signature. Use a separate .NET 10 host build when confirmed and verify the native paths before adding that fingerprint. The fork’s reported 16.9.0 result provides adapter evidence only."
       ],
       "original_acceptance_tests": [
         "mock signature drift plus exact installed supported host integration test on copied catalog",
@@ -1666,7 +1671,9 @@
         "Integrate the bounded journal with the save store, including hash-based batch recovery and pending edits. Compatibility publication failures after durable commit keep the edit acknowledged. Repair a lagging mirror before advancing again. Manual recovery verifies the reviewed digest, preserves the damaged journal in recovery and writes the chosen look before retiring the journal. The disposable benchmark measures the integrated writer at 3.85 ms p95 and 4.26 ms p99 over 10,000 edits. The regular panel still starts with the legacy writer for looks without a journal.",
         "Stop a separate process before the first journal publication, then stop a real save-store process after acknowledging its first journal commit while Windows denies compatibility creation. Restart recovers the first acknowledged look without a legacy file. The next edit writes both copies and retains it as the predecessor. Reuse the exclusive writer's validated snapshot and stream its final on-disk digest. A same-length external rewrite is rejected at publication. The 10,000-edit benchmark reduces allocations from 84,243 to 66,563 bytes per edit at roughly 3.85 ms p95. Pass 958 state assertions and 123 joint backup assertions.",
         "Add a disposable-catalog-only journal opt-in to the real WPF durability fixture. With the Viewer active the fixture measures each native slider event and synchronous save, observes current drag and settled paints, and compares journal and loose file hashes after restart. The state suite passes 961 checks including the fixture guard. Capture One exited before readiness, so no new licensed latency or recovery result was recorded.",
-        "Update an older durable recovery checkpoint before publishing a newer look. Reuse an already verified checkpoint on retries. The Windows retire operation verifies and deletes the same open file, leaving a changed or unverified fallback in place. Real locking and forced process-stop fixtures pass for loose and journal writers. An injected Windows disk-full write preserves the previous committed bytes and original HRESULT. All nine Windows suites pass, including 989 state and recovery checks."
+        "Update an older durable recovery checkpoint before publishing a newer look. Reuse an already verified checkpoint on retries. The Windows retire operation verifies and deletes the same open file, leaving a changed or unverified fallback in place. Real locking and forced process-stop fixtures pass for loose and journal writers. An injected Windows disk-full write preserves the previous committed bytes and original HRESULT. All nine Windows suites pass, including 989 state and recovery checks.",
+        "Complete both 10,000-edit licensed 16.4.6 workloads with live native RGB16 Viewer paints, 100 visits each and all four RAW variants. Both restore exactly the same final looks and loose-file hashes after forced process restart. On this workstation the journal reduces p50 from 6.08 to 3.67 ms and p95 from 7.05 to 4.47 ms. P99 is 16.13 ms loose and 16.18 ms journal.",
+        "Enable the bounded journal for ordinary source saves while retaining the existing JSON and verified predecessor. Loose comparison mode requires an explicitly marked disposable catalog. Preserve the typed unsupported-version outcome when a compatibility file was externally replaced. The unchanged licensed look-session fixture passes 109 launch and 17 restart checks, including corruption and recovery. Verify the two journal checksums and exact current payload against the restarted primary. Pass 1,024 state and recovery checks."
       ],
       "evidence_paths": [
         "NativePanel/VariantLookStore.cs",
@@ -1716,10 +1723,14 @@
         ".test-results/journal-native-durability-20261121/donor-catalog-receipt.json",
         ".test-results/recovery-retirement-20261121/contracts/StateContracts.log",
         ".test-results/recovery-retirement-20261121/contracts/summary.json",
-        ".test-results/recovery-retirement-20261121/journal-store/measurement.json"
+        ".test-results/recovery-retirement-20261121/journal-store/measurement.json",
+        ".test-results/native-look-save-comparison-20261128.json",
+        ".test-results/host-live-durability-journal-20261128/restart.passed",
+        ".test-results/host-live-durability-loose-20261128/restart.passed",
+        ".test-results/host-default-look-journal-20261128/default-writer-receipt.json",
+        ".test-results/default-look-journal-state-20261128.log"
       ],
       "remaining_work": [
-        "Verify licensed WPF latency and restart with the Viewer running before enabling journal creation for regular panel saves.",
         "Exercise genuine capacity exhaustion and OS crash or power interruption separately from the verified process stop, sharing locks and injected Windows disk-full error. A simultaneous external rename can still race replacement after its final hash check."
       ],
       "original_acceptance_tests": [

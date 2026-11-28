@@ -23,10 +23,11 @@ public static partial class StartupHook
         const int measuredEdits = 10_000;
         const int gestureLength = 100;
         const int activeEditCadenceMs = 20;
-        var journalSaves = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_JOURNAL_SAVES") == "1";
+        var journalSaves = Field(store, "useGenerationWriter") is true;
         var activeViewer = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_DURABLE_VIEWER") == "1";
-        if (journalSaves && Field(store, "useGenerationWriter") is not true)
-            throw new InvalidOperationException("The native panel did not enable the journal fixture for its disposable catalog.");
+        if ((!journalSaves && Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_JOURNAL_SAVES") == "1")
+            || (journalSaves && Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_LOOSE_LOOK_SAVES") == "1"))
+            throw new InvalidOperationException("The native panel did not select the expected writer for its disposable catalog.");
         var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
         var report = Path.Combine(folder, "last-acknowledged.json");
         var selection = new FixtureSelection(panel);
@@ -94,6 +95,8 @@ public static partial class StartupHook
         }
         var settledPaints = 0;
         var dragPaints = 0;
+        var gesturesWithDragPaint = 0;
+        var variantsWithDragPaint = new HashSet<Guid>();
         for (var gesture = 0; gesture < selectionTimes.Length; gesture++)
         {
             var variant = selection.Variants[gesture % selection.Variants.Length];
@@ -107,6 +110,7 @@ public static partial class StartupHook
             else
                 Call(spatial, "SetEnabled", false);
             var dragFrame = startFrame;
+            var priorDragPaints = dragPaints;
             Call(spatial, "BeginSliderDrag");
             try
             {
@@ -128,7 +132,7 @@ public static partial class StartupHook
                     {
                         await Task.Delay(activeEditCadenceMs);
                         var painted = PaintedFrame(variant);
-                        if (painted is not null && !ReferenceEquals(dragFrame, painted))
+                        if (Field(spatial, "frameCurrent") is false && painted is not null && !ReferenceEquals(dragFrame, painted))
                         {
                             dragPaints++;
                             dragFrame = painted;
@@ -141,13 +145,22 @@ public static partial class StartupHook
             {
                 await WaitForCurrentPaint(variant, startFrame);
                 settledPaints++;
+                if (dragPaints > priorDragPaints)
+                {
+                    gesturesWithDragPaint++;
+                    variantsWithDragPaint.Add(variant);
+                }
             }
             receipts[variant] = CaptureReceipt(variant);
+            if (activeViewer && (gesture + 1) % 10 == 0)
+                File.AppendAllText(Path.Combine(folder, "host-smoke.log"),
+                    $"Native durability progress: {(gesture + 1) * gestureLength}/{measuredEdits} edits, {settledPaints} settled and {dragPaints} drag paints.{Environment.NewLine}");
             await Task.Delay(1);
         }
         if (activeViewer)
         {
-            Check(dragPaints > 0 && settledPaints == selectionTimes.Length, "the native Viewer draws during gestures and settles each edited variant");
+            Check(variantsWithDragPaint.Count == selection.Variants.Length && settledPaints == selectionTimes.Length,
+                "the native Viewer draws during gestures on every RAW variant and settles every visit");
             // Keep both master states in the restart receipt after the active run.
             for (var index = 0; index < selection.Variants.Length; index++)
             {
@@ -171,6 +184,8 @@ public static partial class StartupHook
             activeViewer,
             editCadenceMs = activeViewer ? activeEditCadenceMs : 0,
             dragPaints,
+            gesturesWithDragPaint,
+            variantsWithDragPaint = variantsWithDragPaint.Count,
             settledPaints,
             SliderEventAndSaveMs = Percentiles(eventTimes),
             SelectionAndLoadMs = Percentiles(selectionTimes),
@@ -189,11 +204,13 @@ public static partial class StartupHook
             while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20))
             {
                 if (Field(spatial, "frameCurrent") is true && Field(spatial, "pending") is null
+                    && Field(spatial, "source") is { } developed && Prop(developed, "BitDepth") is 16
                     && PaintedFrame(variant) is { } frame && !ReferenceEquals(previous, frame))
                     return frame;
                 await Task.Delay(15);
             }
-            throw new TimeoutException("The active durability fixture did not paint a settled Viewer frame for the selected variant.");
+            throw new TimeoutException($"The active durability fixture did not paint a settled RGB16 Viewer frame for {variant}. "
+                + ((TextBlock)Field(spatial, "status")!).Text);
         }
     }
 

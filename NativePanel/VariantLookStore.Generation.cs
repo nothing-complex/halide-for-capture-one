@@ -33,6 +33,9 @@ internal sealed partial class VariantLookStore
         if (loose is null) return false;
         if (loose.AsSpan().SequenceEqual(generation.Current)) return true;
         if (generation.Previous is { } previous && loose.AsSpan().SequenceEqual(previous)) return false;
+        // Keep the unsupported-version outcome for an externally replaced file
+        // while both its bytes and the verified journal still exist.
+        PanelFiles.DecodePreset<VariantLook>(loose, CheckVersion);
         throw new InvalidDataException("The saved look file conflicts with the saved journal. Both versions were kept.");
     }
 
