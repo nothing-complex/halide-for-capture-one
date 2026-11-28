@@ -262,7 +262,7 @@ if ($NativeWorkspaceOrder) {
     $CheckOrdinaryLaunch=$true
 }
 if ($NativeTabRemoval -and (!$NativeSettingsConfig -or $NativeWorkspaceSwitch -or $NativeWorkspaceOrder -or $FloatingWorkspaceLayout -or
-    $SkipRestart -or $ShowTool -or $CheckOrdinaryLaunch -or $UpgradeFromPackage -or $NativeEffectExport -or
+    $ShowTool -or $CheckOrdinaryLaunch -or $UpgradeFromPackage -or $NativeEffectExport -or
     $CatalogIsolation -or $ConcurrentCatalogs -or $CalibrationChart)) {
     throw 'Native tab removal needs separate disposable launches with verified settings and workspace backups.'
 }
@@ -944,6 +944,7 @@ $names=@(
     'SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT','SPEKTRAFILM_HOST_MOVED_LOOK_BACKUP',
     'SPEKTRAFILM_SHOW_TOOL','SPEKTRAFILM_HOST_PROOF_TEST','SPEKTRAFILM_HOST_CATALOG_ISOLATION',
     'SPEKTRAFILM_HOST_VIEWER_LAYOUTS','SPEKTRAFILM_HOST_FLOATING_WORKSPACE','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_ORDER','SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL',
+    'SPEKTRAFILM_HOST_NATIVE_TAB_REVEAL_ONLY',
     'SPEKTRAFILM_HOST_DURABLE_EDITS','SPEKTRAFILM_HOST_JOURNAL_SAVES','SPEKTRAFILM_HOST_LOOSE_LOOK_SAVES','SPEKTRAFILM_HOST_DURABLE_VIEWER',
     'SPEKTRAFILM_HOST_SLIDER_INTERACTION','SPEKTRAFILM_HOST_GRAIN_RECOVERY','SPEKTRAFILM_HOST_OPTICAL_AVAILABILITY','SPEKTRAFILM_HOST_LOOK_BATCH','SPEKTRAFILM_HOST_BATCH_EXPORT','SPEKTRAFILM_HOST_VARIANT_LINEAGE','SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS','SPEKTRAFILM_HOST_LOOK_SESSION','SPEKTRAFILM_HOST_LOOK_PARITY','SPEKTRAFILM_HOST_RECORD_LOOK_SOURCES','SPEKTRAFILM_HOST_METADATA_FIXTURE',
     'SPEKTRAFILM_HOST_VIEWER_CHURN','SPEKTRAFILM_HOST_VIEWER_CHURN_RESOLUTION','SPEKTRAFILM_HOST_VIEWER_TELEMETRY_SECONDS','SPEKTRAFILM_HOST_EXPORT_INTERRUPTION',
@@ -983,6 +984,7 @@ try {
     $env:SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH=if($NativeWorkspaceSwitch){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_WORKSPACE_ORDER=$workspaceFixtureName
     $env:SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL=if($NativeTabRemoval){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_NATIVE_TAB_REVEAL_ONLY=if($NativeTabRemoval -and $SkipRestart){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_DURABLE_EDITS=if($DurableSliderEdits){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_JOURNAL_SAVES=if($JournalLookSaves){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_LOOSE_LOOK_SAVES=if($LooseLookSaves){'1'}else{$null}
@@ -1013,7 +1015,7 @@ try {
     $env:SPEKTRAFILM_HOST_NATIVE_DEVELOPMENT_DEADLINE=if($NativeDevelopmentDeadline){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_DEVELOPMENT_LEASE=if($DevelopmentLeaseFixtureDirectory){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_DEVICE_LOSS=if($DeviceLossFixtureDirectory){'1'}else{$null}
-    $phases=if($OrdinaryLaunchOnly){@()}elseif($NativeLookClipboard){@('A-first','B-first')}elseif($CatalogIsolation){@('A-first','B-first','A-restart','B-restart')}elseif($NativeTabRemoval){@('first','restart','restore-tab')}elseif($SkipRestart -or $ViewerLayouts){@('first')}else{@('first','restart')}
+    $phases=if($OrdinaryLaunchOnly){@()}elseif($NativeLookClipboard){@('A-first','B-first')}elseif($CatalogIsolation){@('A-first','B-first','A-restart','B-restart')}elseif($NativeTabRemoval -and !$SkipRestart){@('first','restart','restore-tab')}elseif($SkipRestart -or $ViewerLayouts){@('first')}else{@('first','restart')}
     if (!$OrdinaryLaunchOnly -and !$SkipRestart -and !$CatalogIsolation -and !$ViewerLayouts -and !$DurableSliderEdits) { [IO.File]::WriteAllText((Join-Path $folder 'verify-grain-restart.marker'), 'test only') }
     foreach($phase in $phases){
         [IO.File]::WriteAllText((Join-Path $folder 'phase.txt'),$phase)
@@ -1044,7 +1046,8 @@ try {
                 $process.Refresh()
             }
             Get-Content -LiteralPath $result
-            if (($NativeVariantLineage -or $NativeWorkspaceOrder -or $NativeTabRemoval -or ($NativeEffectRecipeRestart -and $phase -eq 'first')) -and !$process.HasExited) {
+            if (($NativeVariantLineage -or $NativeWorkspaceOrder -or ($NativeTabRemoval -and !$SkipRestart) -or
+                ($NativeEffectRecipeRestart -and $phase -eq 'first')) -and !$process.HasExited) {
                 # Capture One owns persistence of its catalog settings and variants.
                 if (!$process.CloseMainWindow() -or !$process.WaitForExit(20000) -or $process.ExitCode -ne 0) {
                     throw 'Capture One did not finish a clean close of the disposable catalog.'

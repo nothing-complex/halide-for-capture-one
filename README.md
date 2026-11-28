@@ -53,7 +53,7 @@ The PowerShell and portable launchers keep the workspace’s selected tab. Add `
 
 Move the Spektrafilm tab using Capture One’s tab controls. Spektrafilm remembers its position in the active workspace and restores it the next time you open that workspace through the launcher.
 
-Capture One’s **Remove Tool Tab** command hides the Spektrafilm tab for that workspace. The live look and native Export still use your saved edits. To show the tab again, close Capture One and reopen it through the Spektrafilm desktop shortcut or with `-ShowTool`.
+Capture One’s **Remove Tool Tab** command hides the Spektrafilm tab for that workspace. The live look and native Export still use your saved edits. Choose **Window → Show Spektrafilm Tool** to bring the tab back while Capture One is open. The Spektrafilm desktop shortcut and `-ShowTool` also open the tab on launch.
 
 ## Saved looks
 

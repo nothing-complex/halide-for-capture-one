@@ -8,11 +8,13 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Forms.Integration;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Forms = System.Windows.Forms;
 
 public static partial class StartupHook
 {
@@ -20,6 +22,7 @@ public static partial class StartupHook
     {
         const double exposure = .73;
         var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
+        var revealOnly = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_NATIVE_TAB_REVEAL_ONLY") == "1";
         var nativeTool = Prop(hosted, "Tool")!;
         var tabField = hook.GetField("tab", Flags)!;
         var hostedField = hook.GetField("hostedTool", Flags)!;
@@ -52,6 +55,12 @@ public static partial class StartupHook
             var bridge = exportField.GetValue(null)!;
             var binding = bindingField.GetValue(null)!;
 
+            if (revealOnly)
+            {
+                OpenFromWindowMenu();
+                await WaitFor(() => ReferenceEquals(Prop(palette, "Current"), tab), "selection from the Window menu");
+                Check(ReferenceEquals(hostedField.GetValue(null), hosted), "the Window command selects an existing tool without replacing its session");
+            }
             AnswerNativeRemoval(approve: false);
             Check(tabs.Contains(tab) && Prop(binding, "IsHidden") is false,
                 "canceling Capture One's removal prompt leaves the original visible tab");
@@ -63,6 +72,30 @@ public static partial class StartupHook
                 "the watchdog respects confirmed removal while keeping the original running film session");
             Check(Prop(panel, "ViewerStatus")?.ToString() == "Visible" && Prop(hosted, "IsSpektraExportActive") is true
                 && Equals(value.GetValue(slider), exposure), "removing the tab preserves the live Viewer, film export route and saved look");
+
+            if (revealOnly)
+            {
+                var menuType = OpenFromWindowMenu();
+                await WaitFor(() => HasLiveTab() && Prop(bindingField.GetValue(null)!, "IsHidden") is false
+                    && ReferenceEquals(Prop(palette, "Current"), tabField.GetValue(null)), "the Window menu restore");
+                var replacement = hostedField.GetValue(null)!;
+                var restoredPanel = Field(replacement, "panel")!;
+                await WaitFor(() => Prop(restoredPanel, "ViewerStatus")?.ToString() == "Visible", "the restored film Viewer");
+                Check(!ReferenceEquals(replacement, hosted) && Equals(Prop(Field(restoredPanel, "exposure")!, "Value"), exposure)
+                    && Prop(restoredPanel, "ExportBridgeStatus")?.ToString() == "Connected",
+                    "Window menu restore selects one replacement tool and retains the exact saved edit and native Export");
+                using var preferences = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "Panel preferences.json")));
+                var placement = preferences.RootElement.GetProperty("WorkspaceTabs").GetProperty(key);
+                Check(!placement.TryGetProperty("Hidden", out var hidden) || hidden.ValueKind == JsonValueKind.False,
+                    "restoring the tool clears the hidden preference in the durable workspace placement");
+                OpenFromWindowMenu();
+                await ((FrameworkElement)restoredPanel).Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                Check(HasLiveTab() && ReferenceEquals(hostedField.GetValue(null), replacement),
+                    "using the Window command repeatedly leaves one tool and one live film session");
+                File.WriteAllText(receiptPath, JsonSerializer.Serialize(new { key, variant, exposure, menuType, restored = true }));
+                File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native Window menu and tab restore assertions");
+                return;
+            }
 
             var output = Path.Combine(folder, "native-hidden-tab-export.png");
             Check(await ((Task<bool>)Call(spatial, "ExportWithDestinationAsync", true, null,
@@ -106,6 +139,29 @@ public static partial class StartupHook
                     "an explicit Spektrafilm launch restores exactly one tab and selects it");
         }
         File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native tab removal and restore assertions");
+
+        string OpenFromWindowMenu()
+        {
+            var main = Field(hosted, "mainWindow")!;
+            if (Field(main, "isExperimentalWPFMenuOn") is true)
+            {
+                var elementHost = (ElementHost)Field(main, "m_mainMenuHost")!;
+                var model = ((FrameworkElement)elementHost.Child).DataContext;
+                var windowMenu = Prop(model, "WindowMenuItem")!;
+                var entries = (IEnumerable)Prop(windowMenu, "SubItems")!;
+                var entry = entries.Cast<object>().Single(item => Equals(Prop(item, "DisplayName"), "Show Spektrafilm Tool"));
+                var command = (ICommand)Prop(entry, "Command")!;
+                Check(command.CanExecute(null), "Capture One's Window menu has one enabled Spektrafilm command");
+                command.Execute(null);
+                return "WPF";
+            }
+            var menu = (Forms.ToolStripMenuItem)Field(main, "windowToolStripMenuItem")!;
+            var itemToClick = menu.DropDownItems.OfType<Forms.ToolStripMenuItem>().Single(item => item.Name == "SpektrafilmRevealTool");
+            Check(itemToClick.Enabled && itemToClick.Text == "Show Spektrafilm Tool",
+                "Capture One's Window menu has one enabled Spektrafilm command");
+            itemToClick.PerformClick();
+            return "WinForms";
+        }
 
         bool HasLiveTab()
         {

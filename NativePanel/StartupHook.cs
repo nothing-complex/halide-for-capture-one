@@ -39,6 +39,7 @@ internal static class StartupHook
     private static SpektraFilmTool.HostedTool? hostedTool;
     private static WorkspaceToolTab? workspaceTab;
     private static ExportHook? exportHook;
+    private static Action? removeRevealMenu;
     private static IInspectorPaletteTabViewModel? previousTab;
     private static Forms.Form? window;
     private static string? lastState;
@@ -237,7 +238,8 @@ internal static class StartupHook
         return ReferenceEquals(hostedTool, tool);
     }
 
-    private static void Attach(Forms.Form form, InspectorPaletteViewModel palette, ICaptureOneDocument document)
+    private static void Attach(Forms.Form form, InspectorPaletteViewModel palette, ICaptureOneDocument document,
+        bool reveal = false)
     {
         var bus = MessageBusProvider.DefaultInstance;
         var priorSelection = palette.Current;
@@ -248,7 +250,8 @@ internal static class StartupHook
         var manager = SpektraFilmTool.HostedTool.FindWorkspaceManager(form);
         var key = manager?.ActiveWorkspace is { } workspace ? WorkspaceToolTab.Key(workspace) : null;
         var placement = key is null ? null : PanelPreferences.Current.WorkspaceTabs?.GetValueOrDefault(key);
-        var hideTab = placement is { Hidden: true } && !showToolOnLaunch;
+        var selectFilmTab = showToolOnLaunch || reveal;
+        var hideTab = placement is { Hidden: true } && !selectFilmTab;
         var id = legacyTabs.FirstOrDefault().Tab?.Name ?? FindFreeTabSlot(palette.Tabs.Select(item => item.Name))
             ?? (hideTab ? CustomTabIds[0] : throw new InvalidOperationException($"Remove an unused custom tool tab to make room for {ProductName}."));
         var newTab = new FilmToolsTab(id, bus.GlobalBus, document)
@@ -274,7 +277,7 @@ internal static class StartupHook
                 palette.Tabs.Insert(index, newTab);
             }
             var selected = hideTab ? lastUserTab ?? palette.Tabs.FirstOrDefault()
-                : showToolOnLaunch || lastUserTab is null ? newTab : lastUserTab;
+                : selectFilmTab || lastUserTab is null ? newTab : lastUserTab;
             if (!ReferenceEquals(palette.Current, selected)) SelectTab(palette, selected);
         }
         catch
@@ -307,7 +310,56 @@ internal static class StartupHook
         AttachExport(form, hosted);
         if (manager is not null)
             workspaceTab = new WorkspaceToolTab(manager, bus.GlobalBus, palette, newTab, hosted.Tool, lastUserTab, hideTab ? key : null);
+        try
+        {
+            removeRevealMenu = NativeToolRevealMenu.Attach(form, () =>
+            {
+                if (dispatcher is { HasShutdownStarted: false } ui)
+                    _ = ui.BeginInvoke(DispatcherPriority.Background, new Action(() => RevealTool(form)));
+            });
+        }
+        catch (Exception error)
+        {
+            Log("Could not add the Spektrafilm command to Capture One’s Window menu: " + error.GetBaseException().Message);
+        }
         hosted.LoadControls();
+    }
+
+    private static void RevealTool(Forms.Form form)
+    {
+        if (!ReferenceEquals(form, window) || hostedTool is not { } hosted || owner is not { } palette)
+            return;
+        try
+        {
+            var manager = HostDocumentAccess.Current();
+            var document = manager?.ActiveDocument();
+            if (document is null || !ReferenceEquals(document, hosted.Document)
+                || !ApprovedCatalog.IsApproved(manager?.ActivePath(), document.Path)
+                || !ReferenceEquals(HostDocumentAccess.Palette(form), palette))
+                return;
+            if (tab is { } visible && palette.Tabs.Contains(visible) && visible.AllTools.Contains(hosted.Tool))
+            {
+                SelectTab(palette, visible);
+                return;
+            }
+            if (FindFreeTabSlot(palette.Tabs.Select(item => item.Name)) is null)
+                throw new InvalidOperationException("Remove an unused custom tool tab to make room for Spektrafilm.");
+            if (!hosted.ProtectPendingLooks())
+                throw new InvalidOperationException("Spektrafilm needs to save the pending look before reopening its tool.");
+
+            // The native Remove command disposes its inspector control. Reuse
+            // the workspace attachment path to give the saved look a new tab.
+            RetireAttachment(saveWorkspace: false, keepAcceptedExport: true);
+            Attach(form, palette, document, reveal: true);
+            hostedTool?.ReportLaunchHealth();
+        }
+        catch (Exception error)
+        {
+            EnsureRecoveryWatchdog();
+            Log("Could not show the Spektrafilm tool: " + error.GetBaseException().Message);
+            Forms.MessageBox.Show(form, error.GetBaseException().Message, ProductName,
+                Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Warning);
+        }
     }
 
     private static bool IsLegacyFilmTab(IInspectorPaletteTabViewModel tab) =>
@@ -426,6 +478,8 @@ internal static class StartupHook
         var oldTool = hostedTool;
         var oldExport = exportHook;
         var oldPrevious = previousTab;
+        var removeMenu = removeRevealMenu;
+        removeRevealMenu = null;
         var disposeHiddenTab = workspaceTab?.OwnsHiddenTab == true;
         workspaceTab?.Dispose();
         workspaceTab = null;
@@ -440,7 +494,12 @@ internal static class StartupHook
             originalWindow.FormClosing -= OnFormClosing;
         oldTool?.SetExportBridgeStatus(ExportBridgeState.Detached);
         LaunchHealth.Report(LaunchPhase.WaitingForPalette, ExportBridgeState.Detached);
-        try { oldExport?.Dispose(); }
+        try
+        {
+            try { removeMenu?.Invoke(); }
+            catch (Exception error) { Log("Could not detach the Spektrafilm Window command: " + error.GetBaseException().Message); }
+            oldExport?.Dispose();
+        }
         finally
         {
             try { oldTool?.Retire(keepAcceptedExport); }
