@@ -430,7 +430,9 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
 
     private async Task<bool> ReserveGpuAsync(Process child, GpuRenderPlan plan, GpuWorkPriority priority, CancellationToken token)
     {
-        var reservation = await GpuRenderAdmission.Shared.AcquireAsync(plan, priority, token).ConfigureAwait(false);
+        var reservation = OperatingSystem.IsWindows()
+            ? await WindowsGpuRenderAdmission.AcquireAsync(plan, priority, child, token).ConfigureAwait(false)
+            : await GpuRenderAdmission.Shared.AcquireAsync(plan, priority, token).ConfigureAwait(false);
         lock (sync)
         {
             if (ReferenceEquals(process, child) && !disposed && !token.IsCancellationRequested)

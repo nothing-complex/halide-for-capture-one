@@ -1172,7 +1172,8 @@
         "Record the actual Vulkan memory heap for every transient buffer. Credit only the selected device-local heap when using its reported budget. The wider RTX suite excludes up to 137,362,784 prior cached bytes from that credit, while all 16 complete 24 and 45 MP Viewer and float export replies match audit.30. Both physical adapters also pass the warmed graph and synthetic pressure contracts. The same worker passes 129 licensed native stacked-effects and profile assertions on both launches and verifies all nine recipe files against their backups.",
         "A numbered pre-render request reports the selected Vulkan device UUID and heap, driver budget and usage, retained and reclaimable allocation bytes, and the next full-frame estimate before pixel upload. Separate the shared reported heap budget from each worker's existing conservative tile-planning ceiling. The worker still checks current memory again after admission.",
         "When a same-heap interactive or output request is short of shared headroom, probe idle Viewer workers for their reclaimable bytes. Only a worker still idle and owning the same residency record can be retired. Refresh the requesting plan after process exit. Active jobs and speculative warm-up are protected. Pass 192 managed client checks and retire a real RTX 3090 Viewer rendering a 3000 × 2000 frame under a synthetic competing budget. The next worker produces byte-identical pixels. The warm request took 8.09 ms and the first request after reclamation took 417.78 ms. Pass 32 existing physical Vulkan checks.",
-        "Refresh admission for interactive or export requests that actually spent time in the queue. Release a completed worker's pipe turn before waking the queued job, which rechecks and can retire that now-idle same-heap worker. Pass 196 managed checks and eight physical idle-worker assertions on RTX 3090. An initially active 6 MP Viewer finishes under a competing simulated budget, then its worker exits before the output resumes. The finished frame and its regenerated packed output match byte for byte."
+        "Refresh admission for interactive or export requests that actually spent time in the queue. Release a completed worker's pipe turn before waking the queued job, which rechecks and can retire that now-idle same-heap worker. Pass 196 managed checks and eight physical idle-worker assertions on RTX 3090. An initially active 6 MP Viewer finishes under a competing simulated budget, then its worker exits before the output resumes. The finished frame and its regenerated packed output match byte for byte.",
+        "Share active render estimates per Vulkan heap across Windows processes in one account and session. The renderer pins a named mapping and its live marker, so a Capture One process termination retains the estimate as long as its child can still own GPU memory. The 211-check managed suite verifies eventual reclaim, cancellation, independent heaps, priority and accepting jobs that fit. Separate RTX 3090 controller processes verify byte-identical packed and float replies in concurrent 6 and 24 MP work and queued 6 and 60 MP work."
       ],
       "evidence_paths": [
         "qa/renderer-benchmark.py",
@@ -1215,11 +1216,16 @@
         ".test-results/managed-idle-physical-reclamation-20261121.json",
         ".test-results/managed-idle-physical-regression-20261121.log",
         ".test-results/queued-viewer-residency-20261121/idle-result.json",
-        ".test-results/queued-viewer-residency-20261121/physical-regression.log"
+        ".test-results/queued-viewer-residency-20261121/physical-regression.log",
+        "NativePanel/WindowsGpuRenderAdmission.cs",
+        "tests/renderer/CrossProcessAdmission.cs",
+        ".test-results/cross-host-gpu-20261128/managed.log",
+        ".test-results/cross-host-gpu-20261128/room.json",
+        ".test-results/cross-host-gpu-20261128/pressure.json"
       ],
       "remaining_work": [
         "Calibrate all optics graphs, shared GPU activity and system memory on real 4/6/8 GB hardware from different vendors.",
-        "Complete idle residency accounting across simultaneously active plans. Model incremental tile allocations rather than the full-frame estimate. Measure physical memory pressure across independent host processes and discrete and shared-memory devices.",
+        "Complete idle residency accounting across host processes. Model incremental tile allocations alongside full-frame estimates. Measure real memory pressure across native hosts, Windows user sessions and discrete and shared-memory devices.",
         "The latest 45 MP jointly enabled optics graph uses 10.60 GiB of reported live transient allocations with 1465 px support and a 7 GiB planning target. Profile per-graph scratch by heap, bound working tiles and model temporary overlap when a user actually replaces a large RAW."
       ],
       "original_acceptance_tests": [
@@ -3740,7 +3746,8 @@
         "Extend the verified identity to native local adjustments with resolved ordinary masks. Copy the layer model under Capture One reader locks and independently hash each enabled mask's serialized native buffer in place. The in-development path still uses the original high-depth source snapshot. The masked fixture passes 56 launch and 56 restart assertions, including a native fill, local exposure, counter-only update, and an invert whose normalized model is identical. The mask byte change rejects the approved job and preserves the existing PNG. A deliberate retry reflects the new mask and matches the unmasked reference. All nine recipe files and the original catalog verify. Pass the 50-assertion plain-source regression and match 603 managed host references with signed 16.7.8.3529.",
         "Extend the comparison to local ICC and LCC profile bytes resolved from the current native variant and layers. The old serialized-only ICC inventory missed an active profile. The 42-check ICC fixture replaces valid bytes under the same live ID, proves Capture One resolves the replacement, and verifies an approved export fails with its existing PNG intact. The 47-check LCC fixture uses Capture One's importer and LCC creator on a synthetic flat-field RAW, verifies the exact loaded sidecar and tests a counter-only update with the visible correction retained. An independent reader verifies all three LCC fixture files at RGBA16 with the selected recipe ICC. The plain-source 50-check regression passes. The source catalog, original sidecar and native recipes verify. The signed 16.7 reference build matches all 627 compiled host references.",
         "An interactive Viewer job or output can retire only confirmed idle workers on its Vulkan heap under estimated pressure. Warm-up does not trigger reclamation, and a canceled contender keeps an active Viewer intact. The managed client waits for actual process exit and refreshes the driver plan. The RTX 3090 controlled fixture reopens a 6 MP packed Viewer render byte-exact after retirement. Pass 59 licensed Viewer stress assertions and preserve the donor catalog, including native motion, renderer recovery, durable edits and Export remaining connected. The corrected Auto fixture checks both the native revision and the selected quality tier, and the passing launch retains the original frame at the same revision.",
-        "After waiting in the GPU queue, a managed interactive or export worker checks for a Viewer that became idle. Controlled same-heap pressure verifies true process exit after the active Viewer delivers its last frame. Pass the RTX 3090 overlap and pressure cases with byte-exact packed Viewer and full float export replies."
+        "After waiting in the GPU queue, a managed interactive or export worker checks for a Viewer that became idle. Controlled same-heap pressure verifies true process exit after the active Viewer delivers its last frame. Pass the RTX 3090 overlap and pressure cases with byte-exact packed Viewer and full float export replies.",
+        "Apply the same adapter and heap estimates across all participating Windows processes in one session. Preserve output priority and cancellation and hold active admission across a host crash until the worker exits. The 211 managed checks include abrupt controller exit before a new controller opens the heap. The physical test uses independent controller processes and proves both concurrency when estimates fit and queuing when they exceed budget, with byte-identical replies. Licensed Capture One 16.4.6 passes 89 native Export checks and 80 native Viewer checks on each of two launches. Both donor verifications and the nine native recipe verifications pass."
       ],
       "evidence_paths": [
         "NativePanel/SpatialPreview.cs",
@@ -3787,10 +3794,17 @@
         ".test-results/queued-viewer-residency-20261121/contention-room.json",
         ".test-results/queued-viewer-residency-20261121/contention-pressure.json",
         ".test-results/host-multi-root-recovery-selected-20261128/panel.log",
-        ".test-results/host-multi-root-restart-20261128/panel.log"
+        ".test-results/host-multi-root-restart-20261128/panel.log",
+        "NativePanel/WindowsGpuRenderAdmission.cs",
+        "tests/renderer/CrossProcessAdmission.cs",
+        ".test-results/cross-host-gpu-20261128/managed.log",
+        ".test-results/cross-host-gpu-20261128/room.json",
+        ".test-results/cross-host-gpu-20261128/pressure.json",
+        ".test-results/host-cross-process-gpu-export-20261128/host-smoke.log",
+        ".test-results/host-cross-process-gpu-viewer-20261128/host-smoke.log"
       ],
       "remaining_work": [
-        "Finish admission across separate host processes. Collect a synchronized, unheld p50/p95 comparison using the managed scheduler across more GPUs, parent memory, tile allocations and cancellation stages. Verify the queue-stage change in the licensed Viewer and export routes.",
+        "Collect a synchronized, unheld p50/p95 comparison using the cross-process scheduler across more GPUs, parent memory, tile allocations and cancellation stages. Verify the queue-stage change under deliberate cross-process pressure in the licensed Viewer and export routes.",
         "Verify the naturally occurring in-development counter update as distinct from the earlier before-development wait, and measure normal, masked and sidecar source comparison overhead. Extend physical coverage to additional mask families, including luma and repair layers, and independently verify external profile-library changes and a same-ID LCC payload change. Pending edits, missing handles, unresolved local profiles, an unavailable lock and changed checksums keep the strict export guard.",
         "Shelved after recurrence. The audit.34 drain change and the normalized native-model comparison in audit.35 improved single-photo handling. The November 28 Image Folder batch attempts still observe a spontaneous high-resolution-only revision advance before the first native development and refuse publication. Keep the input checks and preserve the recorded evidence."
       ],

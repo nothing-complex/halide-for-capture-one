@@ -16,6 +16,17 @@ internal static partial class Program
     private static async Task Main(string[] args)
     {
         if (args.Length == 1 && args[0].EndsWith("stream")) { Worker(); return; }
+        if (args is ["--gpu-admission-worker"]) { await Console.In.ReadLineAsync(); return; }
+        if (args is ["--gpu-admission-holder", var device, var workerId])
+        {
+            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+            using var worker = Process.GetProcessById(int.Parse(workerId, CultureInfo.InvariantCulture));
+            using var lease = await WindowsGpuRenderAdmission.AcquireAsync(
+                new(new(Guid.ParseExact(device, "N"), 0), 100, 70), GpuWorkPriority.Output, worker, default);
+            Console.WriteLine("held");
+            await Console.In.ReadLineAsync();
+            return;
+        }
         if (args.Length == 2 && args[0] == "--gpu") { await CheckGpu(args[1]); return; }
         if (args is ["--gpu-idle-reclamation", var idleRuntime, var adapter, var heap, var idleReport])
         {
@@ -23,13 +34,19 @@ internal static partial class Program
                 int.Parse(heap, CultureInfo.InvariantCulture), idleReport);
             return;
         }
-        if (args is ["--gpu-admission", var admissionRuntime, var admissionReport, var admissionScenario])
+        if (args is ["--gpu-admission-export-peer", var peerRuntime, var peerScenario])
+        {
+            await RunGpuExportPeer(peerRuntime, peerScenario == "pressure");
+            return;
+        }
+        if (args is [var mode, var admissionRuntime, var admissionReport, var admissionScenario]
+            && mode is "--gpu-admission" or "--gpu-cross-process-admission")
         {
             await CheckRealGpuAdmission(admissionRuntime, admissionReport, admissionScenario switch
             {
                 "room" => false, "pressure" => true,
                 _ => throw new ArgumentException("Use room or pressure for the GPU admission scenario."),
-            });
+            }, crossProcess: mode == "--gpu-cross-process-admission");
             return;
         }
         if (args is ["--lut-sweep", var runtime, var report]) { await CheckLutSweep(runtime, report); return; }
@@ -39,6 +56,7 @@ internal static partial class Program
         try
         {
             await CheckGpuAdmission();
+            if (OperatingSystem.IsWindows()) await CheckCrossProcessGpuAdmission();
             await CheckWorkerAdmission(scratch);
             await CheckIdleWorkerReclamation(scratch);
             foreach (var malformed in new[] { "status", "fatal", "wrong-request", "length", "truncated", "truncated-header", "error-size",
@@ -699,7 +717,13 @@ internal static partial class Program
         finally { Environment.SetEnvironmentVariable("SPEKTRAFILM_ROOT", previous); }
     }
 
-    private static async Task CheckRealGpuAdmission(string root, string report, bool pressure)
+    private static readonly string[] AdmissionLook = ["--stock", "kodak_portra_400", "--paper", "kodak_portra_endura", "--film-format", "super8",
+        "--halation-amount", "1", "--halation-boost", "1", "--scatter-amount", "0.5",
+        "--camera-diffusion-family", "pro_mist", "--camera-diffusion-strength", "1.5",
+        "--print-diffusion-family", "black_pro_mist", "--print-diffusion-strength", "1.5",
+        "--dir-amount", "1.5", "--scanner-enabled", "true", "--grain-model", "production"];
+
+    private static async Task CheckRealGpuAdmission(string root, string report, bool pressure, bool crossProcess = false)
     {
         const int viewerWidth = 3000, viewerHeight = 2000;
         var (exportWidth, exportHeight) = pressure ? (9504, 6336) : (6000, 4000);
@@ -707,11 +731,7 @@ internal static partial class Program
         Environment.SetEnvironmentVariable("SPEKTRAFILM_ROOT", Path.GetFullPath(root));
         try
         {
-            var look = new[] { "--stock", "kodak_portra_400", "--paper", "kodak_portra_endura", "--film-format", "super8",
-                "--halation-amount", "1", "--halation-boost", "1", "--scatter-amount", "0.5",
-                "--camera-diffusion-family", "pro_mist", "--camera-diffusion-strength", "1.5",
-                "--print-diffusion-family", "black_pro_mist", "--print-diffusion-strength", "1.5",
-                "--dir-amount", "1.5", "--scanner-enabled", "true", "--grain-model", "production" };
+            var look = AdmissionLook;
             var viewerSource = Pixels(viewerWidth * viewerHeight);
             var exportSource = Pixels(exportWidth * exportHeight);
             using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(4));
@@ -739,7 +759,8 @@ internal static partial class Program
             };
             await using var waitingViewer = new OpticalRenderer(nativePreview: true);
             await View(waitingViewer, [.. look, "--film-exposure", "0.1"]);
-            var exportJob = Export(activeExport);
+            using var peer = crossProcess ? StartAdmissionPeer("--gpu-admission-export-peer", root, pressure ? "pressure" : "room") : null;
+            var exportJob = peer is null ? Export(activeExport) : ReadPeerExport(peer);
             Task<string> viewerJob;
             try
             {
@@ -758,19 +779,47 @@ internal static partial class Program
                     Check(!exportJob.IsCompleted, "an independent same-heap Viewer finishes while export is still active when both estimates fit");
                 }
             }
-            finally { releaseDelivery.Set(); }
+            finally
+            {
+                releaseDelivery.Set();
+                if (peer is { HasExited: false }) peer.StandardInput.Close();
+            }
             var actual = await Task.WhenAll(exportJob, viewerJob);
+            if (peer is not null)
+            {
+                await peer.WaitForExitAsync(stop.Token);
+                Check(peer.ExitCode == 0, "the independent managed export process exits cleanly");
+            }
             Check(actual.SequenceEqual(new[] { expectedExport, expectedViewer }), "shared admission preserves every GPU reply byte");
             var wait = waitingViewer.LastRender?.GpuWaitMs;
             Check(pressure ? wait is > 20 : wait is >= 0 and < 20, "the real Viewer wait agrees with its shared heap admission");
             File.WriteAllText(report, JsonSerializer.Serialize(new
             {
                 viewerWidth, viewerHeight, exportWidth, exportHeight, viewerWaitMs = wait,
+                crossProcess,
                 viewerReplySha256 = actual[1], exportReplySha256 = actual[0], packedAndFloatSerialParity = true,
                 scenario = pressure ? "pressure" : "room",
                 minimumExportResponseHoldMs = pressure ? 250 : 0,
             }, new JsonSerializerOptions { WriteIndented = true }));
             Console.WriteLine($"PASS: {checks} physical GPU admission assertions.");
+
+            async Task<string> ReadPeerExport(Process child)
+            {
+                try
+                {
+                    var boundary = await child.StandardOutput.ReadLineAsync(stop.Token);
+                    if (boundary != "vulkan")
+                        throw new InvalidDataException("The separate export controller did not reach its Vulkan boundary.");
+                    exportOnGpu.TrySetResult();
+                    return await child.StandardOutput.ReadLineAsync(stop.Token)
+                        ?? throw new EndOfStreamException("The separate export controller did not deliver its hash.");
+                }
+                catch (Exception error)
+                {
+                    exportOnGpu.TrySetException(error);
+                    throw;
+                }
+            }
         }
         finally { Environment.SetEnvironmentVariable("SPEKTRAFILM_ROOT", previousRoot); }
     }
