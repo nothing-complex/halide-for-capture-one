@@ -22,6 +22,10 @@ internal sealed class RendererDeviceLostException(string detail)
 internal readonly record struct OpticalRenderReceipt(int ProcessId, ulong Request, bool SourceUploaded, bool PackedDisplay,
     string? ParameterContract, string? AssetContract, double? GpuWaitMs);
 
+internal enum ViewerPacking { Unpacked, Srgb, SrgbStrength, ColorStrength }
+
+internal readonly record struct OpticalViewerFrame(byte[] Pixels, OpticalRenderReceipt Receipt);
+
 internal sealed class OpticalRenderer(bool export = false, bool nativePreview = false) : IDisposable, IAsyncDisposable
 {
     private static readonly ConcurrentDictionary<OpticalRenderer, ResidentFrame> ViewerResidency = new();
@@ -58,13 +62,25 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
     internal bool SupportsPackedColorStrength => negotiatedPackedColorStrength;
     internal bool SupportsPackedEnlargerAlpha => negotiatedPackedEnlargerAlpha;
 
-    internal Task<byte[]> RenderAsync(int width, int height, byte[] rgba, string[] arguments, CancellationToken stop,
+    internal async Task<byte[]> RenderAsync(int width, int height, byte[] rgba, string[] arguments, CancellationToken stop,
         bool displayPixels = false) =>
-        RenderWithPriorityAsync(width, height, rgba, arguments, stop, displayPixels, export ? GpuWorkPriority.Output : GpuWorkPriority.Interactive);
+        (await RenderWithPriorityAsync(width, height, rgba, arguments, stop, displayPixels,
+            export ? GpuWorkPriority.Output : GpuWorkPriority.Interactive).ConfigureAwait(false)).Pixels;
 
-    internal Task<byte[]> WarmPreviewAsync(int width, int height, byte[] rgba, string[] arguments, CancellationToken stop,
+    internal async Task<byte[]> WarmPreviewAsync(int width, int height, byte[] rgba, string[] arguments, CancellationToken stop,
         bool displayPixels) =>
-        RenderWithPriorityAsync(width, height, rgba, arguments, stop, displayPixels, GpuWorkPriority.Warmup);
+        (await RenderWithPriorityAsync(width, height, rgba, arguments, stop, displayPixels,
+            GpuWorkPriority.Warmup).ConfigureAwait(false)).Pixels;
+
+    internal Task<OpticalViewerFrame> RenderViewerAsync(int width, int height, byte[] rgba, string[] arguments,
+        CancellationToken stop, ViewerPacking packing, double strength)
+    {
+        if (!nativePreview)
+            throw new InvalidOperationException("Viewer packing requires the native Viewer renderer.");
+        if (!double.IsFinite(strength) || strength <= 0 || strength > 1)
+            throw new ArgumentOutOfRangeException(nameof(strength));
+        return RenderWithPriorityAsync(width, height, rgba, arguments, stop, false, GpuWorkPriority.Interactive, (packing, strength));
+    }
 
     internal async Task<byte[]?> RenderRegionAsync(int width, int height, byte[] rgba, string[] arguments,
         Rectangle region, CancellationToken stop, double? strength = null, bool colorConversion = false)
@@ -90,8 +106,8 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         finally { FinishRequest(); }
     }
 
-    private async Task<byte[]> RenderWithPriorityAsync(int width, int height, byte[] rgba, string[] arguments, CancellationToken stop,
-        bool displayPixels, GpuWorkPriority priority)
+    private async Task<OpticalViewerFrame> RenderWithPriorityAsync(int width, int height, byte[] rgba, string[] arguments, CancellationToken stop,
+        bool displayPixels, GpuWorkPriority priority, (ViewerPacking Mode, double Strength)? viewer = null)
     {
         ValidateRequest(width, height, rgba, arguments, displayPixels);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop, lifetime.Token);
@@ -100,7 +116,9 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             await shutdown.WaitAsync(linked.Token).ConfigureAwait(false);
-            return await RenderCoreAsync(width, height, rgba, arguments, linked.Token, displayPixels, priority).ConfigureAwait(false);
+            var pixels = await RenderCoreAsync(width, height, rgba, arguments, linked.Token, displayPixels, priority,
+                viewer: viewer).ConfigureAwait(false);
+            return new(pixels, LastRender!.Value);
         }
         finally { FinishRequest(); }
     }
@@ -145,7 +163,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
 
     private async Task<byte[]> RenderCoreAsync(int width, int height, byte[] rgba, string[] arguments,
         CancellationToken stop, bool displayPixels, GpuWorkPriority priority, Rectangle? region = null, Process? residentWorker = null,
-        double? displayStrength = null)
+        double? displayStrength = null, (ViewerPacking Mode, double Strength)? viewer = null)
     {
         stop.ThrowIfCancellationRequested();
         var renderer = residentWorker ?? GetProcess();
@@ -170,6 +188,18 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
                 await NegotiateAsync(renderer, token).ConfigureAwait(false);
             if (width > negotiatedMaxEdge || height > negotiatedMaxEdge || (long)width * height > negotiatedMaxPixels)
                 throw new InvalidOperationException("This renderer build cannot process the requested dimensions. Use a matching build or choose a smaller output.");
+            if (viewer is { } preferred)
+            {
+                displayPixels = preferred.Mode switch
+                {
+                    ViewerPacking.Srgb => negotiatedPackedDisplay,
+                    ViewerPacking.SrgbStrength => negotiatedPackedSrgbStrength,
+                    ViewerPacking.ColorStrength => negotiatedPackedColorStrength,
+                    _ => false,
+                };
+                if (displayPixels && preferred.Mode != ViewerPacking.Srgb)
+                    displayStrength = preferred.Strength;
+            }
             if (displayPixels && !negotiatedPackedDisplay)
                 throw new InvalidOperationException("This renderer build does not support packed Viewer pixels.");
             var options = string.Join(' ', arguments);

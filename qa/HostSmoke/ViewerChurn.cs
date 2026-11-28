@@ -289,6 +289,11 @@ public static partial class StartupHook
         var currentVariant = selection.Variants[(visitCount - 1) % selection.Variants.Length];
         await ChangeLookAndPaint(100d, .71);
         var packedReuse = await ChangeLookAndPaint(100d, .76);
+        var workerForComparison = Field(spatial, "renderer")!;
+        var capability = workerForComparison.GetType().GetField("negotiatedPackedSrgbStrength", Flags);
+        var canPackStrength = workerForComparison.GetType().GetMethod("RenderViewerAsync", Flags) is not null
+            && capability?.GetValue(workerForComparison) is true;
+        if (canPackStrength) capability!.SetValue(workerForComparison, false);
         var floatReuse = await ChangeLookAndPaint(50d, .76);
         var blendReusedFloat = Field(spatial, "renderedPixels") is byte[];
         if (!blendReusedFloat)
@@ -324,6 +329,11 @@ public static partial class StartupHook
         File.WriteAllText(Path.Combine(folder, "viewer-warm-stage-timings.json"),
             JsonSerializer.Serialize(new { PackedReuse = warm[packedReuse], FloatReuse = warm[floatReuse], BlendReuse = blendTiming, BlendReusedFloat = blendReusedFloat },
                 new JsonSerializerOptions { WriteIndented = true }));
+        if (canPackStrength)
+        {
+            try { await CompareFullFramePacking(); }
+            finally { capability!.SetValue(workerForComparison, true); }
+        }
 
         lastSource = null;
         var runningWorker = Field(spatial, "renderer") is { } owned ? Field(owned, "process") as Process : null;
@@ -360,7 +370,7 @@ public static partial class StartupHook
                 Samples = timeline,
             }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        await VerifyViewerStageTimings(samples, quality);
+        await VerifyViewerStageTimings(samples, quality, canPackStrength);
         var detailed = new JsonSerializerOptions { WriteIndented = true };
         File.WriteAllText(Path.Combine(folder, "viewer-churn.json"), JsonSerializer.Serialize(new
         {
@@ -393,6 +403,80 @@ public static partial class StartupHook
             }
             throw new TimeoutException("The warm Viewer edit did not paint a settled frame.");
         }
+
+        async Task CompareFullFramePacking()
+        {
+            const int repetitions = 10;
+            var edits = new List<(int Pair, bool Packed, string Edit, int Generation)>();
+            byte[]? control = null, candidate = null;
+            var workerProcess = (int)Prop(Prop(workerForComparison, "LastRender")!, "ProcessId")!;
+            for (var pair = 0; pair < repetitions; pair++)
+            {
+                foreach (var packed in new[] { pair % 2 != 0, pair % 2 == 0 })
+                {
+                    capability!.SetValue(workerForComparison, packed);
+                    await ChangeLookAndPaint(50d, .84);
+                    var optics = await ChangeLookAndPaint(50d, .93);
+                    edits.Add((pair, packed, "exposure", optics));
+                    if (pair == 0)
+                    {
+                        var bitmap = (BitmapSource)Field(spatial, "viewerFrame")!;
+                        var pixels = new byte[bitmap.PixelWidth * 4 * 32];
+                        for (var row = 0; row < 32; row++)
+                            bitmap.CopyPixels(new Int32Rect(0, (row + 1) * bitmap.PixelHeight / 33, bitmap.PixelWidth, 1),
+                                pixels, bitmap.PixelWidth * 4, row * bitmap.PixelWidth * 4);
+                        if (packed) candidate = pixels;
+                        else control = pixels;
+                    }
+                    var strengthOnly = await ChangeLookAndPaint(75d, .93);
+                    edits.Add((pair, packed, "strength", strengthOnly));
+                }
+            }
+            Check(control is not null && candidate is not null && control.Length == candidate.Length,
+                "the managed and packed lanes both painted the same sampled full-frame geometry");
+            int different = 0, peak = 0;
+            bool alpha = true;
+            for (var i = 0; i < control!.Length; i++)
+            {
+                var delta = Math.Abs(control[i] - candidate![i]);
+                if (i % 4 == 3) alpha &= delta == 0;
+                else if (delta != 0) { different++; peak = Math.Max(peak, delta); }
+            }
+            Check(alpha && peak <= 1, "actual native WPF frames agree within one RGB code and preserve exact sampled alpha");
+            var timings = await ReadViewerTimingRecords(edits.Select(edit => edit.Generation).ToHashSet());
+            Check(edits.All(edit => timings.ContainsKey(edit.Generation)), "every paired full-frame edit has a native paint receipt");
+            var rows = edits.Select(edit =>
+            {
+                var timing = timings[edit.Generation];
+                var worker = timing.GetProperty("Worker");
+                bool resident = worker.ValueKind == JsonValueKind.Object && worker.GetProperty("ProcessId").GetInt32() == workerProcess
+                    && !worker.GetProperty("SourceUploaded").GetBoolean() && worker.GetProperty("PackedDisplay").GetBoolean() == edit.Packed;
+                Check(timing.GetProperty("NativeDevelopmentMs").ValueKind == JsonValueKind.Null
+                    && (resident || !edit.Packed && edit.Edit == "strength" && worker.ValueKind == JsonValueKind.Null),
+                    "each timed full-frame edit keeps the exact native source and uses the intended packing route");
+                var pixels = (long)timing.GetProperty("Width").GetInt32() * timing.GetProperty("Height").GetInt32();
+                return new
+                {
+                    edit.Pair, edit.Packed, edit.Edit, ReplyBytes = worker.ValueKind == JsonValueKind.Null ? 0
+                        : pixels * (edit.Packed ? 4 : 16),
+                    RequestToPaintMs = timing.GetProperty("RequestToPaintMs").GetDouble(),
+                    BitmapMs = timing.GetProperty("CreateDisplayBitmapMs").GetDouble(), Timing = timing,
+                };
+            }).ToArray();
+            var summaries = rows.GroupBy(row => (row.Edit, row.Packed)).Select(group =>
+            {
+                var paints = group.Select(row => row.RequestToPaintMs).Order().ToArray();
+                return new { group.Key.Edit, group.Key.Packed, Count = paints.Length,
+                    MedianMs = (paints[(paints.Length - 1) / 2] + paints[paints.Length / 2]) / 2,
+                    P95Ms = paints[(int)Math.Ceiling(.95 * paints.Length) - 1],
+                    MedianBitmapMs = group.Select(row => row.BitmapMs).Order().ElementAt(paints.Length / 2),
+                    MeanReplyBytes = group.Average(row => row.ReplyBytes),
+                };
+            }).ToArray();
+            File.WriteAllText(Path.Combine(folder, "native-full-frame-packing.json"), JsonSerializer.Serialize(
+                new { Rows = rows, Summaries = summaries, SampledRgbCodes = control.Length * 3 / 4, DifferentRgbCodes = different,
+                    PeakRgbCodeError = peak, AlphaExact = alpha }, new JsonSerializerOptions { WriteIndented = true }));
+        }
     }
 
     private static async Task<Dictionary<int, JsonElement>> ReadViewerTimingRecords(HashSet<int> generations)
@@ -419,7 +503,7 @@ public static partial class StartupHook
         return seen;
     }
 
-    private static async Task VerifyViewerStageTimings(IReadOnlyList<ViewerVisit> visits, string quality)
+    private static async Task VerifyViewerStageTimings(IReadOnlyList<ViewerVisit> visits, string quality, bool packedStrength)
     {
         var generations = visits.Select(visit => visit.SettingsGeneration).ToHashSet();
         var seen = await ReadViewerTimingRecords(generations);
@@ -444,7 +528,7 @@ public static partial class StartupHook
                 && timings[2].ValueKind == JsonValueKind.Number && timings[2].GetDouble() > 0
                 && (film ? timings[1].ValueKind == JsonValueKind.Number && timings[1].GetDouble() > 0 && worker.GetProperty("Request").GetUInt64() > 0
                     && worker.GetProperty("ProcessId").GetInt32() > 0 && worker.GetProperty("SourceUploaded").GetBoolean()
-                    && worker.GetProperty("PackedDisplay").GetBoolean() == (visit.StrengthPercent == 100)
+                    && worker.GetProperty("PackedDisplay").GetBoolean() == (visit.StrengthPercent == 100 || packedStrength)
                     && worker.GetProperty("ParameterContract").GetString() is { Length: 64 }
                     : timings[1].ValueKind == JsonValueKind.Null && worker.ValueKind == JsonValueKind.Null),
                 "the actual settled paint timing matches the fixture's native source, settings and worker request");

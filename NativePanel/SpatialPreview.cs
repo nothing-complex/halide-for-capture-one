@@ -2127,30 +2127,34 @@ internal sealed partial class SpatialPreview : IDisposable
                     renderSession.ClearRenderedDisplay();
                     display = null;
                     var completedPixels = renderSession.RenderedPixels;
-                    var displayPixels = strength == 1 && encoding.Id == "srgb" && completedPixels is null;
                     byte[]? packed = null;
                     if (completedPixels is null)
                     {
                         var renderWorker = renderSession.GetRenderer();
                         job.Rendering = true;
-                        byte[] reply;
+                        var packing = strength == 1 && encoding.Id == "srgb" ? ViewerPacking.Srgb
+                            : optics!.Numbers.GetValueOrDefault("enlarger-scale", 1) != 1 ? ViewerPacking.Unpacked
+                            : space == PreviewInputSpace.Srgb && encoding.Id == "srgb"
+                                ? ViewerPacking.SrgbStrength : ViewerPacking.ColorStrength;
+                        OpticalViewerFrame reply;
                         var renderStarted = Stopwatch.GetTimestamp();
                         try
                         {
-                            reply = await renderWorker.RenderAsync(input.Width, input.Height, input.FloatBytes, args, job.Token, displayPixels);
-                            renderReceipt = renderWorker.LastRender;
+                            reply = await renderWorker.RenderViewerAsync(input.Width, input.Height, input.FloatBytes, args,
+                                job.Token, packing, strength);
+                            renderReceipt = reply.Receipt;
                         }
                         finally { job.Rendering = false; }
                         filmRenderMs = Stopwatch.GetElapsedTime(renderStarted).TotalMilliseconds;
                         job.Token.ThrowIfCancellationRequested();
                         if (settingsVersion != inputRevision)
                             return;
-                        if (displayPixels)
-                            packed = reply;
+                        if (reply.Receipt.PackedDisplay)
+                            packed = reply.Pixels;
                         else
                         {
-                            completedPixels = reply;
-                            renderSession.RememberRenderedPixels(reply);
+                            completedPixels = reply.Pixels;
+                            renderSession.RememberRenderedPixels(completedPixels);
                         }
                     }
                     if (settingsVersion != inputRevision)

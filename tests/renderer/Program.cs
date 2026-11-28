@@ -204,6 +204,34 @@ internal static partial class Program
                     "a worker without the optional regional capability continues using complete frames");
             }
             {
+                var root = Setup(scratch, "packed-region-srgb-strength");
+                await using var renderer = new OpticalRenderer(nativePreview: true);
+                var pixels = Pixels(24);
+                var packed = await renderer.RenderViewerAsync(6, 4, pixels, [], default, ViewerPacking.SrgbStrength, .5);
+                var unpacked = await renderer.RenderViewerAsync(6, 4, pixels, [], default, ViewerPacking.ColorStrength, .5);
+                var trace = File.ReadAllLines(Path.Combine(root, "renderer", "trace.txt"));
+                Check(packed.Pixels.Length == 24 * 4 && packed.Receipt is { PackedDisplay: true, SourceUploaded: true }
+                    && trace.Any(line => line.Contains("FRAME8 6 4", StringComparison.Ordinal)
+                        && line.EndsWith("--viewer-strength 0.5", StringComparison.Ordinal)),
+                    "a cold Viewer request can negotiate and upload directly into packed full-frame strength");
+                Check(unpacked.Pixels.Length == pixels.Length && unpacked.Receipt is { PackedDisplay: false, SourceUploaded: false }
+                    && unpacked.Receipt.ProcessId == packed.Receipt.ProcessId && trace.Any(line => line.EndsWith("REUSE 6 4")),
+                    "an older worker returns resident float pixels for unsupported colour conversion");
+            }
+            {
+                var root = Setup(scratch, "packed-region-color-strength");
+                await using var renderer = new OpticalRenderer(nativePreview: true);
+                var pixels = Pixels(24);
+                var options = new[] { "--output-color", "linear_rec709" };
+                var cold = await renderer.RenderViewerAsync(6, 4, pixels, options, default, ViewerPacking.ColorStrength, 1);
+                var warm = await renderer.RenderViewerAsync(6, 4, pixels, options, default, ViewerPacking.ColorStrength, .75);
+                var trace = File.ReadAllLines(Path.Combine(root, "renderer", "trace.txt"));
+                Check(cold.Receipt is { PackedDisplay: true, SourceUploaded: true } && cold.Pixels.Length == 24 * 4
+                    && warm.Receipt is { PackedDisplay: true, SourceUploaded: false } && warm.Pixels.Length == 24 * 4
+                    && trace.Any(line => line.EndsWith("REUSE8 6 4 --output-color linear_rec709 --viewer-strength 0.75")),
+                    "a capable worker packs the full frame after colour conversion at either strength");
+            }
+            {
                 var root = Setup(scratch, "valid-error");
                 using var renderer = new OpticalRenderer(nativePreview: true);
                 await Throws<InvalidOperationException>(() => renderer.RenderAsync(1, 1, Pixels(1), [], default));
@@ -1109,8 +1137,9 @@ internal static partial class Program
                         maxSide = scenario == "limited-dimensions" ? 1 : 16384,
                         maxPixels = scenario switch { "bad-limits" => 0, "limited-dimensions" => 1, _ => 100_000_000 },
                         packedDisplay = scenario != "no-packed",
-                        packedRegion = scenario is "packed-region" or "packed-region-srgb-strength",
-                        packedSrgbStrength = scenario == "packed-region-srgb-strength",
+                        packedRegion = scenario is "packed-region" or "packed-region-srgb-strength" or "packed-region-color-strength",
+                        packedSrgbStrength = scenario is "packed-region-srgb-strength" or "packed-region-color-strength",
+                        packedColorStrength = scenario == "packed-region-color-strength",
                         requestCancellation = scenario.StartsWith("cooperative", StringComparison.Ordinal),
                         gpuPlanSchema = scenario.StartsWith("gpu-plan", StringComparison.Ordinal) ? 1 : 0,
                         frameProgress = scenario.StartsWith("cooperative-progress", StringComparison.Ordinal)
@@ -1207,7 +1236,7 @@ internal static partial class Program
                 case "truncated": Reply(output, 0, [], pixels.Length, request); return;
                 case "truncated-header": Reply(output, 0, [], pixels.Length); return;
                 case "valid-error": Reply(output, 1, "Invalid stock"u8.ToArray(), request: request); break;
-                default: Reply(output, 0, pixels, request: request); break;
+                default: Reply(output, 0, verb.EndsWith('8') ? pixels[..(pixels.Length / 4)] : pixels, request: request); break;
             }
         }
     }
