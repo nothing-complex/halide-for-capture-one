@@ -19,6 +19,7 @@ internal sealed record FilmSlider(string StateKey, string? WorkerKey, string Lab
 
 internal static class FilmControls
 {
+    internal const string SpectralMethodOption = "spectral-method";
     internal static readonly FilmSlider Exposure = new("Exposure", "film-exposure", "Film exposure", -8, 8, 0, .1, "EV");
     internal static readonly FilmSlider PrintExposure = new("PrintExposure", "print-exposure", "Print exposure", -5, 5, 0, .1, "EV");
     internal static readonly FilmSlider Strength = new("Strength", null, "Look strength", 0, 100, 100, 1, "%");

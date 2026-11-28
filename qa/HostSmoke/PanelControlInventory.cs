@@ -364,11 +364,13 @@ public static partial class StartupHook
     private static void VerifyOpticalPrerequisites(object panel, object spatial)
     {
         var mode = (ComboBox)Field(panel, "mode")!;
+        var spectral = (ComboBox)Field(panel, "spectralMethod")!;
         var enabled = (CheckBox)Field(panel, "enableSpektraFilm")!;
         var numbers = (IDictionary)Field(spatial, "values")!;
         var choices = (IDictionary)Field(spatial, "choices")!;
         var toggles = (IDictionary)Field(spatial, "toggles")!;
         var previousMode = mode.SelectedItem;
+        var previousSpectral = spectral.SelectedItem;
         var wasEnabled = enabled.IsChecked;
         var previousSettings = Call(spatial, "CaptureSettings")!;
         void Toggle(string key, bool active) => ((CheckBox)toggles[key]!).IsChecked = active;
@@ -419,9 +421,24 @@ public static partial class StartupHook
             Expect("scanner-white", (CheckBox)toggles["scanner-white"]!, null);
             Expect("scanner-white-level", white, null);
 
+            spectral.SelectedItem = OpticalOption(spectral, "hanatos2025");
             Toggle("color-adaptation", true);
             Toggle("color-input-compression", false);
-            Expect("color-input-compression", (CheckBox)toggles["color-input-compression"]!, "false");
+            var compression = (CheckBox)toggles["color-input-compression"]!;
+            Expect("color-input-compression", compression, "false");
+            spectral.SelectedItem = OpticalOption(spectral, "mallett2019");
+            Expect("color-input-compression", compression, null);
+            var mallettOptics = Call(spatial, "CaptureSettings")!;
+            Check(compression.IsChecked == false && compression.ToolTip is string spectralHint
+                && spectralHint.Contains("Hanatos", StringComparison.Ordinal)
+                && ((CheckBox)toggles["color-curve-smoothing"]!).IsEnabled
+                && !OpticalWire(panel, spatial, mallettOptics).ContainsKey("color-input-compression"),
+                "Mallett retains dormant compression without hiding the other adaptation options or applying it during Export");
+            Call(spatial, "LoadSettings", mallettOptics);
+            spectral.SelectedItem = OpticalOption(spectral, "hanatos2026");
+            Expect("color-input-compression", compression, "false");
+            spectral.SelectedItem = OpticalOption(spectral, "hanatos2025");
+            Expect("color-input-compression", compression, "false");
             Toggle("color-adaptation", false);
             Expect("color-input-compression", (CheckBox)toggles["color-input-compression"]!, null);
             var dormant = Call(spatial, "CaptureSettings")!;
@@ -499,6 +516,7 @@ public static partial class StartupHook
         finally
         {
             mode.SelectedItem = previousMode;
+            spectral.SelectedItem = previousSpectral;
             Call(spatial, "LoadSettings", previousSettings);
             enabled.IsChecked = wasEnabled;
         }

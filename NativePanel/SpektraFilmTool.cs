@@ -832,7 +832,11 @@ internal static class SpektraFilmTool
         private FrameworkElement MakeAdvancedControls()
         {
             var section = new StackPanel();
-            AddStock(section, "spectral-method", "Spectral reconstruction", spectralMethod);
+            AddStock(section, FilmControls.SpectralMethodOption, "Spectral reconstruction", spectralMethod, () =>
+            {
+                opticalPreview.SetSpectralMethod((spectralMethod.SelectedItem as Stock)?.Id);
+                RefreshLook();
+            });
             foreach (var definition in FilmControls.Couplers)
                 AddDevelopment(section, definition);
             return Section("spectral-dir", "Spectral reconstruction and DIR", section);

@@ -80,12 +80,19 @@ internal static class OpticalControlContracts
                     ? condition.Choice is null && HasNumericRange(condition.Key, threshold)
                         && OpticalControls.NumericDependents[condition.Key].Contains(binding)
                     : condition.Choice is { } choiceId
-                    ? OpticalControls.HasChoice(condition.Key, choiceId)
+                    ? condition.Key == FilmControls.SpectralMethodOption
+                        ? choiceId is "hanatos2025" or "hanatos2026"
+                        : OpticalControls.HasChoice(condition.Key, choiceId)
                     : OpticalControls.Parameters[condition.Key].Parameter is OpticalToggle);
         }
         bool On(string _) => true;
-        string Filter(string key) => key == "grain-model" ? "production" : "pro_mist";
-        string NoFilter(string key) => key == "grain-model" ? "production" : "off";
+        string Filter(string key) => key switch
+        {
+            "grain-model" => "production",
+            FilmControls.SpectralMethodOption => "hanatos2025",
+            _ => "pro_mist",
+        };
+        string NoFilter(string key) => key.EndsWith("-diffusion-family", StringComparison.Ordinal) ? "off" : Filter(key);
         double Raised(string key) => FilmControls.Development.TryGetValue(key, out var film)
             ? film.Maximum : ((OpticalSlider)OpticalControls.Parameters[key].Parameter).Maximum;
         bool WithoutOverrides(string key) => !key.StartsWith("custom-", StringComparison.Ordinal);
@@ -143,6 +150,7 @@ internal static class OpticalControlContracts
 
         VerifyNumericStages(check);
         VerifyFilmStages(check);
+        VerifySpectralCompression(check);
         var sliders = OpticalControls.Parameters.Values.Select(option => option.Parameter).OfType<OpticalSlider>().ToArray();
         var random = new Random(20261120);
         for (var index = 0; index < 32; index++)
@@ -173,6 +181,34 @@ internal static class OpticalControlContracts
             ? threshold >= film.Minimum && threshold < film.Maximum
             : OpticalControls.Parameters.TryGetValue(key, out var binding) && binding.Parameter is OpticalSlider optical
                 && threshold >= optical.Minimum && threshold < optical.Maximum;
+
+    private static void VerifySpectralCompression(Action<string, bool> check)
+    {
+        var optics = new SpatialPreview.Settings(new(), new(), new()
+        {
+            ["color-adaptation"] = true,
+            ["color-input-compression"] = false,
+        });
+        var look = new LookSettings("kodak_portra_400", "kodak_portra_endura", 0, 0, 1, "print", "mallett2019", false, []);
+        foreach (var (export, draft) in new[] { (false, false), (false, true), (true, false) })
+        {
+            string[] Arguments(string method) => LookRendererOptions.Build(look with { SpectralMethod = method },
+                "prophoto", "srgb", export, draft, optics, fastSynthesis: false);
+            var mallett = Arguments("mallett2019");
+            var input = Array.IndexOf(mallett, "--input-color");
+            check($"Mallett filters only inactive input spectral compression (export={export}, draft={draft})",
+                !mallett.Contains("--color-input-compression") && mallett.Contains("--color-curve-smoothing")
+                && mallett.Contains("--color-output-chroma-compression")
+                && input >= 0 && mallett[input + 1] == "prophoto");
+            foreach (var method in new[] { "hanatos2025", "hanatos2026" })
+            {
+                var args = Arguments(method);
+                var offset = Array.IndexOf(args, "--color-input-compression");
+                check($"{method} restores the stored compression choice (export={export}, draft={draft})",
+                    offset >= 0 && args[offset + 1] == "false" && optics.Switches["color-input-compression"] == false);
+            }
+        }
+    }
 
     private static void VerifyFilmStages(Action<string, bool> check)
     {

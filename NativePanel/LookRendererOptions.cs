@@ -22,7 +22,8 @@ internal static class LookRendererOptions
             _ => throw new InvalidOperationException($"The saved processing mode '{look.Mode}' is unavailable."),
         };
         var args = new List<string>();
-        string Selected(string key) => optics.Selections.GetValueOrDefault(key, ((OpticalChoice)OpticalControls.Parameters[key].Parameter).Default);
+        string Selected(string key) => key == FilmControls.SpectralMethodOption ? look.SpectralMethod
+            : optics.Selections.GetValueOrDefault(key, ((OpticalChoice)OpticalControls.Parameters[key].Parameter).Default);
         double Number(string key) => OpticalControls.Parameters.TryGetValue(key, out var binding)
             ? ((OpticalSlider)binding.Parameter).ReadSavedValue(optics.Numbers)
             : FilmStage.WireNumber(FilmControls.DevelopmentValue(look.Development, key));
@@ -36,7 +37,7 @@ internal static class LookRendererOptions
         Set("output-color", outputColor);
         var printing = mode == "print";
         Set("mode", mode);
-        Set("spectral-method", look.SpectralMethod);
+        Set(FilmControls.SpectralMethodOption, look.SpectralMethod);
         Set("film-push-pull-mode", look.FilmPushPullMode);
         FilmControls.AppendRendererOptions(look, printing, args);
 

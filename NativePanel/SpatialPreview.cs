@@ -48,6 +48,7 @@ internal sealed partial class SpatialPreview : IDisposable
     private readonly Func<Guid, VariantLook> readBatchLook;
     private readonly Func<LookSettings?> getSettings;
     private readonly Func<string, double> readFilmNumber;
+    private string? spectralMethod;
     private readonly Func<Guid, bool> useSelectedLook;
     private readonly Dictionary<string, NativeSlider> values = new();
     private readonly Dictionary<string, ComboBox> choices = new();
@@ -564,6 +565,13 @@ internal sealed partial class SpatialPreview : IDisposable
     internal void RefreshDirAvailability() =>
         RefreshOpticalAvailability(OpticalControls.NumericDependents[FilmControls.Dir.Driver]);
 
+    internal void SetSpectralMethod(string? method)
+    {
+        if (spectralMethod == method) return;
+        spectralMethod = method;
+        RefreshOpticalAvailability([OpticalControls.Parameters["color-input-compression"]]);
+    }
+
     private void RefreshOpticalAvailability(IEnumerable<OpticalControls.Binding>? affected = null)
     {
         foreach (var binding in affected ?? OpticalControls.ConditionalParameters)
@@ -589,8 +597,8 @@ internal sealed partial class SpatialPreview : IDisposable
     private double ReadNumber(string key) => values.TryGetValue(key, out var slider)
         ? slider.Value : FilmStage.WireNumber(readFilmNumber(key));
 
-    private string SelectedOpticalChoice(string key) => (choices[key].SelectedItem as OpticalOption)?.Id
-        ?? ((OpticalChoice)OpticalControls.Parameters[key].Parameter).Default;
+    private string SelectedOpticalChoice(string key) => key == FilmControls.SpectralMethodOption ? spectralMethod ?? string.Empty
+        : (choices[key].SelectedItem as OpticalOption)?.Id ?? ((OpticalChoice)OpticalControls.Parameters[key].Parameter).Default;
 
     private bool OpticalToggleEnabled(string key) => toggles[key].IsChecked == true;
 

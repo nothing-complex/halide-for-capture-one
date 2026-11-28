@@ -221,7 +221,10 @@ internal static class OpticalControls
         new("optics-color-adaptation", "Color adaptation", [
             new OpticalToggle("color-adaptation", "Color adaptation"),
             new OpticalSection(null, "", [
-                new OpticalToggle("color-input-compression", "Input spectral gamut compression", true),
+                new OpticalSection(null, "", [
+                    new OpticalToggle("color-input-compression", "Input spectral gamut compression", true),
+                ], Requires: new("Choose a Hanatos spectral reconstruction method to use input spectral gamut compression.",
+                    new(FilmControls.SpectralMethodOption, "hanatos2025"), new(FilmControls.SpectralMethodOption, "hanatos2026"))),
                 new OpticalToggle("color-curve-smoothing", "Density curve smoothing", true),
                 new OpticalToggle("color-output-lightness-compression", "Output lightness compression", true),
                 new OpticalToggle("color-output-chroma-compression", "Output chroma compression", true),
