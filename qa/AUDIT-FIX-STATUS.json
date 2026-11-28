@@ -886,7 +886,8 @@
         "Classify the earlier unhooked startup crash through the native crash report and application log. Capture One opened the disposable database and then faulted in WinForms/WPF ElementHost activation before a ready window. The initial minimized ordinary test times out on the native Recents window after crash recovery. After recovery, a fresh minimized launch with both hooks disabled opens the disposable catalog and exits zero. The current 16.4 panel passes 178 licensed native export checks, 78 after restart, and 200 in the separate watermark fixture with the minimized setting. The production host gate and launch settings retain their verified scope.",
         "Review tkawecki’s v1.4.0 fork source at 2a3ad6a. It targets .NET 10 and reports Windows 16.9.0.3894. Its Export window is owned by the factory via m_exportDialogWindow, while the current 16.4 binding uses the MainForm property. The 16-bit native bitmap with an empty C2PA handle overlaps our existing version-aware adapter. Capture One’s latest documented point release is 16.9.1. The current workstation tests still run on licensed 16.4.6.2414.",
         "Adapt native Export dialog ownership for the fork's private factory field and the verified legacy public factory field and main-form slot. Refuse overlapping legacy modal registration and release only the owned window. Pass 20 host-shape assertions and 67 licensed native 16.4 effects-export checks on a disposable catalog. Both native commands retain RGB16 effects and the selected recipe ICC. Separate 16.4.6 and signed-reference 16.7.8 builds have 793 matching host references. The manifest still admits only the licensed verified host.",
-        "Add a metadata-only compatibility probe for the document, comparison and modal bindings that use native reflection. Both Authenticode-valid Capture One 16.4.6.2414 and 16.7.8.3529 assemblies expose the old main-form and factory field pair, with a .NET 8 runtime reference. Current panel rebuilds match 842 typed host references. Synthetic metadata verifies recognition of the fork's factory-owned shape and nonzero exit for an unresolved modal. The shared adapter passes 20 mock signature assertions. No Capture One process or catalog is involved."
+        "Add a metadata-only compatibility probe for the document, comparison and modal bindings that use native reflection. Both Authenticode-valid Capture One 16.4.6.2414 and 16.7.8.3529 assemblies expose the old main-form and factory field pair, with a .NET 8 runtime reference. Current panel rebuilds match 842 typed host references. Synthetic metadata verifies recognition of the fork's factory-owned shape and nonzero exit for an unresolved modal. The shared adapter passes 20 mock signature assertions. No Capture One process or catalog is involved.",
+        "Obtain official 16.9.1.3943 from the public Windows updater and verify Capture One A/S Authenticode on the installer, executable and primary DLL. Extract the reference files without installing. Exact metadata confirms .NET 10, the factory-owned Export window, document ownership method and comparison fields. Add a separate .NET 10 target property and an explicit writable LUT grid span. The same source compiles for both reference sets, sharing 850 native references with two changed bindings for recipe naming and the inspector header. The candidate emits one vendor serialization warning but no direct assembly dependency. The default build passes with zero warnings and all 227 renderer client checks."
       ],
       "evidence_paths": [
         "capture-one-hosts.json",
@@ -936,12 +937,17 @@
         ".test-results/host-private-bindings-20261128/16.7.8.3529.json",
         ".test-results/host-private-bindings-20261128/reference-comparison.json",
         ".test-results/host-private-bindings-20261128/mock-factory-owned.json",
-        ".test-results/host-private-bindings-20261128/mock-unresolved.json"
+        ".test-results/host-private-bindings-20261128/mock-unresolved.json",
+        ".test-results/host1691/installer-receipt.json",
+        ".test-results/host1691/reference-receipt.json",
+        ".test-results/host1691/bindings.json",
+        ".test-results/host1691/compile-receipt.json",
+        ".test-results/host1691/compiled-symbol-comparison.json"
       ],
       "remaining_work": [
         "Extend observed capability diagnostics and independent verification to each supported version, native history, floating and catalog teardown.",
         "Run the shared source against the exact licensed 16.7.8.3529 host in a disposable catalog. Independently verify actual Viewer paint and geometry, RGB16 native development, both native export routes and recipe behavior including C2PA, Undo, floating, persistence, failure fallback and teardown. Only then admit the signed build fingerprint to the stable manifest.",
-        "Use HostReferenceCheck --inspect-host against authentic 16.9.1 references once an official installer or application directory is available. Use a separate .NET 10 host build when confirmed and verify the native paths before adding that fingerprint. The fork’s reported 16.9.0 result and the pure binding checks provide adapter evidence."
+        "Qualify an actual licensed Windows 16.9.1.3943 installation using a disposable upgraded catalog, a separate .NET 10 QA panel with the exact fingerprints and version-specific preferences and recipe backups. Verify native Viewer attachment and paint, RGB16 development, both native Export commands including the new Source Filename token, recipe ICC, C2PA policy, Undo, floating and persistence before adding the fingerprint. The signed exact references, build and native CLR drift are verified separately."
       ],
       "original_acceptance_tests": [
         "mock signature drift plus exact installed supported host integration test on copied catalog",

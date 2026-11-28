@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <CaptureOneTargetFramework Condition="'$(CaptureOneTargetFramework)' == ''">net8.0-windows</CaptureOneTargetFramework>
+    <TargetFramework>$(CaptureOneTargetFramework)</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>

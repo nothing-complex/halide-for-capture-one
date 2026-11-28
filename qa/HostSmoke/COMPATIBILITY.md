@@ -1,4 +1,4 @@
-# Capture One 16.7.8 compatibility QA
+# Capture One compatibility QA
 
 The source fixture targets Windows x64 Capture One **16.7.8.3529**. It builds a separate panel gated to the candidate’s exact version and assembly fingerprint. The builder and runner also verify the executable fingerprint. The production launcher and package use the production host manifest. Viewer and export results come from a running, licensed copy.
 
@@ -11,6 +11,20 @@ $references = 'D:\QA\Extracted Capture One application'
 Get-AuthenticodeSignature -LiteralPath (Join-Path $references 'CaptureOne.dll')
 dotnet run --project qa/HostReferenceCheck/HostReferenceCheck.csproj -c Release -- --inspect-host $references
 ```
+
+## Compile against the Windows 16.9.1 references
+
+The official Windows updater lists build **16.9.1.3943**. Extract its application files from the verified Capture One A/S installer and verify both `CaptureOne.exe` and `CaptureOne.dll` with Authenticode. The current reference receipt identifies `CaptureOne.dll` at SHA-256 `981E80CB024883B6D6AE9308A2BCF86AC0B0DC282FA026E9D878F9234C8179A9`. The native application configuration and managed reference both require .NET 10. [Capture One 16.9.1 release notes](https://support.captureone.com/hc/en-us/articles/40617282859677-Capture-One-16-9-1-release-notes) · [Windows updater feed](https://www.captureone.com/update/capture-one-win.xml) · [Microsoft .NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
+
+```powershell
+$references = 'D:\QA\Extracted Capture One 16.9.1 application'
+$dotnet10 = 'D:\QA\dotnet10\dotnet.exe'
+& $dotnet10 build NativePanel/NativePanel.csproj -c Release `
+    -p:CaptureOneTargetFramework=net10.0-windows "-p:CaptureOneDirectory=$references" `
+    --artifacts-path '.test-results\build-16.9.1'
+```
+
+The two compiled panels share 850 native references. The 16.9.1 panel binds a different `INamingManager.RetrieveName` overload and `InspectorToolHeaderViewModel` constructor, which require the separate build output. The reference build emits one MSBuild warning about the host’s version of `System.Runtime.Serialization.Formatters`. The emitted panel contains no dependency on it. Test the real Viewer, both native Export routes, the Windows Source Filename token, settings reuse and restart on a licensed 16.9.1 installation with a disposable upgraded catalog before admission.
 
 ## Run licensed 16.7.8 checks
 

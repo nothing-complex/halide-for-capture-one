@@ -74,7 +74,7 @@ internal static class NativeLutExporter
     {
         if (size is < 2 or > 65) throw new ArgumentOutOfRangeException(nameof(size));
         var bytes = new byte[checked(size * size * size * 16)];
-        var samples = MemoryMarshal.Cast<byte, float>(bytes);
+        var samples = MemoryMarshal.Cast<byte, float>(bytes.AsSpan());
         var index = 0;
         for (var blue = 0; blue < size; blue++)
         {
