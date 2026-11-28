@@ -309,8 +309,8 @@ internal sealed class SpatialPreview : IDisposable
     internal void VerifyRendererOptions(RendererParameters renderer)
     {
         OpticalControls.VerifyRendererChoices(renderer);
-        foreach (var (key, slider) in values)
-            slider.BindRenderer(renderer, key);
+        foreach (var number in OpticalControls.Parameters.Values.Select(binding => binding.Parameter).OfType<OpticalSlider>())
+            values[number.Key].BindRenderer(renderer, number.Key, number.Integer);
         OpticalControls.VerifyRendererToggles(renderer);
     }
 
@@ -717,7 +717,6 @@ internal sealed class SpatialPreview : IDisposable
         var input = OpticalControls.Inputs.Single(option => option.Id ==
             (strength == 0 ? "srgb" : saved.Optics.Selections.GetValueOrDefault("input-color", "srgb")));
         var encoding = strength == 0 ? "srgb" : saved.Optics.Selections.GetValueOrDefault("output-color", "srgb");
-        ValidateSettings(saved.Optics);
         var arguments = strength == 0 ? Array.Empty<string>()
             : LookRendererOptions.Build(saved.Look, input.Id, encoding, export: true, draft: false, saved.Optics, fastSynthesis: false);
         var original = await Task.Run(() => new OutputPathGuard.OriginalFile(target.SourcePath), token).WaitAsync(token);

@@ -6,9 +6,16 @@ using System.Linq;
 internal abstract record OpticalItem;
 internal abstract record OpticalParameter(string Key, string Label) : OpticalItem;
 internal sealed record OpticalSlider(string Key, string Label, double Minimum, double Maximum, double Initial,
-    double Increment) : OpticalParameter(Key, Label)
+    double Increment, bool Integer = false) : OpticalParameter(Key, Label)
 {
     internal bool Contains(double value) => double.IsFinite(value) && value >= Minimum && value <= Maximum;
+    internal double ReadSavedValue(IReadOnlyDictionary<string, double>? values)
+    {
+        var value = values?.GetValueOrDefault(Key, Initial) ?? Initial;
+        if (!Contains(value))
+            throw new InvalidDataException($"Unsupported saved optical value: {Key}.");
+        return RendererParameters.NormalizeNumericControl(value, Integer);
+    }
 }
 internal sealed record OpticalOption(string Id, string Label);
 internal sealed record OpticalChoice(string Key, string Label, IReadOnlyList<OpticalOption> Options, string Default) : OpticalParameter(Key, Label);
@@ -92,12 +99,12 @@ internal static class OpticalControls
                 new("35", "35 mm"), new("super35", "Super 35"), new("65", "65 mm"), new("70", "IMAX 70"),
             ], "35"),
             new OpticalSection(null, "", [
-                new OpticalSlider("grain-seed", "Seed", 0, 32767, 1, 1),
+                new OpticalSlider("grain-seed", "Seed", 0, 32767, 1, 1, Integer: true),
                 new OpticalSection("optics-particle-grain", "Particle grain", [
                     new OpticalToggle("grain-sublayers", "Use emulsion sublayers", true),
                     new OpticalSection(null, "", [
                         new OpticalSection(null, "", [
-                            new OpticalSlider("grain-sublayer-count", "Sublayers", 1, 8, 1, 1),
+                            new OpticalSlider("grain-sublayer-count", "Sublayers", 1, 8, 1, 1, Integer: true),
                         ], Requires: new("Turn off Use emulsion sublayers to set the fallback count.", new("grain-sublayers", Expected: false))),
                     ], Requires: ParticleModel),
                     new OpticalSection(null, "", [
@@ -131,14 +138,14 @@ internal static class OpticalControls
                 new OpticalSlider("grain-synthesis-amount", "Amount", 0, 3, 1, .05),
                 new OpticalSlider("grain-synthesis-sharpness", "Sharpness", .25, 4, 1, .05),
                 new OpticalSlider("grain-synthesis-quality", "Quality", .25, 4, 1, .05),
-                new OpticalSlider("grain-synthesis-samples", "Samples", 1, 2048, 128, 1),
+                new OpticalSlider("grain-synthesis-samples", "Samples", 1, 2048, 128, 1, Integer: true),
                 new OpticalSlider("grain-synthesis-radius", "Mean radius (µm)", .05, 10, .25, .01),
                 new OpticalSlider("grain-synthesis-radius-sd", "Radius variation", 0, 1, 0, .01),
                 new OpticalSlider("grain-synthesis-observation", "Observation width (µm)", 0, 20, 1, .1),
                 new OpticalSlider("grain-synthesis-cell", "Cell size ratio", .25, 2, 1, .05),
                 new OpticalSlider("grain-synthesis-radius-quantile", "Radius quantile", .95, .9999, .999, .0001),
                 new OpticalSlider("grain-synthesis-epsilon", "Coverage tolerance", .000001, .01, .0001, .000001),
-                new OpticalSlider("grain-synthesis-cell-cap", "Max grains per cell", 1, 128, 32, 1),
+                new OpticalSlider("grain-synthesis-cell-cap", "Max grains per cell", 1, 128, 32, 1, Integer: true),
                 .. Channels("grain-synthesis-radius-scale", "Radius scale", .01, 20, (1.2, 1, 2.5), .01),
                 new OpticalSection(null, "", [.. GrainLayers("grain-synthesis-layer-scale")],
                     Requires: new("Enable layered grain to adjust individual layer scales.", new("grain-synthesis-layered"))),

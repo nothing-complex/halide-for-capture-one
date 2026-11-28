@@ -90,9 +90,9 @@ internal sealed class NativeSlider : Grid
     internal event EventHandler? DragStarted;
     internal event EventHandler? DragCompleted;
 
-    internal void BindRenderer(RendererParameters renderer, string key)
+    internal void BindRenderer(RendererParameters renderer, string key, bool? expectedInteger = null)
     {
-        requiresInteger = renderer.VerifyNumericControl(key, Minimum, Maximum, Initial, Increment);
+        requiresInteger = renderer.VerifyNumericControl(key, Minimum, Maximum, Initial, Increment, expectedInteger);
         PublishValue();
     }
 
@@ -106,7 +106,7 @@ internal sealed class NativeSlider : Grid
             AutomationProperties.SetItemStatus(editor, status);
     }
 
-    private double Normalize(double value) => requiresInteger ? Math.Round(value, MidpointRounding.AwayFromZero) : value;
+    private double Normalize(double value) => RendererParameters.NormalizeNumericControl(value, requiresInteger);
 
     private void PublishValue()
     {

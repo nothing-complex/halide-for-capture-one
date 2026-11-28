@@ -6,6 +6,7 @@ param(
     [string] $CaptureOneDirectory = (Join-Path $env:ProgramFiles 'Capture One\Capture One'),
     [int] $Parallel = 2,
     [switch] $BuildPanel,
+    [switch] $VerifyCompiledControls,
     [switch] $StageRuntime,
     [switch] $SkipSmoke
 )
@@ -81,7 +82,7 @@ if ($parameterManifest.schemaVersion -ne 1 -or $parameterManifest.rendererProtoc
     throw 'The renderer returned an unsupported parameter description.'
 }
 [IO.File]::WriteAllText((Join-Path $output 'parameter-capabilities.json'), $description + "`n", [Text.UTF8Encoding]::new($false))
-if ($BuildPanel) {
+if ($BuildPanel -or $VerifyCompiledControls) {
     Invoke-Checked 'dotnet' @('run', '--project', (Join-Path $PSScriptRoot 'tests\state\StateContracts.csproj'), '-c', 'Release',
         '--', '--verify-compiled-controls', (Join-Path $output 'parameter-capabilities.json'))
 }

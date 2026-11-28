@@ -254,6 +254,7 @@ public static partial class StartupHook
                 SavePanelControlInventory(panel, spatial);
                 VerifyNativeSliderTypes(panel, spatial, store, variant);
                 VerifyOpticalModeDependencies(panel, spatial);
+                await VerifyLegacyBatchLook(panel, spatial, store, window, variant);
                 File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native control inventory assertions");
                 return;
             }

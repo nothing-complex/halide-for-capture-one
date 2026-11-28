@@ -1298,7 +1298,9 @@
         "The optical definition supplies nested prerequisites and disabled-control hints as well as worker argument admission. Metering, both diffusion filters, scanner corrections and color adaptation use the same definition for live controls and frozen native batch arguments. The state suite passes 772 assertions.",
         "The same declarations now cover the four grain models and both layer switches. Conditions preserve the grain-synthesis dependence on shared particle blur and microstructure, and keep film format available independently. The managed suite passes 865 assertions, including the 16 model and switch combinations.",
         "Use the film development definitions to omit all 12 print-only arguments in Scan Negative while retaining every persisted control value. A legacy Developer exhaustion value only blocks the print path, where the panel still explains how to clear it. The state suite passes 965 checks, the 112-control compiled contract passes, and the updated licensed control fixture builds.",
-        "Use the same film and optical control definitions for stable Windows UI Automation IDs, labels and defaults. Expose disabled prerequisites through UI Automation while retaining staged values and default help. Licensed Scan Negative coverage verifies that print stock, the print section and print diffusion announce the Print Simulation prerequisite. The Metering default and its conditional help are independently verified in both states. The state and recovery suite passes 989 checks."
+        "Use the same film and optical control definitions for stable Windows UI Automation IDs, labels and defaults. Expose disabled prerequisites through UI Automation while retaining staged values and default help. Licensed Scan Negative coverage verifies that print stock, the print section and print diffusion announce the Print Simulation prerequisite. The Metering default and its conditional help are independently verified in both states. The state and recovery suite passes 989 checks.",
+        "Interpret sparse version-one looks through the same authored development defaults and integer optical types used by native controls. Keep the saved file unchanged. Batch preflight validates loaded stock, film mode and optics, and preserves dormant inversion in the saved look. Pass 1,024 state checks and 49 licensed Capture One 16.4.6 checks. The exact batch and panel arguments match for sparse development and fractional legacy grain, and all 202 native control entries match the tracked inventory.",
+        "Configure a read-only hosted Windows job to build the real renderer and verify compiled numeric types, ranges, defaults and optical choices. The same build command passes locally with all 112 numeric controls and Vulkan device discovery disabled."
       ],
       "evidence_paths": [
         "NativePanel/LookStateValidation.cs",
@@ -1329,10 +1331,14 @@
         ".test-results/print-stage-20261121/compiled-controls.log",
         ".test-results/print-stage-20261121/host-smoke-build.log",
         ".test-results/host-panel-keyboard-controls-20261128/host-smoke.log",
-        ".test-results/host-panel-scan-focus-20261128/host-smoke.log"
+        ".test-results/host-panel-scan-focus-20261128/host-smoke.log",
+        ".test-results/legacy-render-settings-state-20261128.log",
+        ".test-results/host-legacy-render-settings-20261128/host-smoke.log",
+        ".test-results/ci-compiled-renderer-20261128/build.log",
+        ".github/workflows/contracts.yml"
       ],
       "remaining_work": [
-        "Finish versioned look migration and extend availability checks to remaining backend conditions. Host-independent CI covers numeric look mutations and checks the tracked native inventory. The Windows panel build validates the actual compiled description; the public Windows CI jobs still need the actual compiled renderer matrix."
+        "Extend schema availability checks to the remaining backend conditions and verify any newly added historical schema transitions. Observe the configured public compiled-renderer check on GitHub Actions. The local Windows source build and native control inventory are verified."
       ],
       "original_acceptance_tests": [
         "enumerate all upstream exposed controls and exact wire mappings",
@@ -2078,7 +2084,8 @@
         "The licensed inventory records the actual ranges, units, steps and UI reset values of 112 renderer-facing sliders against their compiled bounds and renderer defaults. Startup refuses incompatible numeric bounds or boolean types. Existing panel reset values and UV/IR off semantics stay intact.",
         "The managed film slider definitions now drive units, range validation, defaults and wire mapping. UI integer behavior comes directly from the compiled parameter type, while old out-of-type fractional values are normalized on load before constructing renderer arguments. The licensed test verifies continuous optics still preserve fractional values.",
         "The optical definitions now drive presentation, persisted ranges and wire option ownership. The Windows panel build checks every managed renderer option type and choice against the actual worker descriptor. All 112 numeric controls accept their authored minimum, default and maximum.",
-        "Apply the same print stage boundary to live preview, native still export and LUT arguments. Both scan encodings produce byte-identical Vulkan frames with and without the dormant print development and optics options. Print Simulation changes with both groups. The standalone worker passes 24 renders across the actual preview and export streams."
+        "Apply the same print stage boundary to live preview, native still export and LUT arguments. Both scan encodings produce byte-identical Vulkan frames with and without the dormant print development and optics options. Print Simulation changes with both groups. The standalone worker passes 24 renders across the actual preview and export streams.",
+        "Use explicit compiled integer types and authored missing-value defaults at the v1 render boundary. The native saved Hanatos 2025 method and fractional continuous optics are preserved, integer controls round as they do in the Viewer, and unsupported film/mode combinations fail before batch development. The new independent source build verifies 112 numeric types and bounds against the actual public worker."
       ],
       "evidence_paths": [
         "stocks.json",
@@ -2100,10 +2107,12 @@
         "NativePanel/OpticalControls.cs",
         "tests/state/OpticalControlContracts.cs",
         ".test-results/host-optical-schema-inventory-20261120",
-        ".test-results/print-stage-20261121/print-scan-vulkan.log"
+        ".test-results/print-stage-20261121/print-scan-vulkan.log",
+        ".test-results/host-legacy-render-settings-20261128/host-smoke.log",
+        ".test-results/ci-compiled-renderer-20261128/build/still-renderer/Release/parameter-capabilities.json"
       ],
       "remaining_work": [
-        "Finish versioned migrations and extend the declared dependencies to the remaining optional renderer capability conditions.",
+        "Extend the declared dependencies to the remaining optional renderer capability conditions. Preserve the verified v1 interpretation when adding subsequent appearance versions.",
         "Check host colour generation against native reference probes on each supported host; a worker accepting an encoding does not prove the exact native RAW transform."
       ],
       "original_acceptance_tests": [
@@ -3783,7 +3792,8 @@
         "The clean, locally tagged 366e25e clone refused packaging without an exact tag. The first tagged run correctly refused a failed contract caused by a deep Windows fixture path. The short-path clone passed all ten mandatory contracts and physical Vulkan smoke, validating a 152-entry ZIP against its manifest. No tag or ZIP was published.",
         "Both GitHub-hosted Windows runners on draft PR #1 uploaded their host-independent JSON receipts through the pinned action. The downloaded summaries each contain nine passing contracts and explicit not-run reasons for Vulkan and licensed Capture One.",
         "A genuine outside fork opened PR 2 against experimental/unchecked-capture-one without upstream write access. The contributor branch predates the audit workflow and currently lists only a skipped third-party check. Fork submission works, while fork-triggered Windows contract execution is still unverified.",
-        "Add the ordinary-only disposable host startup baseline with both managed hooks and build prerequisites removed. It exits with -1 before opening the catalog on the unlocked interactive workstation with the default Windows temp path. The donor and exact native preferences hashes verify. This isolates the current startup failure from the Spektrafilm panel and QA startup hook."
+        "Add the ordinary-only disposable host startup baseline with both managed hooks and build prerequisites removed. It exits with -1 before opening the catalog on the unlocked interactive workstation with the default Windows temp path. The donor and exact native preferences hashes verify. This isolates the current startup failure from the Spektrafilm panel and QA startup hook.",
+        "Add a read-only public Windows Server 2022 compiled-controls job with pinned actions, SDK and loader checksums. Validate workflow YAML, embedded PowerShell and a fresh local renderer build without an available Vulkan device. The hosted job publishes only the compiled descriptor."
       ],
       "evidence_paths": [
         ".github/workflows/contracts.yml",
@@ -3801,10 +3811,11 @@
         ".test-results/contracts-release-required-checks-20261120/manifest.log",
         "D:/Library AI testing/sf-tag-gate-20261120/.test-results/tagged-release-proof.json",
         "https://github.com/nothing-complex/spektrafilm-for-capture-one/actions/runs/44675783266",
-        ".test-results/host-ordinary-launch-only-20261121/proof-settings-receipt.json"
+        ".test-results/host-ordinary-launch-only-20261121/proof-settings-receipt.json",
+        ".test-results/ci-compiled-renderer-20261128/workflow-validation.json"
       ],
       "remaining_work": [
-        "Observe the read-only Windows contract workflow on a fork PR targeting a branch which contains the audited workflow. Keep licensed 16.4 and 16.7 compatibility evidence separate."
+        "Observe the read-only Windows contract workflow and new compiled-controls job on a fork PR targeting a branch which contains the audited workflow. Keep licensed 16.4 and 16.7 compatibility evidence separate."
       ],
       "original_acceptance_tests": [
         "Fork PR can run pure tests without upstream write access or secrets.",

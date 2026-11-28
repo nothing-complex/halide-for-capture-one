@@ -139,6 +139,7 @@ LookGenerationContracts.CheckRecovery(scratch, Check, StartChild);
 LookGenerationContracts.CheckStore(scratch, Check, StartChild, Sample);
 CheckLookEditSession();
 CheckFrozenRendererOptions();
+CheckLegacyRenderDefaults();
 string StateFile(string root, Guid id) => Directory.GetFiles(root, id.ToString("N") + ".json", SearchOption.AllDirectories).Single();
 var root = Path.Combine(scratch, "Variant looks");
 var catalog = Path.Combine(scratch, "test.cocatalogdb");
@@ -1121,6 +1122,54 @@ void CheckFrozenRendererOptions()
     Check("queued renderer arguments stay fixed after changing optical and film settings",
         ReadOption(final, "grain-model") == "synthesis" && ReadOption(draft, "film-gamma") == "1"
         && ReadOption(Build(false, false, false, saved.Look), "film-gamma") == "1.5");
+}
+
+void CheckLegacyRenderDefaults()
+{
+    var legacy = Sample(.7);
+    legacy.Look.Development.Clear();
+    legacy.Optics.Numbers.Clear();
+    legacy.Optics.Selections["grain-model"] = "synthesis";
+    legacy.Optics.Numbers["grain-seed"] = 17.5;
+    legacy.Optics.Numbers["grain-synthesis-samples"] = 79.7;
+    legacy.Optics.Numbers["grain-synthesis-cell-cap"] = 18.49;
+    legacy.Optics.Numbers["camera-diffusion-strength"] = 1.375;
+    legacy.Optics.Selections["camera-diffusion-family"] = "pro_mist";
+    var bytes = JsonSerializer.SerializeToUtf8Bytes(legacy);
+    var saved = PanelFiles.DecodePreset<VariantLook>(bytes);
+    LookStateValidation.Validate(saved);
+    var visible = saved with
+    {
+        Look = saved.Look with { Development = FilmControls.Development.ToDictionary(item => item.Key, item => item.Value.Initial) },
+        Optics = saved.Optics with
+        {
+            Numbers = new(saved.Optics.Numbers, StringComparer.Ordinal)
+            {
+                ["grain-seed"] = 18, ["grain-synthesis-samples"] = 80, ["grain-synthesis-cell-cap"] = 18,
+            },
+        },
+    };
+    foreach (var (mode, inversion) in new[] { ("print", false), ("scan", false), ("scan", true) })
+    {
+        foreach (var (export, draft) in new[] { (false, false), (false, true), (true, false) })
+        {
+            string[] Args(VariantLook value) => LookRendererOptions.Build(value.Look with { Mode = mode, ScanInvert = inversion },
+                "srgb", "srgb", export, draft, value.Optics, false);
+            var args = Args(saved);
+            Check("sparse v1 settings match a fully loaded panel for " + (mode, inversion, export, draft),
+                args.SequenceEqual(Args(visible)) && Option(args, "dir-amount") == "1"
+                && Option(args, "camera-diffusion-strength") == "1.375" && Option(args, "grain-seed") == "18");
+        }
+    }
+    Check("v1 render migration preserves the original saved values and byte representation",
+        bytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(saved)));
+    var sublayers = (OpticalSlider)OpticalControls.Parameters["grain-sublayer-count"].Parameter;
+    Check("legacy fractional sublayer count uses the same integer normalization as native controls",
+        sublayers.ReadSavedValue(new Dictionary<string, double> { [sublayers.Key] = 3.5 }) == 4);
+    Throws<InvalidOperationException>("unknown saved mode cannot silently render as Print Simulation", () =>
+        LookRendererOptions.Build(saved.Look with { Mode = "other" }, "srgb", "srgb", true, false, saved.Optics, false));
+
+    static string Option(string[] args, string key) => args[Array.IndexOf(args, "--" + key) + 1];
 }
 
 static VariantLook Sample(double exposure) => new(new("kodak_portra_400", "kodak_portra_endura", exposure, .2, 1,

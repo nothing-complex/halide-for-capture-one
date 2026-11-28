@@ -1086,7 +1086,12 @@ internal static class SpektraFilmTool
             var saved = looks.ReadOutcome(variant);
             if (saved.ReadOnly)
                 throw new InvalidDataException(saved.Detail ?? "A queued image has an unreadable Spektrafilm look.");
-            return saved.Look ?? defaultLook ?? throw new InvalidOperationException("Wait for the Spektrafilm controls to finish loading.");
+            var look = saved.Look ?? defaultLook ?? throw new InvalidOperationException("Wait for the Spektrafilm controls to finish loading.");
+            ValidateLoadedSettings(look.Look, look.Optics);
+            var (mode, film, _, _) = ResolvePresetStocks(look.Look);
+            return look.Look.ScanInvert && (mode.Id != "scan" || film.Kind != "negative")
+                ? look with { Look = look.Look with { ScanInvert = false } }
+                : look;
         }
         internal ICaptureOneDocument Document => document;
 
@@ -1886,12 +1891,12 @@ internal static class SpektraFilmTool
                 renderer.VerifyOptions("mode", available.Modes.Select(mode => mode.Id));
                 renderer.VerifyOptions("mode", new[] { "print", "scan", "scan_inverted" });
                 renderer.VerifyOptions("film-push-pull-mode", ((Stock[])filmPushPullMode.ItemsSource).Select(choice => choice.Id));
-                exposure.BindRenderer(renderer, FilmControls.Exposure.WorkerKey!);
-                printExposure.BindRenderer(renderer, FilmControls.PrintExposure.WorkerKey!);
+                exposure.BindRenderer(renderer, FilmControls.Exposure.WorkerKey!, expectedInteger: false);
+                printExposure.BindRenderer(renderer, FilmControls.PrintExposure.WorkerKey!, expectedInteger: false);
                 renderer.VerifyBooleanControl("uv-enabled");
                 renderer.VerifyBooleanControl("ir-enabled");
                 foreach (var (stateKey, workerKey) in FilmControls.DevelopmentRendererParameters)
-                    development[stateKey].Slider.BindRenderer(renderer, workerKey);
+                    development[stateKey].Slider.BindRenderer(renderer, workerKey, expectedInteger: false);
                 if (!renderer.SupportsChoice("spectral-method", "hanatos2026")
                     || !available.Films.All(stock => renderer.SupportsHanatos2026(stock.Id)))
                     available = available with { SpectralMethods = available.SpectralMethods.Where(method => method.Id != "hanatos2026").ToArray() };

@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -16,6 +17,82 @@ using System.Windows.Controls;
 public static partial class StartupHook
 {
     private sealed record PanelControl(string Section, string Label, string Kind, string Capability, string? Option = null);
+
+    private static async Task VerifyLegacyBatchLook(object panel, object spatial, object store, object window, Guid variant)
+    {
+        var original = Call(panel, "CaptureLook")!;
+        var saved = JsonSerializer.SerializeToNode(original, original.GetType())!.AsObject();
+        var film = saved["Look"]!.AsObject();
+        film["Film"] = "kodak_portra_400";
+        film["Mode"] = "print";
+        film["SpectralMethod"] = "hanatos2025";
+        film["Development"] = new JsonObject();
+        var optics = saved["Optics"]!.AsObject();
+        optics["Numbers"] = new JsonObject
+        {
+            ["grain-seed"] = 17.5, ["grain-synthesis-samples"] = 79.7, ["grain-synthesis-cell-cap"] = 18.49,
+            ["camera-diffusion-strength"] = 1.375,
+        };
+        optics["Selections"] = new JsonObject
+        {
+            ["grain-model"] = "synthesis", ["camera-diffusion-family"] = "pro_mist",
+        };
+        saved["Enabled"] = true;
+        var legacy = JsonSerializer.Deserialize(saved, original.GetType())!;
+        try
+        {
+            Call(store, "Queue", variant, legacy);
+            Call(store, "FlushVariant", variant);
+            var path = (string)Call(store, "GetPath", variant)!;
+            var before = File.ReadAllBytes(path);
+            var profile = panel.GetType().Assembly.GetType("HostProfile", throwOnError: true)!;
+            var selection = (IEnumerable)profile.GetMethod("CaptureSelectionSet", Flags)!
+                .Invoke(null, new[] { window, Prop(panel, "Document") })!;
+            var item = selection.Cast<object>().Single(entry => Equals(Prop(Prop(entry, "Variant")!, "UUID"), variant));
+            var pending = (Task)Call(spatial, "CaptureBatchSourceAsync", item, CancellationToken.None)!;
+            await pending.WaitAsync(TimeSpan.FromSeconds(15));
+            var arguments = (string[])Prop(Prop(pending, "Result")!, "Arguments")!;
+
+            Call(panel, "InvalidateLookSelection");
+            Call(panel, "SyncSelection");
+            var panelArguments = (string[])Call(spatial, "RendererOptions", Call(panel, "CurrentSettings"), "srgb", "srgb", true, false)!;
+            Check(arguments.SequenceEqual(panelArguments), "native batch preflight and the loaded Viewer look compile identical v1 export arguments");
+            string Option(string key) => arguments[Array.IndexOf(arguments, "--" + key) + 1];
+            Check(Option("dir-amount") == "1" && Option("spectral-method") == "hanatos2025",
+                "native batch uses the panel's inherited development default and retains the saved reconstruction");
+            Check(Option("grain-seed") == "18" && Option("grain-synthesis-samples") == "80"
+                && Option("grain-synthesis-cell-cap") == "18" && Option("camera-diffusion-strength") == "1.375",
+                "native batch rounds legacy integer grain values and preserves fractional optics");
+            Check(before.AsSpan().SequenceEqual(File.ReadAllBytes(path)),
+                "native batch and Viewer load leave the original sparse version-one file intact");
+
+            film["Film"] = "fujifilm_provia_100f";
+            film["Mode"] = "scan";
+            film["ScanInvert"] = true;
+            Call(store, "Queue", variant, JsonSerializer.Deserialize(saved, original.GetType()));
+            Call(store, "FlushVariant", variant);
+            var scan = Call(panel, "ReadBatchLook", variant)!;
+            var stored = Call(store, "Read", variant)!;
+            Check(Prop(Prop(scan, "Look")!, "ScanInvert") is false && Prop(Prop(stored, "Look")!, "ScanInvert") is true,
+                "native batch suppresses inactive positive-film inversion and preserves its staged setting");
+
+            film["Mode"] = "print";
+            Call(store, "Queue", variant, JsonSerializer.Deserialize(saved, original.GetType()));
+            Call(store, "FlushVariant", variant);
+            var invalid = false;
+            try { Call(panel, "ReadBatchLook", variant); }
+            catch (TargetInvocationException error) when (error.InnerException is InvalidDataException inner
+                && inner.Message == "This positive film needs scan mode.") { invalid = true; }
+            Check(invalid, "native batch rejects the same unsupported print and positive-film combination as the panel");
+        }
+        finally
+        {
+            Call(store, "Queue", variant, original);
+            Call(store, "FlushVariant", variant);
+            Call(panel, "InvalidateLookSelection");
+            Call(panel, "SyncSelection");
+        }
+    }
 
     private static void VerifyNativeSliderTypes(object panel, object spatial, object store, Guid variant)
     {

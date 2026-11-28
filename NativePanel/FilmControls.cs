@@ -68,9 +68,11 @@ internal static class FilmControls
 
         void AddDevelopment(IReadOnlyList<FilmSlider> definitions)
         {
+            // Sparse version-one looks inherit the values the panel displays,
+            // including DIR and filter defaults that differ from the worker's.
             foreach (var definition in definitions)
-                if (definition.WorkerKey is { } key && look.Development.TryGetValue(definition.StateKey, out var value))
-                    AddNumber(key, value);
+                if (definition.WorkerKey is { } key)
+                    AddNumber(key, look.Development.GetValueOrDefault(definition.StateKey, definition.Initial));
         }
 
         void AddFilter(string stateKey, string workerKey)

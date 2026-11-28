@@ -12,11 +12,11 @@ internal static class OpticalControlContracts
         var optics = OpticalControls.Parameters.Values.Select(item => item.Parameter).OfType<OpticalSlider>();
         var film = FilmControls.Development.Values.Append(FilmControls.Exposure).Append(FilmControls.PrintExposure)
             .Where(control => control.WorkerKey is not null);
-        var numbers = optics.Select(item => (item.Key, item.Minimum, item.Maximum, item.Initial, item.Increment))
-            .Concat(film.Select(item => (item.WorkerKey!, item.Minimum, item.Maximum, item.Initial, item.Increment))).ToArray();
-        foreach (var (key, minimum, maximum, initial, increment) in numbers)
+        var numbers = optics.Select(item => (item.Key, item.Minimum, item.Maximum, item.Initial, item.Increment, item.Integer))
+            .Concat(film.Select(item => (item.WorkerKey!, item.Minimum, item.Maximum, item.Initial, item.Increment, false))).ToArray();
+        foreach (var (key, minimum, maximum, initial, increment, integer) in numbers)
         {
-            renderer.VerifyNumericControl(key, minimum, maximum, initial, increment);
+            renderer.VerifyNumericControl(key, minimum, maximum, initial, increment, integer);
             foreach (var value in new[] { minimum, initial, maximum })
                 renderer.VerifyArguments(["--" + key, RendererParameters.NumberToken(value)]);
         }

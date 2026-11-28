@@ -13,11 +13,17 @@ internal static class LookRendererOptions
     internal static string[] Build(LookSettings look, string inputColor, string outputColor,
         bool export, bool draft, SpatialPreview.Settings optics, bool fastSynthesis)
     {
-        if (look.Mode is "process_negative" or "process_negatives")
-            throw new InvalidOperationException("Process Negative requires an encoded negative scan as input.");
+        var mode = look.Mode switch
+        {
+            "print" => "print",
+            "scan" => look.ScanInvert ? "scan_inverted" : "scan",
+            "process_negative" or "process_negatives" =>
+                throw new InvalidOperationException("Process Negative requires an encoded negative scan as input."),
+            _ => throw new InvalidOperationException($"The saved processing mode '{look.Mode}' is unavailable."),
+        };
         var args = new List<string>();
         string Selected(string key) => optics.Selections.GetValueOrDefault(key, ((OpticalChoice)OpticalControls.Parameters[key].Parameter).Default);
-        double Number(string key) => optics.Numbers.GetValueOrDefault(key, ((OpticalSlider)OpticalControls.Parameters[key].Parameter).Initial);
+        double Number(string key) => ((OpticalSlider)OpticalControls.Parameters[key].Parameter).ReadSavedValue(optics.Numbers);
         bool IsOn(string key) => optics.Switches.GetValueOrDefault(key, ((OpticalToggle)OpticalControls.Parameters[key].Parameter).Initial);
         void Set(string key, string value) { args.Add("--" + key); args.Add(value); }
         void Numeric(string key, double value) => Set(key, RendererParameters.NumberToken(value));
@@ -26,20 +32,20 @@ internal static class LookRendererOptions
         Set("paper", look.Paper);
         Set("input-color", inputColor);
         Set("output-color", outputColor);
-        var scanning = look.Mode.Contains("scan", StringComparison.Ordinal);
-        Set("mode", scanning ? (look.ScanInvert ? "scan_inverted" : "scan") : "print");
+        var printing = mode == "print";
+        Set("mode", mode);
         Set("spectral-method", look.SpectralMethod);
         Set("film-push-pull-mode", look.FilmPushPullMode);
-        FilmControls.AppendRendererOptions(look, !scanning, args);
+        FilmControls.AppendRendererOptions(look, printing, args);
 
         foreach (var binding in Choices)
-            if (binding.ShouldSend(!scanning, IsOn, Selected))
+            if (binding.ShouldSend(printing, IsOn, Selected))
                 Set(binding.Parameter.Key, Selected(binding.Parameter.Key));
         var fastGrain = !export && (draft || fastSynthesis) && Selected("grain-model") == "synthesis";
         var grainQuality = Math.Min(Number("grain-synthesis-quality"), 2);
         foreach (var binding in Numbers)
         {
-            if (!binding.ShouldSend(!scanning, IsOn, Selected))
+            if (!binding.ShouldSend(printing, IsOn, Selected))
                 continue;
             var key = binding.Parameter.Key;
             var value = Number(key);
@@ -50,7 +56,7 @@ internal static class LookRendererOptions
             Numeric(key, value);
         }
         foreach (var binding in Switches)
-            if (binding.ShouldSend(!scanning, IsOn, Selected))
+            if (binding.ShouldSend(printing, IsOn, Selected))
                 Set(binding.Parameter.Key, IsOn(binding.Parameter.Key) ? "true" : "false");
         return args.ToArray();
     }
