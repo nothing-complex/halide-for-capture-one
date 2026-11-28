@@ -16,14 +16,14 @@ using System.Windows.Media.Imaging;
 public static partial class StartupHook
 {
     private static async Task TestNativeMultiRecipeExport(object bridge, object panel, object spatial, object window, bool recover,
-        bool overwriteRecovery, bool mixedCollisions)
+        bool overwriteRecovery, bool mixedCollisions, bool smoke)
     {
         var first = ReadSelectedRecipeForTest(bridge, out var suppress);
         var firstName = (string)Prop(first, "Name")!;
         var program = window.GetType().Assembly.GetType("P1.C1.Program", true)!;
         var library = program.GetProperty("DestinationManager", Flags)!.GetValue(null)!;
         var additional = ((IEnumerable)Prop(library, "Destinations")!).Cast<object>()
-            .Where(item => !Equals(Prop(item, "Name"), firstName)).Take(recover || mixedCollisions ? 1 : 3).ToArray();
+            .Where(item => !Equals(Prop(item, "Name"), firstName)).Take(recover || mixedCollisions || smoke ? 1 : 3).ToArray();
         var second = additional[0];
         var secondName = (string)Prop(second, "Name")!;
         var document = Field(panel, "document")!;
@@ -68,6 +68,11 @@ public static partial class StartupHook
             {
                 if (overwriteRecovery) await RunOverwriteRecovery();
                 else await RunRecovery();
+                return;
+            }
+            if (smoke)
+            {
+                await RunSmoke(enabled);
                 return;
             }
             foreach (var id in variants)
@@ -158,6 +163,50 @@ public static partial class StartupHook
                 foreach (var (item, _) in originalValues)
                     suppress.SetValue(item, false);
             }
+        }
+
+        async Task RunSmoke(string[] enabled)
+        {
+            selection.Select(variants[0], variants[0]);
+            toggle.IsChecked = false;
+            Check(Call(bridge, "RequiresSpektrafilm", true) is false, "the reference uses unmodified native Export");
+            var native = await NativeReference("native-smoke", numberedStem, numberedStem, multiple: false);
+            Check(native.Counter == 44, "one selected photo consumes one native counter slot across both recipes");
+            toggle.IsChecked = true;
+            var confirmed = await FilmRecipes("film-smoke-confirmed", native, numberedStem, numberedStem, useDialog: true, multiple: false);
+            var previousSettings = await FilmRecipes("film-smoke-previous", native, numberedStem, numberedStem, useDialog: false, multiple: false);
+            var comparisons = native.Files.Select(file =>
+            {
+                var baseline = ReadSamples(Path.Combine(folder, native.Label, file.Path));
+                return new
+                {
+                    file.Path,
+                    confirmed = MeasureChangedSamples("film-smoke-confirmed", file, baseline),
+                    previousSettings = MeasureChangedSamples("film-smoke-previous", file, baseline)
+                };
+            }).ToArray();
+            File.WriteAllText(Path.Combine(folder, "native-multi-recipe-smoke.json"), JsonSerializer.Serialize(new
+            {
+                enabled, native, confirmed, previousSettings, comparisons
+            }, new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} short native multi-recipe assertions");
+        }
+
+        double MeasureChangedSamples(string label, RecipeFile file, ushort[] baseline)
+        {
+            var samples = ReadSamples(Path.Combine(folder, label, file.Path));
+            var pixels = file.Width * file.Height;
+            var baselineChannels = baseline.Length / pixels;
+            var channels = samples.Length / pixels;
+            // The native and film encoders may choose different alpha layouts.
+            var changed = 0;
+            for (var pixel = 0; pixel < pixels; pixel++)
+                for (var channel = 0; channel < 3; channel++)
+                    if (Math.Abs((int)baseline[pixel * baselineChannels + channel] - samples[pixel * channels + channel]) >= 256)
+                        changed++;
+            var fraction = (double)changed / (pixels * 3);
+            Check(fraction >= 0.01, $"{label}/{file.Path} contains a visible look change ({fraction:P1} of RGB values changed by at least 256 codes)");
+            return fraction;
         }
 
         void Configure(int index, string output, string template)

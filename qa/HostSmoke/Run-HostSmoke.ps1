@@ -64,6 +64,7 @@ param(
     [switch] $NativeEffectRecipeRestart,
     [switch] $NativeEffectRecipeDestination,
     [switch] $NativeMultiRecipeExport,
+    [switch] $NativeMultiRecipeSmoke,
     [switch] $NativeMultiRecipeCrash,
     [switch] $NativeBatchOverwriteCrash,
     [switch] $NativeMixedRecipeCollisions,
@@ -193,6 +194,12 @@ if ($SavedLooksBackup -and (!$NativeSettingsConfig -or $UpgradeFromPackage -or $
 }
 if ($NativeEffectClone) { $NativeEffectGrain=$true; $SkipRestart=$true }
 if ($NativeBatchOverwriteCrash) { $NativeMultiRecipeCrash=$true }
+if ($NativeMultiRecipeSmoke) {
+    if ($NativeMultiRecipeExport -or $NativeMultiRecipeCrash -or $NativeMixedRecipeCollisions) {
+        throw 'Run the short native multi-recipe smoke separately from the full, recovery and collision fixtures.'
+    }
+    $NativeMultiRecipeExport=$true
+}
 if ($NativeMixedRecipeCollisions) {
     if ($NativeMultiRecipeCrash) { throw 'Run the mixed collision and crash fixtures separately.' }
     $NativeMultiRecipeExport=$true
@@ -939,7 +946,7 @@ try {
     $env:SPEKTRAFILM_HOST_PANEL_INVENTORY=if($PanelInventory){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeRetrySourceApproval){'retry-source-approval'}elseif($NativeDeliveryProfileApproval){'delivery-approval'}elseif($NativeExportSelection){'selection'}elseif($NativeEffectExportMatrix){'matrix'}elseif($NativeEffectClone){'clone'}elseif($NativeEffectGrain){'grain'}elseif($NativeEffectCompression){'compression'}elseif($NativeEffectOutputProfiles){'profiles'}elseif($NativeEffectFolders){'folders'}elseif($NativeEffectPanelModes){'panel-modes'}elseif($NativeEffectSourceRevision){'source-revision'}elseif($NativeEffectMaskedSource){'masked-source'}elseif($NativeEffectProfileSidecars){'profile-sidecars'}elseif($NativeEffectRecipeRestart){'recipe-restart'}elseif($NativeEffectRecipeDestination){'recipe-destination'}elseif($NativeEffectInputSharpening){'input-sharpening'}elseif($NativeEffectWatermark){'watermark'}elseif($NativeEffectExport){'1'}else{$null}
     if ($NativeMultiRecipeExport) {
-        $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeBatchOverwriteCrash){'batch-overwrite-crash'}elseif($NativeMultiRecipeCrash){'multi-recipe-crash'}elseif($NativeMixedRecipeCollisions){'mixed-recipe-collisions'}else{'multi-recipe'}
+        $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeBatchOverwriteCrash){'batch-overwrite-crash'}elseif($NativeMultiRecipeCrash){'multi-recipe-crash'}elseif($NativeMixedRecipeCollisions){'mixed-recipe-collisions'}elseif($NativeMultiRecipeSmoke){'multi-recipe-smoke'}else{'multi-recipe'}
     }
     $env:SPEKTRAFILM_HOST_MOVED_LOOK_BACKUP=$SavedLooksBackup
     $env:SPEKTRAFILM_EXPECTED_CONTROL_INVENTORY=Join-Path $root 'qa\panel-controls.json'
