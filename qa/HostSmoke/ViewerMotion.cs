@@ -255,7 +255,7 @@ public static partial class StartupHook
                 Prop(Prop(Prop(source, "Description")!, "Source")!, "AdjustmentKey"),
                 readRevision.Invoke(null, new[] { window, (object)variant }));
 
-        async Task RenderCase(string name)
+        async Task RenderCase(string name, bool fractional = false)
         {
             await WaitFor(Settled, name + " baseline");
             var input = Field(spatial, "source")!;
@@ -309,13 +309,29 @@ public static partial class StartupHook
                 && Field(spatial, "viewerFrame") is BitmapSource full && full.PixelWidth == width && full.PixelHeight == height,
                 $"{name}: releasing the slider settles a full bitmap of the same source");
             var complete = (BitmapSource)Field(spatial, "viewerFrame")!;
-            Check(RegionPixels(sharp!, new Int32Rect(0, 0, bounds.Width, bounds.Height)).AsSpan().SequenceEqual(
-                RegionPixels(complete, new Int32Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height))),
-                $"{name}: the regional drawing is pixel-identical to its rectangle in the settled frame");
+            var regionalPixels = RegionPixels(sharp!, new Int32Rect(0, 0, bounds.Width, bounds.Height));
+            var fullPixels = RegionPixels(complete, new Int32Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height));
+            var different = 0;
+            var peak = 0;
+            var alphaExact = true;
+            for (var i = 0; i < regionalPixels.Length; i++)
+            {
+                var difference = Math.Abs(regionalPixels[i] - fullPixels[i]);
+                if (i % 4 == 3)
+                    alphaExact &= difference == 0;
+                else if (difference != 0)
+                {
+                    different++;
+                    peak = Math.Max(peak, difference);
+                }
+            }
+            Check(alphaExact && (fractional ? peak <= 1 && different <= bounds.Width * bounds.Height * 3 / 1000 : peak == 0),
+                $"{name}: the regional drawing matches the settled rectangle with {different} differing RGB codes and peak {peak}");
             results.Add(new
             {
                 name, Width = width, Height = height, Region = new { bounds.X, bounds.Y, bounds.Width, bounds.Height },
                 SourceBitDepth = 16, WorkerProcessId = processId, FirstObservedRegionalPaintMs = elapsed, placement.CornerError,
+                FractionalStrength = fractional, DifferentRgbCodes = different, PeakRgbCodeError = peak, AlphaExact = alphaExact,
             });
             File.WriteAllText(Path.Combine(folder, "regional-drag.json"), JsonSerializer.Serialize(results,
                 new JsonSerializerOptions { WriteIndented = true }));
@@ -328,6 +344,14 @@ public static partial class StartupHook
             SelectQuality(quality.Items.Cast<object>().Single(option => Prop(option, "LongEdge") is 1600));
             Call(spatial, "RequestRefresh");
             await RenderCase("original");
+            var worker = Field(spatial, "renderer")!;
+            if (worker.GetType().GetProperty("SupportsPackedSrgbStrength", Flags)?.GetValue(worker) is true)
+            {
+                strengthValue.SetValue(strength, 50d);
+                await RenderCase("half look strength", fractional: true);
+                strengthValue.SetValue(strength, 100d);
+                await WaitFor(Settled, "restoring full strength");
+            }
             var originalPaint = ReadCropPaint(viewer, spatial);
             var cropShape = Activator.CreateInstance(crop.PropertyType, new PointF(rawSize.Width * .55f, rawSize.Height * .44f),
                 new SizeF(rawSize.Width * .62f, rawSize.Height * .56f))!;

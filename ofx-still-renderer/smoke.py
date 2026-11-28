@@ -1218,6 +1218,67 @@ def check_regional_viewer(exe, base):
               f"{full['tileCount']} full tiles, {full['readbackBytes']} full readback bytes")
 
 
+def check_packed_strength(exe, base):
+    width, height = 1027, 769
+    y, x = np.mgrid[:height, :width]
+    frame = np.stack((-.08 + 1.22 * x / width, .0001 + .95 * y / height,
+                      .035 + .73 * ((x // 23 + y // 49) % 2), (x % 256) / 255), axis=-1).astype(np.float32)
+    options = f"{base} --film-format 8 --halation-amount .8 --scatter-amount .15 --scanner-enabled true"
+    grid = np.linspace(0, 1, 8193)
+    decode = np.where(grid <= .04045, grid / 12.92, ((grid + .055) / 1.055) ** 2.4)
+    encode = np.where(grid <= .0031308, 12.92 * grid, 1.055 * grid ** (1 / 2.4) - .055)
+    baseline = np.interp(frame[..., [2, 1, 0]], grid, decode)
+    env = {name: value for name, value in os.environ.items() if not name.startswith("SPEKTRAFILM_VULKAN_TILE_")}
+    env.update(SPEKTRAFILM_VULKAN_TILE_MODE="tiled", SPEKTRAFILM_VULKAN_TILE_WIDTH="256",
+               SPEKTRAFILM_VULKAN_TILE_HEIGHT="192")
+    strengths = (0.0, .01, .19, .5, .83, .99, 1.0)
+    for tiled in (False, True):
+        requests = [b"REQUEST 1 " + frame_request(frame, options)]
+        for number, strength in enumerate(strengths, 2):
+            requests.append(f"REQUEST {number} REUSE8 {width} {height} {options} --viewer-strength {strength:.2f}\n".encode())
+        requests.extend((
+            f"REQUEST 9 REGION8 {width} {height} 237 173 327 122 {options} --viewer-strength 0.50\n".encode(),
+            b"REQUEST 10 METRICS\n",
+            f"REQUEST 11 REUSE8 {width} {height} {options} --viewer-strength NaN\n".encode(),
+            f"REQUEST 12 REUSE8 {width} {height} {options} --enlarger-scale 1.2 --viewer-strength 0.50\n".encode(),
+            f"REQUEST 13 REUSE8 {width} {height} {options} --input-color adobe_rgb --viewer-strength 0.50\n".encode(),
+            f"REQUEST 14 REUSE {width} {height} {options}\n".encode(),
+        ))
+        capabilities, replies = run_numbered_preview(exe, b"".join(requests), env=env if tiled else None, timeout=55)
+        assert capabilities["packedSrgbStrength"] is True and [row[0] for row in replies] == list(range(1, 15))
+        assert all(row[1] == 0 for row in replies[:10]), [(row[0], row[2][:100]) for row in replies if row[1]]
+        assert all(row[1] == 1 for row in replies[10:13]) and replies[13][1] == 0
+        assert replies[13][2] == replies[0][2], "display requests must not change the RGB32F render"
+        film = np.frombuffer(replies[0][2], dtype="<f4").reshape(frame.shape)
+        linear_film = np.interp(film[..., [2, 1, 0]], grid, decode)
+        total_differences = 0
+        alpha = np.rint(frame[..., 3] * np.float32(255)).astype(np.uint8)
+        for index, strength in enumerate(strengths, 1):
+            result = np.frombuffer(replies[index][2], dtype=np.uint8).reshape(frame.shape)
+            np.testing.assert_array_equal(result[..., 3], alpha)
+            if strength == 1.0:
+                rgb = np.clip(film[..., [2, 1, 0]], 0, 1).astype(np.float64)
+            elif strength == 0.0:
+                rgb = np.clip(frame[..., [2, 1, 0]], 0, 1).astype(np.float64)
+            else:
+                rgb = np.interp(baseline + strength * (linear_film - baseline), grid, encode)
+            expected = np.rint(rgb * 255).astype(np.uint8)
+            difference = np.abs(expected.astype(np.int16) - result[..., :3])
+            assert difference.max() <= 1, (tiled, strength, difference.max())
+            assert np.count_nonzero(difference) <= difference.size / 10000, (tiled, strength, np.count_nonzero(difference))
+            total_differences += np.count_nonzero(difference)
+        half = np.frombuffer(replies[4][2], dtype=np.uint8).reshape(frame.shape)
+        regional = np.frombuffer(replies[8][2], dtype=np.uint8).reshape(122, 327, 4)
+        # A regional request forces tiled rendering. Match the same tile layout
+        # exactly, including the original alpha and full-frame source indexing.
+        if tiled:
+            np.testing.assert_array_equal(regional, half[173:295, 237:564])
+        metrics = json.loads(replies[9][2])
+        assert metrics["readbackBytes"] == 327 * 122 * 4 + 4 * metrics["tileCount"]
+        print(f"{'Tiled' if tiled else 'Full'} packed strength: {total_differences} one-code RGB differences across "
+              f"{width * height * 3 * len(strengths):,} comparisons, exact alpha, unchanged RGB32F output.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, help="Optional photograph. Defaults to a synthetic image.")
@@ -1227,10 +1288,14 @@ def main():
     parser.add_argument("--parameter-matrix", action="store_true", help="Check the compiled parameter descriptions against the Vulkan parser and renderer.")
     parser.add_argument("--adaptive-viewer", action="store_true", help="Compare packed tile layouts on a 33 MP chart using a physical GPU.")
     parser.add_argument("--regional-viewer", action="store_true", help="Compare regional and full-frame packed Viewer pixels.")
+    parser.add_argument("--packed-strength", action="store_true", help="Check packed linear-light Viewer strength against the managed reference.")
     parser.add_argument("--grain-density-cache", action="store_true", help="Compare reuse of grained density with forced recomputation.")
     parser.add_argument("--scanner-cache", action="store_true", help="Compare scanner cache hits with forced recomputation.")
     args = parser.parse_args()
     base = "--stock kodak_portra_400 --paper kodak_portra_endura --input-color srgb"
+    if args.packed_strength:
+        check_packed_strength(args.exe, base)
+        return
     if args.regional_viewer:
         check_regional_viewer(args.exe, base)
         return

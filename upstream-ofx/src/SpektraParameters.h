@@ -294,6 +294,8 @@ struct RenderParams {
   float scannerUnsharpAmount = 0.7f;
 
   GpuRenderTilingMode gpuRenderTiling = GpuRenderTilingMode::LegacyFullFrame;
+  // Still Viewer display conversion only. Film pixels and float output are unchanged.
+  float viewerLookStrength = 1.0f;
 };
 
 enum ColorAdaptationFlag : uint32_t {

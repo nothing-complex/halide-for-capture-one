@@ -164,6 +164,10 @@ internal static partial class Program
                     && !File.Exists(Path.Combine(root, "renderer", "trace.txt")), "a regional render never starts a worker");
                 await renderer.RenderAsync(6, 4, pixels, [], default);
                 var accepted = renderer.LastRender;
+                Check(!renderer.SupportsPackedSrgbStrength
+                    && await renderer.RenderRegionAsync(6, 4, pixels, [], region, default, .5) is null
+                    && renderer.LastRender == accepted, "an older regional worker does not receive a fractional-strength request");
+                await Throws<ArgumentOutOfRangeException>(() => renderer.RenderRegionAsync(6, 4, pixels, [], region, default, double.NaN));
                 Check(await renderer.RenderRegionAsync(6, 4, (byte[])pixels.Clone(), [], region, default) is null,
                     "matching dimensions alone do not identify the accepted source");
                 await Throws<ArgumentOutOfRangeException>(() => renderer.RenderRegionAsync(6, 4, pixels, [],

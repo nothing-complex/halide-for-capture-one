@@ -2274,7 +2274,8 @@
         "Full-strength sRGB drag warmup now requests and caches packed display output at the existing warmup priority. The actual Capture One Viewer stored four bytes per pixel, one quarter of the former float reply. The cache distinguishes packed output from float film pixels, and partial strength can only reuse float data. Pass the 56-check licensed Viewer stress suite and 12,525 local Viewer/export assertions.",
         "An enlarger request can keep GPU-side packing when the unchanged source is fully opaque. The worker checks source alpha once on first use and caches the result for that source. Mixed alpha keeps original-alpha CPU packing, and the full float path also remains available. The standalone Vulkan suite passed seven packed/scalar cases including opaque full-frame and tiled enlarger output outside the source.",
         "On RTX 3090, 39 enlarger Viewer replies at 1200 by 800, 4095 by 2731 and 6000 by 4000 matched the preceding build byte for byte. Warm median request times fell from 11.23 to 3.19 ms, 117.38 to 36.98 ms and 256.27 to 78.17 ms. The 24 MP readback went from 384,000,000 to 96,000,004 bytes. This measures the worker and pipe, including reply hashing, independently of native RAW development and Viewer painting.",
-        "Evaluate two bounded shared-memory transports against the existing packed pipe. Each matched all 60 physical-GPU reply hashes and passed 136 checks. The managed failure suite passed 206 checks including worker exit, invalid mapped receipts and ordinary-pipe fallback. A fresh mapping and a reused slot both slowed every measured scenario. The reused slot raised the 24 MP exposure-edit median from 43.6 to 60.1 ms and p95 from 47.3 to 144.1 ms in a 12-sample run. Shelve the mapped-copy route and retain the ordinary pipe in production."
+        "Evaluate two bounded shared-memory transports against the existing packed pipe. Each matched all 60 physical-GPU reply hashes and passed 136 checks. The managed failure suite passed 206 checks including worker exit, invalid mapped receipts and ordinary-pipe fallback. A fresh mapping and a reused slot both slowed every measured scenario. The reused slot raised the 24 MP exposure-edit median from 43.6 to 60.1 ms and p95 from 47.3 to 144.1 ms in a 12-sample run. Shelve the mapped-copy route and retain the ordinary pipe in production.",
+        "Negotiate fractional sRGB blending for zoomed-in regional Viewer requests. Blend the guarded native source and clipped film result in linear light, preserve original alpha and return packed display bytes. GPU full/tiled fixtures keep float replies byte exact and differ from the scalar RGB reference by at most one code. The 90-check licensed Viewer fixture paints a 50% patch from the same retained RGB16 development and then settles a full managed frame. Across that patch 140 RGB codes differ by one and alpha is exact. The 16-sample synthetic worker+pipe p95 falls from 35.4 ms for the 44.73 MB whole float reply to 16.4 ms for the 3.15 MB regional reply. Pass 12,709 portable Viewer and export assertions."
       ],
       "evidence_paths": [
         "upstream-ofx/shaders/vulkan/SpektraFormatConvert.comp",
@@ -2310,10 +2311,17 @@
         ".test-results/cold-auto-packed-draft-contracts.log",
         ".test-results/shared-viewer-20261128/experiment-receipt.json",
         ".test-results/shared-viewer-20261128/physical-gpu.json",
-        ".test-results/shared-viewer-20261128/reused-slot.json"
+        ".test-results/shared-viewer-20261128/reused-slot.json",
+        ".test-results/packed-strength-20261128/parity-final.log",
+        ".test-results/packed-strength-20261128/benchmark.json",
+        ".test-results/packed-strength-20261128/ViewerContracts.log",
+        ".test-results/packed-strength-20261128/RendererContracts.log",
+        ".test-results/packed-strength-20261128/standalone-smoke.log",
+        ".test-results/host-regional-partial-strength-20261128/regional-drag.json",
+        ".test-results/host-regional-partial-strength-20261128/first.passed"
       ],
       "remaining_work": [
-        "Explore GPU linear-strength blending and pre-transform source alpha for translucent enlarger inputs. Verify the opaque enlarger route in the licensed Viewer. Both full-float and mixed-alpha cases retain their existing exact fallback.",
+        "Measure full-frame strength changes in the native Viewer before replacing the managed fallback and extend fractional packing to the other working encodings. Explore pre-transform source alpha for translucent enlarger input and verify the opaque enlarger route in the licensed Viewer. Whole-frame and mixed-alpha enlarger cases retain their existing exact fallback.",
         "Verify device- or driver-originated loss and broader driver families. Packed parity on the integrated Intel adapter and the SwiftShader CPU device is verified. Cancellation of a real renderer process and safely simulated Vulkan device loss are already exercised.",
         "The shared-memory copy route is shelved. Fresh maps and a persistent single-slot buffer were byte-exact but slower in both whole-frame and regional workloads. Preserve the measured evidence and ordinary pipe.",
         "Evaluate shared texture presentation separately if the Viewer can directly consume the shared image surface while preserving crash isolation and native presentation."
@@ -3701,7 +3709,7 @@
       ],
       "remaining_work": [
         "Measure mixed-DPI and monitor movement, rapid zoom and drag latency across GPUs, then use measured latency to tune optional quality presets and pressure hysteresis. Native resize and zoom tier transitions have licensed coverage.",
-        "Verify regional placement under mixed DPI. The licensed DNG fixture covers crop and quarter-turn, and portable geometry covers rotation and mirroring. Whole-frame preview continues for missing capability, fractional strength, non-sRGB output, Grain Synthesis, enlargement and commands that need a complete bitmap.",
+        "Verify regional placement under mixed DPI. The licensed DNG fixtures cover crop, quarter-turn and 50% sRGB strength. Portable geometry covers rotation and mirroring. Whole-frame preview continues for missing capabilities, fractional wide-gamut input, non-sRGB output, Grain Synthesis, enlargement and commands that need a complete bitmap.",
         "Publish a complete end-to-end pan, zoom, p95 drag, memory and seam matrix. Stable native pan and manual zoom retain the same developed source and bitmap in both licensed runs."
       ],
       "original_acceptance_tests": [

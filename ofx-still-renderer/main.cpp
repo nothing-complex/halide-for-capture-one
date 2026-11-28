@@ -943,7 +943,8 @@ void writeCapabilities(const FrameLimit &limit, int protocol, bool cancelAvailab
         json << ",\"requestHeaderBytes\":16,\"floatLayout\":\"rgba32f\",\"packedLayout\":\"bgra8\",\"requestCancellation\":"
              << (cancelAvailable ? "true" : "false")
              << ",\"frameProgress\":" << (progressAvailable ? "true" : "false") << ",\"gpuPlanSchema\":1"
-             << ",\"packedRegion\":" << (&limit == &kNativePreviewLimit ? "true" : "false");
+             << ",\"packedRegion\":" << (&limit == &kNativePreviewLimit ? "true" : "false")
+             << ",\"packedSrgbStrength\":" << (&limit == &kNativePreviewLimit ? "true" : "false");
     json << '}';
     const auto text = json.str();
     writeReply(0, text.data(), static_cast<uint32_t>(text.size()));
@@ -1148,10 +1149,28 @@ void processStream(const FrameLimit &limit) {
                     const auto bottom = top + integer(height, 1, size.height - top);
                     outputRegion = RenderWindow{left, top, right, bottom};
                 }
-                for (std::string option; command >> option;) args.push_back(std::move(option));
+                std::optional<std::string> blend;
+                for (std::string option; command >> option;) {
+                    std::string value;
+                    if (!(command >> value)) throw std::invalid_argument("Each setting needs a value.");
+                    if (option == "--viewer-strength" && versioned && packedPreview) {
+                        if (blend) throw std::invalid_argument("Set Viewer strength only once per request.");
+                        blend = std::move(value);
+                    } else {
+                        args.push_back(std::move(option));
+                        args.push_back(std::move(value));
+                    }
+                }
                 params = readParameters(args);
                 if (packedPreview && params.outputColorSpace != ColorSpace::Srgb)
                     throw std::invalid_argument("Packed Viewer pixels require sRGB output.");
+                if (blend) {
+                    params.viewerLookStrength = number(*blend, 0.0f, 1.0f);
+                    if (params.inputColorSpace != ColorSpace::Srgb || std::abs(params.enlargerScale - 1.0f) > 1.0e-6f
+                        || copyExperimentLength != 0)
+                        throw std::invalid_argument("Packed Viewer strength requires sRGB input and no enlargement.");
+                    args.insert(args.end(), {"--viewer-strength", *blend});
+                }
                 if (nativePreview || &limit == &kExportLimit)
                     configureLargeFrame(params, replacesInput ? size : input.size, nativePreview);
                 if (outputRegion) {

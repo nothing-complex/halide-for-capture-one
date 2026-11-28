@@ -2239,10 +2239,17 @@ internal sealed partial class SpatialPreview : IDisposable
     private async Task<bool> TryRefreshRegionalDraftAsync(Guid variant, NativeImageRevision revision,
         HostImageSource.Frame frame, OpticalInput input, OpticalOption encoding, DraftRenderSettings draft, string viewerSize, int dragEdge)
     {
-        if (renderSession.Renderer is not { SupportsPackedRegion: true } worker || draft.Strength != 1 || encoding.Id != "srgb"
+        if (renderSession.Renderer is not { SupportsPackedRegion: true } worker || draft.Strength <= 0 || encoding.Id != "srgb"
             || SelectedOpticalChoice("grain-model") == "synthesis" || values["enlarger-scale"].Value != 1
             || !viewer.TryGetDragRegion(variant, frame.Width, frame.Height, dragEdge, out var region))
             return false;
+        double? strength = null;
+        if (draft.Strength < 1)
+        {
+            if (!worker.SupportsPackedSrgbStrength || input.Space != PreviewInputSpace.Srgb)
+                return false;
+            strength = draft.Strength;
+        }
 
         using var job = renderSession.TryBeginDraft(usesDraftWorker: false);
         if (job is null)
@@ -2251,7 +2258,7 @@ internal sealed partial class SpatialPreview : IDisposable
         var started = Stopwatch.GetTimestamp();
         try
         {
-            var pixels = await worker.RenderRegionAsync(frame.Width, frame.Height, frame.FloatBytes, draft.Arguments, region, job.Token);
+            var pixels = await worker.RenderRegionAsync(frame.Width, frame.Height, frame.FloatBytes, draft.Arguments, region, job.Token, strength);
             if (pixels is null)
                 return false;
             var filmMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;

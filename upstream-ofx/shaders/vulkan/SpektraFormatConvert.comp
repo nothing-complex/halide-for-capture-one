@@ -10,9 +10,18 @@ layout(std430, binding = 1) buffer DestinationWords {
   uint dstWords[];
 };
 
+layout(std430, binding = 2) readonly buffer ViewerSource {
+  vec4 baselinePixels[];
+};
+
 layout(push_constant) uniform FormatConvertParams {
   uint pixelCount;
   uint mode;
+  float strength;
+  uint width;
+  uint sourceWidth;
+  uint sourceX;
+  uint sourceY;
 } params;
 
 uint hashUint(uint value) {
@@ -76,6 +85,19 @@ uint displayRgbCode(float value) {
   return code + uint(residue > midpoint || (residue == midpoint && (code & 1u) != 0u));
 }
 
+float decodeSrgb(float value) {
+  value = clamp(value, 0.0, 1.0);
+  return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4);
+}
+
+uint blendDisplayCode(float baseline, float film) {
+  if (params.strength == 0.0) return displayRgbCode(baseline);
+  const float original = decodeSrgb(baseline);
+  const float blended = clamp(original + params.strength * (decodeSrgb(film) - original), 0.0, 1.0);
+  const float encoded = blended <= 0.0031308 ? 12.92 * blended : 1.055 * pow(blended, 1.0 / 2.4) - 0.055;
+  return displayRgbCode(encoded);
+}
+
 void main() {
   const uint pixelIndex = gl_GlobalInvocationID.x +
     gl_GlobalInvocationID.y * gl_NumWorkGroups.x * gl_WorkGroupSize.x;
@@ -102,10 +124,19 @@ void main() {
       uintBitsToFloat(srcWords[floatWordOffset + 2u]),
       uintBitsToFloat(srcWords[floatWordOffset + 3u])
     );
-    if (params.mode == 2u) {
+    if (params.mode >= 2u) {
       const vec4 rgba = vec4(rg, ba);
       if (any(isnan(rgba)) || any(isinf(rgba))) {
         atomicOr(dstWords[params.pixelCount], 1u);
+        return;
+      }
+      if (params.mode == 3u) {
+        const uint y = pixelIndex / params.width + params.sourceY;
+        const uint x = pixelIndex % params.width + params.sourceX;
+        const vec4 baseline = baselinePixels[y * params.sourceWidth + x];
+        const uint alpha = uint(roundEven(clamp(baseline.a, 0.0, 1.0) * 255.0));
+        dstWords[pixelIndex] = blendDisplayCode(baseline.b, rgba.b) | (blendDisplayCode(baseline.g, rgba.g) << 8u) |
+          (blendDisplayCode(baseline.r, rgba.r) << 16u) | (alpha << 24u);
         return;
       }
       // Alpha follows the CPU display path's float multiply and round-to-even.

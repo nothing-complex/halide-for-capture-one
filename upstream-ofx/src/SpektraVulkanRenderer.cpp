@@ -1937,7 +1937,7 @@ private:
       return false;
     }
 
-    VkDescriptorSetLayoutBinding bindings[2]{};
+    VkDescriptorSetLayoutBinding bindings[3]{};
     bindings[0].binding = 0;
     bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     bindings[0].descriptorCount = 1;
@@ -1946,6 +1946,8 @@ private:
     bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     bindings[1].descriptorCount = 1;
     bindings[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    bindings[2] = bindings[1];
+    bindings[2].binding = 2;
 
     VkDescriptorSetLayoutCreateInfo descriptorInfo{};
     descriptorInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -1960,7 +1962,7 @@ private:
     VkPushConstantRange pushRange{};
     pushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     pushRange.offset = 0;
-    pushRange.size = sizeof(uint32_t) * 2u;
+    pushRange.size = sizeof(uint32_t) * 7u;
 
     VkPipelineLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -4536,7 +4538,7 @@ bool VulkanRenderer::Impl::ensureCopyFrameResources() {
   if (copyFrame.descriptorPool == VK_NULL_HANDLE) {
     VkDescriptorPoolSize poolSize{};
     poolSize.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    poolSize.descriptorCount = 2;
+    poolSize.descriptorCount = 3;
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -4651,7 +4653,7 @@ bool VulkanRenderer::Impl::ensureCoreFrameResources() {
   if (coreFrame.formatDescriptorPool == VK_NULL_HANDLE) {
     VkDescriptorPoolSize poolSize{};
     poolSize.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    poolSize.descriptorCount = 2;
+    poolSize.descriptorCount = 3;
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -6506,7 +6508,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     const VkDescriptorBufferInfo &sourceInfo,
     const VkDescriptorBufferInfo &destinationInfo
   ) {
-    VkWriteDescriptorSet formatWrites[2]{};
+    VkWriteDescriptorSet formatWrites[3]{};
     formatWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     formatWrites[0].dstSet = descriptorSet;
     formatWrites[0].dstBinding = 0;
@@ -6519,7 +6521,10 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     formatWrites[1].descriptorCount = 1;
     formatWrites[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     formatWrites[1].pBufferInfo = &destinationInfo;
-    vkUpdateDescriptorSets(device, 2, formatWrites, 0, nullptr);
+    formatWrites[2] = formatWrites[0];
+    formatWrites[2].dstBinding = 2;
+    formatWrites[2].pBufferInfo = &sourceBufferInfo;
+    vkUpdateDescriptorSets(device, 3, formatWrites, 0, nullptr);
   };
   if (destinationFormatConvert) {
     updateFormatDescriptorSet(
@@ -7044,7 +7049,18 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       nullptr
     );
 
-    const uint32_t formatPushConstants[2] = {static_cast<uint32_t>(pixelCount), destinationIsBgra8 ? 2u : 1u};
+    const bool blendViewer = destinationIsBgra8 && params.viewerLookStrength < 1.0f;
+    const struct {
+      uint32_t pixelCount, mode;
+      float strength;
+      uint32_t width, sourceWidth, sourceX, sourceY;
+    } formatPushConstants{
+      static_cast<uint32_t>(pixelCount), blendViewer ? 3u : destinationIsBgra8 ? 2u : 1u,
+      params.viewerLookStrength, static_cast<uint32_t>(width),
+      fullFrameSourcePath ? coordinateWidth : static_cast<uint32_t>(width),
+      fullFrameSourcePath ? activeTileContext.tileOriginX : 0u,
+      fullFrameSourcePath ? activeTileContext.tileOriginY : 0u,
+    };
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, formatConvertPipeline);
     vkCmdBindDescriptorSets(
       commandBuffer,
@@ -7056,7 +7072,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       0,
       nullptr
     );
-    vkCmdPushConstants(commandBuffer, copyPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(formatPushConstants), formatPushConstants);
+    vkCmdPushConstants(commandBuffer, copyPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(formatPushConstants), &formatPushConstants);
     const uint32_t formatGroups = static_cast<uint32_t>((pixelCount + 255u) / 256u);
     const uint32_t formatGroupsX = std::min(formatGroups, 65535u);
     vkCmdDispatch(commandBuffer, formatGroupsX, (formatGroups + formatGroupsX - 1u) / formatGroupsX, 1);
