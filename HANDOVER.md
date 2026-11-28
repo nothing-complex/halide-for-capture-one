@@ -1,13 +1,13 @@
 # Spektrafilm for Capture One development handover
 
-Updated 2026-11-21. The critical-fix batch is implemented, tested, installed locally and published in a draft pull request. The audit follow-ups below passed local validation. The 70-item integration audit tracks 41 bounded primary fixes implemented and 29 partial items. It includes feasibility investigations and enhancements.
+Updated 2026-11-28. PR 1 was merged into `main` and the Windows `v0.2.0` package was published on November 21. The regular local installation still identifies the earlier `ffc4819` audit runtime. The 70-item integration audit tracks 41 bounded primary fixes implemented and 29 partial items, including feasibility investigations and enhancements.
 
 ## Resume here
 
 1. Read this file, `AGENTS.md` and `qa/AUDIT-FIX-STATUS.json` before changing code. The JSON is the authoritative task-progress ledger; its `remaining_work` and original acceptance tests matter more than a short status label.
-2. Check `git status`, current branch and PR head. Do not discard existing edits or switch the installed build merely because this documentation has a newer commit.
-3. The regular installed runtime and original delivery package identify `ffc481988eb2e6e7ef7a1379486c4a8b2656ac81`. The initial product changes are in `285f0aa`. The latest verified development ZIP is `0.2.0-audit.35` from clean `df4a7d9`. It passed 457 native export assertions, physical Vulkan checks and a private upgrade from audit.34 on Capture One 16.4. Audit.32 retains the earlier four-RAW native export and stacked effects campaign. Audit.31 retains the 10,000-edit hard-restart and full licensed host campaigns. Audit.29 retains the updated-catalog, workspace and export interruption campaigns.
-4. Group related work by the user workflow it improves. Run focused acceptance checks for each change and reserve broad host regressions for changes that affect several workflows or for a package candidate. Track external prerequisites alongside the affected tasks.
+2. Check `git status`, current branch and the release or PR relevant to the current work. Preserve existing edits and keep installed, tested and released revisions distinct.
+3. The public `v0.2.0` ZIP identifies `e7dd26f242c8de37a6fd134298530f4487dadf27`. The regular installed runtime and original delivery package identify `ffc481988eb2e6e7ef7a1379486c4a8b2656ac81`. The latest numbered development ZIP is `0.2.0-audit.35` from clean `df4a7d9`, with 457 native export assertions, physical Vulkan checks and a private upgrade from audit.34 on Capture One 16.4. Audit.32 retains earlier four-RAW native export and stacked effects coverage. Audit.31 retains the 10,000-edit hard-restart and full licensed host campaigns. Audit.29 retains the updated-catalog, workspace and export interruption campaigns.
+4. Batch related changes by workflow, then run one focused acceptance campaign for the batch. Reserve broad host regressions for shared behavior or package candidates. If the same feature issue or bug comes up a third time, record the earlier attempts, evidence and unmet criterion in the ledger, shelve it, and move to another item. Keep shelved work open. Track external prerequisites alongside the affected tasks.
 5. Update task evidence and the delivery ledger at each completed milestone. Never mark a broad parent task complete because one mitigation shipped.
 
 Inside the standalone audit archive, use `CURRENT-IMPLEMENTATION.json`; repository-only `AGENTS.md` and `qa/` paths refer to the linked source checkout. The archive contains a copy of this handover, not the product or local test artifacts.
@@ -19,9 +19,9 @@ Inside the standalone audit archive, use `CURRENT-IMPLEMENTATION.json`; reposito
 | Active worktree | `D:\Library AI testing\SpektraFilm Capture One\Film-Tools-Audit-Fixes` |
 | Branch | `audit/fixes-2026-11-16` |
 | Remote | `https://github.com/nothing-complex/spektrafilm-for-capture-one.git` |
-| Public review | [PR 1](https://github.com/nothing-complex/spektrafilm-for-capture-one/pull/1), draft, open, unmerged when checked |
+| Public review | [PR 1](https://github.com/nothing-complex/spektrafilm-for-capture-one/pull/1), merged November 21 at `e7dd26f` |
 | Original main baseline | `d56ebefe023cd32ca6bf3a129ae7add02ff0b6b4` |
-| Original checkout | `D:\Library AI testing\SpektraFilm Capture One\Film-Tools-Release`; main was not merged or replaced |
+| Release checkout | `D:\Library AI testing\SpektraFilm Capture One\Film-Tools-Release`, `main` at `e7dd26f` when checked November 28 |
 | Experimental checkout | `D:\Library AI testing\SpektraFilm Capture One\Film-Tools-Experimental`, inspected at `2576830a387243603dfc90e5ec40f350c5db04b8`; removing a version gate does not establish 16.7 compatibility |
 | Original audit and detailed plan | `D:\Library AI testing\SpektraFilm Capture One\Audit-2026-11-16` |
 | Installed application | `C:\Users\luka\AppData\Local\Programs\Film Tools for Capture One` — legacy folder name is intentional; product branding is Spektrafilm for Capture One |
@@ -45,7 +45,7 @@ Supported `CaptureOne.dll` SHA-256: `4E17B2AB68CB60CCE18BB92CF0C829A93A62024B153
 - [x] Fixed PowerShell 7 to Windows PowerShell 5.1 child-module-path contamination discovered on GitHub; added six regression assertions and observed green CI.
 - [x] Built a clean development package, verified extracted files and renderer, backed up the installed application/user state/shortcut, installed it and verified it in a fresh PowerShell process.
 - [x] Confirmed all six pre-update user-data files were unchanged and the source test catalog's hash was unchanged.
-- [x] Published source in draft PR 1. No main-branch merge or public GitHub Release was performed.
+- [x] Published the initial audit source in draft PR 1. The November 21 delivery merged it into `main` and published [v0.2.0](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v0.2.0).
 
 These completed milestones do not close every acceptance condition of the corresponding 70 audit tasks.
 
@@ -1631,6 +1631,13 @@ The 60-check licensed 16.4 fixture creates separate Original Name token subfolde
 The real Previous Settings interruption passes 20 first-launch and 23 restart checks on a four-RAW catalog. The restored plan keeps the approved base and all four job IDs. Recovery verifies the second TIFF already published just before termination, renders the unchanged pending Fujifilm TIFF and keeps its Skip decision even after the pre-existing file moves. The hash-only diagnostics identify three optional metadata refresh dates apart from the existing high-resolution counter. Comparisons exclude those dates while retaining actual model, RAW, masks, profile and delivery checks. A separate licensed 53-check run rejects real native adjustment edits. All nine recipe files and the source catalog verify. See `.test-results/host-native-token-recovery-complete-20261121` and `.test-results/host-native-token-source-revision-20261121/first.passed`.
 
 The separate path that re-renders an interrupted edited photo after restoring its prior look needs further coverage. The earlier batch experiment and exact JPEG recipe restoration receipts remain under `.test-results/batch-recipe-subfolders-unpublished-20261121.patch` and `.test-results/host-batch-recipe-subfolders-final-20261121/recipe-restoration.json`.
+
+### November 28 single-photo recipe subfolders
+
+- Capture One Export and Export with Previous Settings create the resolved missing relative subfolder beneath an existing recipe base when the selected format, filename and recipe features qualify for direct delivery. Both commands use the same directory preparation as the batch route. File approval pins the base's directory identity through publication. The native dialog still creates nothing when closed before confirmation.
+- The panel and harness built without warnings. The Viewer and export suite passed 12,646 checks, with the Windows symbolic-link case skipped for lack of privilege. A disposable, licensed Capture One 16.4 run passed 71 checks. The original catalog and nine recipe files verified. Both native commands created their exact nested paths and kept the recipe ICC and 16-bit pixels. The repeat Skip preserved the PNG's exact bytes.
+- ImageMagick read 18 million RGB16 values per output at 3000 × 2000. Both new-path results retained all 256 low-byte values, the exact recipe ICC and 0.21 mean 16-bit code difference. The first existing-folder TIFF was an outlier against both the existing-folder PNG and the new TIFF at 77.44 mean codes. The existing and new PNGs differed by 0.21 mean codes. The outlier's cause remains unverified. Use the saved comparisons when investigating repeatability and keep this result separate from the directory coverage.
+- Repeat with `qa/HostSmoke/Run-HostSmoke.ps1 -NativeEffectRecipeDestination -SkipRestart -LaunchWindowStyle Minimized` and the closed Online RAW test catalog plus the exact 16.4 preferences path. Evidence is under `.test-results/host-single-recipe-subfolders-20261128`. This is a post-release source verification. The public ZIP and regular local installation retain their previous bytes.
 
 ## Status maintenance
 

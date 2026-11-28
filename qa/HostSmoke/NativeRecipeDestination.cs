@@ -71,15 +71,7 @@ public static partial class StartupHook
                 "the selected native recipe resolves an exact filename, directory and supported delivery");
             var profile = (string)Prop(confirmedRecipe, "ColorProfilePath")!;
             var icc = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(profile)));
-            ShowNativeExportDialog(bridge, window, normal, () =>
-            {
-                if (Prop(bridge, "Dialog") is not Window { IsVisible: true } owner
-                    || owner.DataContext is not { } model || Prop(model, "ExportCommand") is not ICommand confirm
-                    || !confirm.CanExecute(null))
-                    return false;
-                confirm.Execute(null);
-                return true;
-            });
+            ConfirmSingle();
             var tiff = await WaitForReceipt(next, "Completed", originalReceipt);
             Check(File.ReadAllBytes(occupied).SequenceEqual(fixture),
                 "native Add Suffix keeps the first file and writes the first free filename without a second dialog");
@@ -123,12 +115,51 @@ public static partial class StartupHook
                     && RenderedFilm(line)),
                     "the native confirmation ran the film pipeline for the directly saved recipe file");
             }
+            Choose("FileType", "Tiff");
+            Choose("FileOverwriteAction", "Rename");
+            var singleSubfolder = Path.Combine("Single", "Proofs");
+            Set("DestinationSubFolder", singleSubfolder);
+            var nested = Path.Combine(output, singleSubfolder, "Native proof.tif");
+            var missing = CurrentRecipe();
+            Check(Prop(missing, "ExactDirectory") is null && Equals(Prop(missing, "SuggestedDirectory"), output)
+                && !Directory.Exists(Path.Combine(output, "Single")),
+                "capturing a recipe with a missing single-photo subfolder leaves the filesystem alone");
+            ShowNativeExportDialog(bridge, window, normal, () =>
+            {
+                if (Prop(bridge, "Dialog") is not Window { IsVisible: true } owner) return false;
+                owner.Close();
+                return true;
+            });
+            Check(Equals(Call(journal, "ReadLatest"), photoshopReceipt) && !Directory.Exists(Path.Combine(output, "Single")),
+                "closing native Export before confirmation leaves the missing recipe subfolder absent");
+            ConfirmSingle();
+            var nestedReceipt = await WaitForReceipt(nested, "Completed", photoshopReceipt);
+            Check(VerifyDepth(nested, PixelFormats.Rgb48, icc) == dimensions,
+                "native Export creates the exact missing recipe subfolder and writes the high-depth TIFF there");
+
+            Choose("FileType", "Png");
+            Choose("FileOverwriteAction", "Skip");
+            var previousSubfolder = Path.Combine("Previous", "Proofs");
+            Set("DestinationSubFolder", previousSubfolder);
+            var previousNested = Path.Combine(output, previousSubfolder, "Native proof.png");
+            ExecuteNativeExportCommand(previous);
+            var previousNestedReceipt = await WaitForReceipt(previousNested, "Completed", nestedReceipt);
+            Check(VerifyDepth(previousNested, PixelFormats.Rgba64, icc) == dimensions,
+                "Previous Settings creates its missing recipe subfolder and writes the high-depth PNG there");
+            var nestedDigest = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(previousNested)));
+            ExecuteNativeExportCommand(previous);
+            await WaitForReceipt(previousNested, "Skipped", previousNestedReceipt);
+            Check(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(previousNested))) == nestedDigest,
+                "Skip still preserves the existing file in the newly created recipe folder");
+            Set("DestinationSubFolder", "Proofs");
             var batch = await VerifyBatchDestinations(icc);
             File.WriteAllText(Path.Combine(folder, "native-recipe-destination.json"), JsonSerializer.Serialize(new
             {
                 nativeExport = next,
                 previousSettings = png,
                 photoshop,
+                singleCreatedSubfolder = nested,
+                previousCreatedSubfolder = previousNested,
                 occupiedUnchanged = true,
                 skippedUnchanged = true,
                 dimensions.Width, dimensions.Height, icc,
@@ -151,6 +182,15 @@ public static partial class StartupHook
         void Choose(string name, string value) => Set(name, Enum.Parse(saved[name].Property.PropertyType, value));
         object CurrentRecipe() => panel.GetType().Assembly.GetType("HostImageSource", true)!
             .GetMethod("ActiveRecipe", Flags)!.Invoke(null, new[] { window })!;
+        void ConfirmSingle() => ShowNativeExportDialog(bridge, window, normal, () =>
+        {
+            if (Prop(bridge, "Dialog") is not Window { IsVisible: true } owner
+                || owner.DataContext is not { } model || Prop(model, "ExportCommand") is not ICommand confirm
+                || !confirm.CanExecute(null))
+                return false;
+            confirm.Execute(null);
+            return true;
+        });
 
         async Task<object> VerifyBatchDestinations(string icc)
         {

@@ -1780,7 +1780,8 @@
         "Licensed Capture One 16.4 Export with Previous Settings produces the rotated 2000 × 3000 PSD, and the native Export dialog produces the horizontally mirrored 3000 × 2000 PSB. Both preserve native 16-bit film pixels, the transformed asymmetric crop path and the positioned Overlay layer. ImageMagick independently reopens all layers, checks 18 million RGB16 background codes per file against the expected transform and verifies that merged pixels outside the overlay remain exact. The fixture passes 200 checks on launch and 78 after restart with the original catalog and all nine recipe files intact.",
         "For a supported single-photo recipe with an exact existing destination and native filename, Capture One Export and Export with Previous Settings now use the recipe directly after capturing the source and recipe at confirmation. Keep explicit Save for omissions, unresolved destinations, substitutions, occupied overwrite targets and PSD recipes whose upper size estimate requires selecting PSB. Add Suffix and Skip preserve pre-existing files. The production command bindings, with no substituted Save callback, passed 31 licensed checks on 16.4. An independent reader checked 18 million RGB16 samples per TIFF, PNG and PSD, with all low-byte values and exact recipe ICC.",
         "Use the exact existing recipe folder for a supported native multi-selection when the folder is shared, filenames resolve without counters and the existing-file policy can be honored. Compare the recipe configuration captured at confirmation with each prepared variant. Both real native commands exported two variants directly on Capture One 16.4, retained exact ICC and 16-bit codes and preserved the occupied filename. Batch token paths that resolve to different folders and native counters remain open.",
-        "Native Export resolves the Original Name token per image, creates the missing relative subfolders beneath the same existing recipe base after confirmation and saves separate RGB48 TIFFs without a folder picker. The 60-check licensed fixture uses actual native commands. Independent reopening verifies 16-bit output, all low-byte codes and the exact recipe ICC for both paths. A real junction is rejected before directory creation or write approval."
+        "Native Export resolves the Original Name token per image, creates the missing relative subfolders beneath the same existing recipe base after confirmation and saves separate RGB48 TIFFs without a folder picker. The 60-check licensed fixture uses actual native commands. Independent reopening verifies 16-bit output, all low-byte codes and the exact recipe ICC for both paths. A real junction is rejected before directory creation or write approval.",
+        "Both native single-photo commands can create a resolved missing relative subfolder beneath an existing recipe base. Reuse the batch path checks and pin the base directory identity through publication. The 71-check licensed 16.4 fixture verifies no directory before confirmation, direct RGB48 TIFF and RGBA64 PNG, exact ICC, preserved Skip bytes, and an unchanged source catalog and nine native recipes. Pass 12,646 Viewer and export checks. ImageMagick independently verifies exact dimensions, profile and all 256 low-byte values across 18 million RGB16 samples per new output. The first existing-folder TIFF differs from the existing-folder PNG and both new files. The cause remains unverified."
       ],
       "evidence_paths": [
         "NativePanel/SpektraFilmTool.cs",
@@ -1896,10 +1897,14 @@
         ".test-results/host-native-batch-recipe-direct-20261121/first-native-recipe-verified.json",
         ".test-results/host-native-per-image-recipe-20261121/first.passed",
         ".test-results/host-native-per-image-recipe-20261121/independent-native-token-folders.json",
-        ".test-results/pinned-recipe-junction-20261121/result.json"
+        ".test-results/pinned-recipe-junction-20261121/result.json",
+        ".test-results/host-single-recipe-subfolders-20261128/first.passed",
+        ".test-results/host-single-recipe-subfolders-20261128/native-recipe-destination.json",
+        ".test-results/host-single-recipe-subfolders-20261128/independent-single-recipe-files.json"
       ],
       "remaining_work": [
-        "Single-photo folder creation, batches with different or missing base folders, counter-based batch filenames, the wider location token matrix, automatic Overwrite, tiling and other format and quality settings remain open.",
+        "Batches with different base folders, missing base folders, counter-based batch filenames, the wider location token matrix, automatic Overwrite, tiling and other format and quality settings remain open.",
+        "Determine whether the first existing-folder TIFF's repeatability outlier has a reproducible cause. Preserve the November 28 comparison rather than repeating the unchanged fixture.",
         "Verify editable guides with a licensed Studio or Enterprise document and selected native PSB recipes on an admitted Capture One 16.7 host. Cover 16.7 mask export metadata, watermark tokens, output profiles, post-film Screen and Print sharpening, remaining delivery settings and sidecars. Explicit overwrite still requires Save approval."
       ],
       "original_acceptance_tests": [
@@ -4073,7 +4078,7 @@
     "partial": 29,
     "pending": 0
   },
-  "last_reconciled": "2026-11-20",
+  "last_reconciled": "2026-11-28",
   "handover": "HANDOVER.md",
   "runtime_revision": "ffc481988eb2e6e7ef7a1379486c4a8b2656ac81",
   "status_policy": "Update completed substeps/evidence at each meaningful milestone. Broad tasks stay partial until remaining acceptance work is satisfied. Documentation HEAD can be newer than installed runtime.",
@@ -4085,11 +4090,21 @@
     "branch": "audit/fixes-2026-11-16",
     "pull_request": {
       "url": "https://github.com/nothing-complex/spektrafilm-for-capture-one/pull/1",
-      "state": "open",
+      "state": "closed",
       "draft": true,
-      "merged": false
+      "merged": true,
+      "merged_commit": "e7dd26f242c8de37a6fd134298530f4487dadf27"
     },
-    "public_release": "not_created",
+    "public_release": "v0.2.0",
+    "released_package": {
+      "url": "https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v0.2.0",
+      "published_at": "2026-11-21T08:34:18Z",
+      "commit": "e7dd26f242c8de37a6fd134298530f4487dadf27",
+      "sha256": "05225e9aca0033ff42c6d69ee1fd23f17526230a6ce2748feb490e9599e5ea7c",
+      "publication_receipt": ".test-results/public-release-v0.2.0-published.json",
+      "gpu_and_package_log": ".test-results/public-release-v0.2.0-package.log",
+      "licensed_16_4_evidence": ".test-results/public-release-v0.2.0-licensed/first.passed"
+    },
     "package": {
       "packageRoot": "D:\\Library AI testing\\SpektraFilm Capture One\\Film-Tools-Audit-Fixes\\.test-results\\final-package-271dea93cb444e67b18043c87781bdec\\Spektrafilm for Capture One",
       "files": 146,

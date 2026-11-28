@@ -1268,21 +1268,40 @@ internal sealed class SpatialPreview : IDisposable
                 var extension = interrupted is null ? delivery.Extension : Path.GetExtension(interrupted.Destination);
                 var suggestedFormat = SpektraExport.FormatFor(extension);
                 var dpi = recipe is null ? ExportResolution.DefaultDpi : ExportResolution.DotsPerInch(recipe.Resolution, recipe.ResolutionUnit);
+                var offerLargeDocument = useRecipeDestination && recipe is not null && RequiresLargeDocument(recipe);
+                var writeRecipeDestination = useRecipeDestination && delivery.CanWriteRecipeDestination && !offerLargeDocument
+                    && recipe?.SuggestedFilename is not null;
+                var recipeDirectory = recipe?.ExactDirectory;
+                var recipeRoot = recipe?.Location.Root;
+                OutputPathGuard.DirectoryIdentity? recipeRootIdentity = null;
+                if (writeRecipeDestination && recipeDirectory is null && recipeRoot is not null
+                    && recipe!.Location.RelativeSubfolder is { } subfolder)
+                {
+                    recipeRootIdentity = await Task.Run(() =>
+                    {
+                        deliveryProfile.VerifyFiles();
+                        var identity = OutputPathGuard.CaptureDirectory(recipeRoot);
+                        OutputPathGuard.PrepareRecipeSubfolder(recipeRoot, identity, subfolder, work.Token);
+                        return identity;
+                    }, work.Token);
+                    work.Token.ThrowIfCancellationRequested();
+                    if (disposed || owner is { IsVisible: false }) return false;
+                    recipeDirectory = Path.Combine(recipeRoot, subfolder);
+                }
+                var suggestedDirectory = recipeDirectory ?? recipe?.SuggestedDirectory;
                 var suggestedName = SpektraExport.SuggestedOutputName(recipe?.SuggestedFilename, target.SourcePath, extension,
-                    recipe?.SuggestedDirectory, recipe?.AddSuffixToExistingFileName == true);
+                    suggestedDirectory, recipe?.AddSuffixToExistingFileName == true);
                 var skipPath = batch is null && interrupted is null && delivery.CanSkipRecipeOutput && recipe is { SkipExistingOutput: true,
-                    SuggestedFilename: { } stem, ExactDirectory: { } exactDirectory }
-                    ? Path.Combine(exactDirectory, stem + extension) : null;
+                    SuggestedFilename: { } stem } && recipeDirectory is not null
+                    ? Path.Combine(recipeDirectory, stem + extension) : null;
 
-                if (skipPath is not null && ExistingRecipeOutput(skipPath, original.Approve) is { } existing)
+                if (skipPath is not null && ExistingRecipeOutput(skipPath, ApproveRecipePath) is { } existing)
                     return Skip(existing);
 
                 var approved = batch?.Destination;
-                var offerLargeDocument = useRecipeDestination && recipe is not null && RequiresLargeDocument(recipe);
-                if (useRecipeDestination && delivery.CanWriteRecipeDestination && !offerLargeDocument
-                    && recipe is { SuggestedFilename: not null, ExactDirectory: { } destinationDirectory })
+                if (writeRecipeDestination && recipeDirectory is not null)
                 {
-                    var proposed = original.Approve(Path.Combine(destinationDirectory, suggestedName));
+                    var proposed = ApproveRecipePath(Path.Combine(recipeDirectory, suggestedName));
                     if (!proposed.AlreadyExists)
                         approved = proposed;
                     else if (StringComparer.OrdinalIgnoreCase.Equals(skipPath, proposed.Path))
@@ -1300,7 +1319,7 @@ internal sealed class SpatialPreview : IDisposable
                         DefaultExt = extension,
                         AddExtension = true,
                         OverwritePrompt = true,
-                        InitialDirectory = interrupted is null ? recipe?.SuggestedDirectory ?? ""
+                        InitialDirectory = interrupted is null ? suggestedDirectory ?? ""
                             : Path.GetDirectoryName(interrupted.Destination) ?? "",
                     };
                     var destination = chooseDestination(picker, owner);
@@ -1313,6 +1332,10 @@ internal sealed class SpatialPreview : IDisposable
                     }
                     approved = original.Approve(destination);
                 }
+
+                OutputPathGuard.ApprovedDestination ApproveRecipePath(string path) => recipeRootIdentity is { } identity
+                    ? original.ApproveInBatch(path, recipeRoot!, identity) : original.Approve(path);
+
                 work.Token.ThrowIfCancellationRequested();
                 var outputContainer = SpektraExport.FormatFor(approved.Path);
                 if (interrupted is not null && suggestedFormat != outputContainer)

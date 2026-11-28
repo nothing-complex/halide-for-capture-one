@@ -34,7 +34,7 @@ internal static class OutputPathGuard
     internal static DirectoryIdentity CaptureDirectory(string path)
     {
         var info = Describe(path)!;
-        if (!info.IsDirectory) throw new IOException("Choose an existing batch output folder.");
+        if (!info.IsDirectory) throw new IOException("Choose an existing output folder.");
         return new(info.FinalName, info.Identity);
     }
 
@@ -64,7 +64,7 @@ internal static class OutputPathGuard
     {
         var observed = CaptureDirectory(current);
         if (!SamePath(observed.FinalName, approved.FinalName) || observed.FileId != approved.FileId)
-            throw new IOException("The approved batch output folder has changed.");
+            throw new IOException("The approved output folder has changed.");
         return observed;
     }
 
@@ -77,7 +77,7 @@ internal static class OutputPathGuard
         var relative = System.IO.Path.GetRelativePath(root, folder);
         var expected = relative == "." ? approved.FinalName : System.IO.Path.Combine(approved.FinalName, relative);
         if (!AtOrBelow(folder, root) || !AtOrBelow(finalFolder, approved.FinalName) || !SamePath(finalFolder, expected))
-            throw new IOException("The batch output folder changed or contains a redirected recipe subfolder.");
+            throw new IOException("The output folder changed or contains a redirected recipe subfolder.");
     }
 
     internal sealed class OriginalFile
