@@ -81,8 +81,10 @@ def read_exact(stream, size):
     return value
 
 
-def reply_size(child):
-    status, size = struct.unpack("<ii", read_exact(child.stdout, 8))
+def reply_size(child, request=None):
+    status, size = struct.unpack("<II", read_exact(child.stdout, 8))
+    if request is not None and struct.unpack("<Q", read_exact(child.stdout, 8))[0] != request:
+        raise ValueError("The renderer returned a different request ID.")
     if status:
         if not 1 <= size <= 4096:
             raise ValueError("Invalid renderer error frame.")
@@ -90,13 +92,99 @@ def reply_size(child):
     return size
 
 
-def command_json(child, command):
+def command_json(child, command, request=None):
     child.stdin.write(command + b"\n")
     child.stdin.flush()
-    size = reply_size(child)
+    size = reply_size(child, request)
     if not 1 <= size <= 65536:
         raise ValueError("Invalid renderer JSON reply size.")
     return json.loads(read_exact(child.stdout, size))
+
+
+def measured_adapter(child, width, height):
+    # Negotiate after measuring so the query cannot warm the first frame.
+    try:
+        capabilities = command_json(child, b"HELLO 2")
+    except ValueError:
+        return None  # Older workers can still be benchmarked without a hardware-bound comparison.
+    if capabilities.get("gpuPlanSchema") != 1:
+        return None
+    plan = command_json(child, f"REQUEST 1 PLAN {width} {height}".encode("ascii"), request=1)
+    if not plan.get("adapter"):
+        return None
+    return {key: plan[key] for key in ("adapter", "heap", "heapCapacityBytes")}
+
+
+def summarize_cohorts(measurements):
+    groups = {
+        "cold": measurements[:1],
+        "resident": [row for row in measurements[1:] if not row["sentSource"]],
+        "sourceReplacement": [row for row in measurements[1:] if row["sentSource"]],
+    }
+    summary = {}
+    for name, rows in groups.items():
+        if not rows:
+            continue
+        wall = sorted(row["wallMs"] for row in rows)
+        if not all(math.isfinite(value) and value > 0 for value in wall):
+            raise ValueError("Worker measurements must contain positive elapsed times.")
+        summary[name] = {
+            "samples": len(rows),
+            "p50Ms": statistics.median(wall),
+            "p95Ms": wall[math.ceil(.95 * len(wall)) - 1],
+            "maxSampledWorkerPrivateBytes": max(row["workerMemory"]["privateBytes"] for row in rows),
+            "maxReportedGpuTransientBytes": max(row["renderer"]["transientCachedBytes"] for row in rows),
+        }
+    return summary
+
+
+def compare_reference(reference, candidate):
+    settings = ("hashedReplies", "sourceChangeInterval", "simulatedGpuAllocatorCapMiB", "tileSizeOverride",
+                "tileModeOverride", "halationPeakCacheDisabled", "grainDensityCacheDisabled", "scannerCacheDisabled")
+    if (reference.get("schema") != 1 or not reference.get("hashedReplies") or reference.get("failure")
+            or any(reference.get(key) != candidate[key] for key in settings)):
+        raise ValueError("Use a complete hashed reference with matching benchmark options.")
+    if not reference.get("cases") or len(reference["cases"]) != len(candidate["cases"]):
+        raise ValueError("The reference and candidate must have the same serial cases.")
+
+    def case_key(case):
+        return tuple(case[key] for key in ("width", "height", "route", "scene", "edit", "rendererParameterContract"))
+
+    budgets = {
+        "p50Ms": (1.25, 15),
+        "p95Ms": (1.25, 15),
+        "maxSampledWorkerPrivateBytes": (1.20, 64 * 1024 * 1024),
+        "maxReportedGpuTransientBytes": (1.20, 64 * 1024 * 1024),
+    }
+    results = []
+    for before, after in zip(reference["cases"], candidate["cases"], strict=True):
+        key = case_key(after)
+        if (case_key(before) != key or before.get("sceneOptions") != after["sceneOptions"]
+                or not before.get("gpuDevice") or before["gpuDevice"] != after["gpuDevice"]):
+            raise ValueError("The reference and candidate must use the same cases, parameter contract and Vulkan adapter.")
+        reference_rows, candidate_rows = before["measurements"], after["measurements"]
+        if [row["sentSource"] for row in reference_rows] != [row["sentSource"] for row in candidate_rows]:
+            raise ValueError("The reference and candidate must run the same source sequence.")
+        reference_hashes = [row.get("replySha256") for row in reference_rows]
+        candidate_hashes = [row["replySha256"] for row in candidate_rows]
+        if reference_hashes != candidate_hashes:
+            results.append({"case": key[:5], "status": "pixel-mismatch"})
+            continue
+        reference_cohorts = summarize_cohorts(reference_rows)
+        candidate_cohorts = after["cohorts"]
+        warm = {name: metrics for name, metrics in candidate_cohorts.items() if name != "cold"}
+        if not warm or any(metrics["samples"] < 10 for metrics in warm.values()):
+            raise ValueError("A performance comparison requires at least ten samples in each measured warm cohort.")
+        checks = []
+        for name, metrics in warm.items():
+            for metric, (ratio, allowance) in budgets.items():
+                baseline = reference_cohorts[name][metric]
+                limit = baseline * ratio + allowance
+                checks.append({"cohort": name, "metric": metric, "reference": baseline, "limit": limit,
+                               "measured": metrics[metric], "passed": metrics[metric] <= limit})
+        results.append({"case": key[:5], "status": "passed" if all(check["passed"] for check in checks) else "regressed",
+                        "checks": checks})
+    return {"passed": all(result["status"] == "passed" for result in results), "cases": results}
 
 
 def run_case(executable, shape, scene, route, repetitions, timeout, simulated_cap_mib, hash_replies, tile_size,
@@ -181,10 +269,13 @@ def run_case(executable, shape, scene, route, repetitions, timeout, simulated_ca
         warm = sorted(entry["wallMs"] for entry in measurements[1:])
         return {
             "width": width, "height": height, "route": route, "scene": scene, "edit": edit,
+            "sceneOptions": list(SCENES[scene]),
             "rendererParameterContract": version["parameterContract"],
             "coldMs": measurements[0]["wallMs"],
             "warmMedianMs": statistics.median(warm) if warm else None,
             "warmP95Ms": warm[math.ceil(.95 * len(warm)) - 1] if warm else None,
+            "cohorts": summarize_cohorts(measurements),
+            "gpuDevice": measured_adapter(child, width, height),
             "measurements": measurements,
         }
     finally:
@@ -291,6 +382,8 @@ def main():
                         help="Alternate two source charts every N requests. Zero uploads only the first source.")
     parser.add_argument("--overlap-preview", type=dimensions,
                         help="Compare serial and paired Viewer/export worker requests. Use --size for the export canvas.")
+    parser.add_argument("--reference", type=Path,
+                        help="Require byte-exact pixels and performance within the reference budget on the same Vulkan adapter.")
     args = parser.parse_args()
     if os.name != "nt" or args.repetitions < 1 or args.case_timeout < 1:
         parser.error("Use Windows and positive repetition and timeout values.")
@@ -300,6 +393,14 @@ def main():
         parser.error("Both tile dimensions must be between 64 and 8192 pixels.")
     if args.source_change_interval < 0:
         parser.error("The source change interval must be nonnegative.")
+    if args.reference and (args.overlap_preview or not args.hash_replies):
+        parser.error("Reference comparisons require serial --hash-replies measurements.")
+    reference = None
+    if args.reference:
+        reference_bytes = args.reference.read_bytes()
+        reference = json.loads(reference_bytes.decode("utf-8-sig"))
+        if not isinstance(reference, dict):
+            parser.error("The reference must be a benchmark report object.")
     executable = args.renderer.resolve(strict=True)
     if args.output.exists():
         parser.error("Choose a new output JSON path.")
@@ -351,6 +452,15 @@ def main():
                 update_result(result, args.output)
                 print(f"{route} {scene} {shape[0]}x{shape[1]} cold={case['coldMs']:.1f} ms warm={case['warmMedianMs']}",
                       flush=True)
+    if reference is not None:
+        try:
+            result["referenceComparison"] = compare_reference(reference, result)
+        except (KeyError, TypeError, ValueError) as error:
+            result["referenceComparison"] = {"passed": False, "reason": str(error)}
+        result["referenceComparison"]["referenceReportSha256"] = hashlib.sha256(reference_bytes).hexdigest()
+        update_result(result, args.output)
+        if not result["referenceComparison"]["passed"]:
+            raise SystemExit("Renderer comparison did not pass. See referenceComparison in the measurement JSON.")
 
 
 if __name__ == "__main__":

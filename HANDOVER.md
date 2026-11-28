@@ -1912,6 +1912,20 @@ The native control and shared request builder follow the renderer's Hanatos prer
 
 The 54-render Vulkan check compares omission and both boolean values across Print Simulation, Scan Negative and inverted Scan Negative in native preview and export streams. Mallett is byte-identical throughout. Both Hanatos methods change pixels when compression changes. The licensed 16.4.6 fixture passes 119 optical availability assertions, including reloading the dormant value and checking the frozen Export arguments. The state suite passes 1147 checks and the compiled worker check covers 112 numeric controls and 20 film stocks. No photos were exported. See `.test-results/spectral-input-compression-20261129/{gpu.json,compiled.log,state.log}` and `.test-results/host-spectral-input-compression-20261129/host-smoke.log`.
 
+### November 29 renderer performance reference
+
+The Windows worker benchmark reports cold, resident-source and replacement-source cohorts with p50, p95, and sampled memory. Use the same workstation and driver for an opt-in reference comparison. The checker requires the exact measured Vulkan adapter and heap, case options, source sequence and reply hashes. Its warm timing limits are the matching reference value × 1.25 + 15 ms. The sampled worker private and reported GPU transient memory limits are the reference × 1.20 + 64 MiB. Each warm cohort needs ten samples. Cold timing and full native Capture One latency require separate evidence.
+
+```powershell
+$bench = @('--renderer', 'build/still-renderer/Release/SpektraStillRenderer.exe',
+    '--size', '1200x800', '--scene', 'stacked-optics', '--repetitions', '25',
+    '--source-change-interval', '2', '--hash-replies')
+python qa/renderer-benchmark.py @bench --output .test-results/worker-reference.json
+python qa/renderer-benchmark.py @bench --reference .test-results/worker-reference.json --output .test-results/worker-candidate.json
+```
+
+Two physical Vulkan runs on the same adapter passed across the packed Viewer and float export worker streams. Each route had twelve warm requests per cohort. Candidate p95 was 16.24 ms resident and 26.84 ms replacement for Viewer, and 28.05 ms resident and 38.53 ms replacement for export. Both routes matched their reference reply hashes. Negative copies of the receipts reject altered pixels, slower timings, a different adapter, different options, a different source sequence and too few samples. The run wrote JSON only. See `.test-results/performance-reference-20261129/{reference.json,comparison.json,checks.json}`.
+
 ## Status maintenance
 
 For host startup failures, use `Run-HostSmoke.ps1 -OrdinaryLaunchOnly` with the closed donor catalog, exact native preferences path and a fresh result directory. The ordinary-only route launches without either startup hook and records the PID, launch style, whether the copied catalog window appeared and the exit or timeout. The earlier ordinary launch exited with `-1` before a ready window appeared. The native application log shows that it opened the copied catalog before a `WM_ACTIVATE` null reference in `System.Windows.Forms.Integration.ElementHost.Select`. The exception stack and first minimized receipt are in `.test-results/host-ordinary-minimized-20261121`. The first minimized launch stayed responsive at the native Recents window after crash recovery and timed out. The source catalog hash verified and the runner removed the temporary catalog from the backed-up preferences.

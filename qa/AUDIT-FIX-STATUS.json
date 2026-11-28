@@ -3309,7 +3309,8 @@
         "The worker now chooses larger packed Viewer tiles only on images at least 4096 px in each dimension, with an existing halo no greater than 256 px and reported dynamic budget for source plus estimated scratch. Float and wide-halo plans retain their previous geometry. At 100 MP on RTX 3090, the actual default packed plan moved from 800 to 28 tiles, with one warm hashed exposure change at 4.89 to 1.55 seconds. Simulated 6 and 4 GiB caps selected 104 and 800 tiles respectively. All 12 complete pixel reply hashes matched the explicit prior plan and warm packed sources were reused without upload.",
         "Both real native Export commands passed with film, camera diffusion, halation and scatter active together. Native TIFF and previous-settings PNG matched within 8.81e-7 mean full-scale RGB, retained exact Adobe RGB and reopened at 16 bits. Across four cameras and two launches the fixture passed 191 assertions each and accepted 40 outputs. Halation plus scatter alone added 0.095–0.892% mean full-scale RGB change.",
         "The exact audit.17 package timed two accepted full-size 24 MP DNG exports at 3.60 and 4.08 s over separate licensed launches. Native RGB16 development took 209–265 ms, film render and transport 1.08–1.41 s, and encoding, verification and commit about 2.12 s both times. Dialog interaction is excluded.",
-        "Extend the native fixture with a matched 10,000-edit Viewer-on workload using 720 px drag and 1200 px settled previews, per-edit timings, observed paints and byte-exact post-restart receipts. The compiled workload supports a legacy baseline and an opt-in journal; the licensed host exited before either could be measured."
+        "Extend the native fixture with a matched 10,000-edit Viewer-on workload using 720 px drag and 1200 px settled previews, per-edit timings, observed paints and byte-exact post-restart receipts. The compiled workload supports a legacy baseline and an opt-in journal; the licensed host exited before either could be measured.",
+        "Separate the worker benchmark into cold, warm resident-source and warm replacement-source cohorts. The opt-in reference comparison requires the same measured Vulkan adapter and heap, case options, parameter contract, source sequence, and exact frame hashes. Validate p50 and p95 with 25 percent plus 15 ms headroom and sampled memory with 20 percent plus 64 MiB headroom. Two physical Vulkan runs of 25 requests per route pass for stacked effects at 1200 by 800. Reject altered pixels, timing, adapter, options, source sequence and undersampled data. Existing per-request reports remain available."
       ],
       "evidence_paths": [
         "tests",
@@ -3338,10 +3339,14 @@
         ".test-results/contracts-adaptive-viewer-only-20261120/summary.json",
         ".test-results/host-composed-native-effects-20261120/host-smoke.log",
         ".test-results/host-composed-native-effects-20261120/restart-DNG-native-effect-export.json",
-        ".test-results/audit17-package-verify-20261120/native-export-24mp.json"
+        ".test-results/audit17-package-verify-20261120/native-export-24mp.json",
+        "qa/renderer-benchmark.py",
+        ".test-results/performance-reference-20261129/reference.json",
+        ".test-results/performance-reference-20261129/comparison.json",
+        ".test-results/performance-reference-20261129/checks.json"
       ],
       "remaining_work": [
-        "Complete the end-to-end hardware and source-format matrix and choose release budgets. Native-to-file telemetry now covers four RAWs at recipe sizes of 6.00–7.53 MP and two exact-package 24 MP DNG exports on the licensed RTX 3090 workstation.",
+        "The same-adapter worker comparison has initial p50, p95 and memory regression budgets. Complete the end-to-end hardware and source-format matrix and choose licensed host release budgets. Native-to-file telemetry currently covers four RAWs at recipe sizes of 6.00–7.53 MP and two exact-package 24 MP DNG exports on the licensed RTX 3090 workstation.",
         "Expand across multiple memory sizes and vendors and measure end-to-end actual display, RAW development, and codec stages."
       ],
       "original_acceptance_tests": [
