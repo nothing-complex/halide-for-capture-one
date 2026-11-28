@@ -450,9 +450,16 @@ public static partial class StartupHook
                         "a skipped counter slot has its own receipt and the next selected image uses the next native number");
                     _ = VerifyDepth(secondOutput, PixelFormats.Rgb48, icc);
                     VerifyRange(skip);
+                    var overwrite = Prepare("Overwrite");
+                    ConfirmBatch();
+                    var replaced = VerifyPair("Frame 041.tif", "Frame 044.tif", overwrite);
+                    Check(Directory.GetFiles(overwrite).Select(Path.GetFileName).Order(StringComparer.Ordinal)
+                        .SequenceEqual(new[] { "Frame 041.tif", "Frame 044.tif" }),
+                        "numbered Overwrite uses the two exact native names");
+                    VerifyRange(overwrite, replaced: true);
                     var folderOnly = VerifyLiteralSubfolder(numberedFile: false);
                     var folderAndFilename = VerifyLiteralSubfolder(numberedFile: true);
-                    return new { renamed, skipped = skipped.Path, saved = saved.Path, folderOnly, folderAndFilename };
+                    return new { renamed, skipped = skipped.Path, saved = saved.Path, replaced, folderOnly, folderAndFilename };
                 }
                 finally
                 {
@@ -470,16 +477,16 @@ public static partial class StartupHook
                     return directory;
                 }
 
-                void VerifyRange(string directory)
+                void VerifyRange(string directory, bool replaced = false)
                 {
                     Check((int)counter.GetValue(document)! == 47 && (int)step.GetValue(document)! == 3
-                        && File.ReadAllBytes(Path.Combine(directory, "Frame 041.tif")).SequenceEqual(fixture),
-                        "numbered batch matches Capture One's final counter and preserves the occupied file");
+                        && File.ReadAllBytes(Path.Combine(directory, "Frame 041.tif")).SequenceEqual(fixture) != replaced,
+                        "the numbered batch matches Capture One's final counter and existing-file policy");
                     var path = Directory.GetFiles(Path.Combine(folder, "Export jobs"), "pending.json", SearchOption.AllDirectories).Single();
                     using var data = JsonDocument.Parse(File.ReadAllBytes(path));
                     var batch = data.RootElement;
                     var range = batch.GetProperty("Counter");
-                    Check(batch.GetProperty("Version").GetInt32() == 4 && batch.GetProperty("Closed").GetBoolean()
+                    Check(batch.GetProperty("Version").GetInt32() == (replaced ? 6 : 4) && batch.GetProperty("Closed").GetBoolean()
                         && range.GetProperty("First").GetInt32() == 41 && range.GetProperty("Increment").GetInt32() == 3
                         && range.GetProperty("Reserved").GetBoolean(),
                         "the native batch journal records the exact completed reservation for safe recovery");
@@ -566,10 +573,11 @@ public static partial class StartupHook
                         _ = VerifyDepth(Path.Combine(counterOutput, file), PixelFormats.Rgb48, icc);
                     var rename = await ObserveCollision("Rename", 2);
                     var skip = await ObserveCollision("Skip", 1);
+                    var overwrite = await ObserveCollision("Overwrite", 2);
                     var folderOnly = await ObserveNumberedFolder(false);
                     var folderAndFilename = await ObserveNumberedFolder(true);
                     return new { before = 41, increment = 3, after = Value(), files, primaryFirst = files.SequenceEqual(primaryFirstNames),
-                        rename, skip, folderOnly, folderAndFilename };
+                        rename, skip, overwrite, folderOnly, folderAndFilename };
                 }
                 finally
                 {
@@ -593,8 +601,10 @@ public static partial class StartupHook
                     File.AppendAllText(Path.Combine(folder, "counter-collision-reference.log"),
                         action + " " + Value() + " " + string.Join(" | ", results) + Environment.NewLine);
                     Check(results.Length == expectedCount && results.Contains("Frame 044.tif") && Value() == 47
-                        && File.ReadAllBytes(occupied).SequenceEqual(fixture),
-                        $"native {action} preserves the occupied first filename and uses its counter slot before the next photo");
+                        && File.ReadAllBytes(occupied).SequenceEqual(fixture) == (action != "Overwrite"),
+                        $"native {action} applies its existing-file policy and consumes one slot for each photo");
+                    if (action == "Overwrite")
+                        _ = VerifyDepth(occupied, PixelFormats.Rgb48, icc);
                     return results;
                 }
 

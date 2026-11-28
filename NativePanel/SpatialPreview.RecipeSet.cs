@@ -150,14 +150,16 @@ internal sealed partial class SpatialPreview
                 var recipe = source.Snapshot.Recipe!;
                 var root = roots[recipe.Location.Root!];
                 var approved = await Task.Run(() => ApproveRecipeSetOutput(source, name, root, paths, token), token).WaitAsync(token);
-                var overwrite = recipe.OverwriteExistingOutput ? approved.CaptureOverwrite(protectedOriginals) : null;
                 var skip = recipe.SkipExistingOutput && approved.AlreadyExists;
+                var skipApprovedEmpty = recipe.SkipExistingOutput && !skip && paths.Contains(approved.Path);
+                var overwrite = recipe.OverwriteExistingOutput || skipApprovedEmpty ? approved.CaptureOverwrite(protectedOriginals) : null;
                 if (!skip) paths.Add(approved.Path);
                 var descriptor = skip ? null : await CaptureBatchDescriptorAsync(source, token).WaitAsync(token)
                     ?? throw new InvalidOperationException("A recipe output could not be verified. Start Export again.");
                 destinations[index] = approved;
                 entries[index] = new(Guid.NewGuid(), source.Target.ImageId, source.Target.VariantId, source.Target.SourcePath,
-                    approved.Path, descriptor, SkipExisting: skip, RecipeRoot: root, RecipeName: recipe.Name, Overwrite: overwrite);
+                    approved.Path, descriptor, SkipExisting: skip, RecipeRoot: root, RecipeName: recipe.Name,
+                    Overwrite: overwrite, SkipApprovedEmpty: skipApprovedEmpty);
             }
             token.ThrowIfCancellationRequested();
             if (disposed || owner is { IsVisible: false } || exportActivity.BatchStopped) return 0;
@@ -261,7 +263,7 @@ internal sealed partial class SpatialPreview
         var directory = relative is null ? root.Folder : Path.Combine(root.Folder, relative);
         var requested = Path.Combine(directory, filename);
         OutputPathGuard.ApprovedDestination Approve(string path) => source.Original.ApproveInBatch(path, root.Folder, root.Identity);
-        if (recipe.SkipExistingOutput && !reserved.Contains(requested) && ExistingRecipeOutput(requested, Approve) is { } skip)
+        if (recipe.SkipExistingOutput && ExistingRecipeOutput(requested, Approve) is { } skip)
             return skip;
         source.DeliveryProfile.VerifyFiles();
         if (relative is not null)
@@ -269,7 +271,7 @@ internal sealed partial class SpatialPreview
         if (recipe.AddSuffixToExistingFileName)
             return ApproveNewBatchDestination(directory, filename, Approve, reserved, token, nativeSuffix: true);
         var exact = Approve(requested);
-        if (recipe.OverwriteExistingOutput || exact.AlreadyExists && recipe.SkipExistingOutput && !reserved.Contains(exact.Path))
+        if (recipe.OverwriteExistingOutput || recipe.SkipExistingOutput)
             return exact;
         if (exact.AlreadyExists || reserved.Contains(exact.Path))
             throw new IOException($"Export Recipe '{recipe.Name}' would replace an existing or planned output. Choose Add Suffix or a different path.");

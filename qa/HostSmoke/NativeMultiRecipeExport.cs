@@ -16,14 +16,14 @@ using System.Windows.Media.Imaging;
 public static partial class StartupHook
 {
     private static async Task TestNativeMultiRecipeExport(object bridge, object panel, object spatial, object window, bool recover,
-        bool overwriteRecovery)
+        bool overwriteRecovery, bool mixedCollisions)
     {
         var first = ReadSelectedRecipeForTest(bridge, out var suppress);
         var firstName = (string)Prop(first, "Name")!;
         var program = window.GetType().Assembly.GetType("P1.C1.Program", true)!;
         var library = program.GetProperty("DestinationManager", Flags)!.GetValue(null)!;
         var additional = ((IEnumerable)Prop(library, "Destinations")!).Cast<object>()
-            .Where(item => !Equals(Prop(item, "Name"), firstName)).Take(recover ? 1 : 3).ToArray();
+            .Where(item => !Equals(Prop(item, "Name"), firstName)).Take(recover || mixedCollisions ? 1 : 3).ToArray();
         var second = additional[0];
         var secondName = (string)Prop(second, "Name")!;
         var document = Field(panel, "document")!;
@@ -59,6 +59,11 @@ public static partial class StartupHook
                 .Select(item => (string)Prop(item, "Name")!).ToArray();
             Check(enabled.ToHashSet(StringComparer.Ordinal).SetEquals(new[] { firstName, secondName }),
                 "the native manager returns both enabled recipes");
+            if (mixedCollisions)
+            {
+                await TestMixedCollisionPolicies(enabled);
+                return;
+            }
             if (recover)
             {
                 if (overwriteRecovery) await RunOverwriteRecovery();
@@ -254,6 +259,100 @@ public static partial class StartupHook
                     && Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(skippedPath))) == skippedHash,
                     "an intervening Skip receipt preserves the existing file and the later compatible render");
             return new { order, jobIds, metrics, files, skippedPath };
+        }
+
+        async Task TestMixedCollisionPolicies(string[] order)
+        {
+            var journalRoot = Path.Combine(folder, "Export jobs");
+            var profileNames = deliveryProfiles.Select(Digest).ToArray();
+            string Profile(int index) => profileNames[order[index] == firstName ? 0 : 1];
+            var outcomes = new System.Collections.Generic.List<object>();
+            var references = new System.Collections.Generic.List<(string File, string ExpectedProfile)>();
+            selection.Select(variants[0], variants[0]);
+            foreach (var overwriteFirst in new[] { true, false })
+            foreach (var occupied in new[] { true, false })
+            {
+                var label = (overwriteFirst ? "overwrite-first" : "skip-first") + (occupied ? "-occupied" : "-empty");
+                var policies = overwriteFirst ? new[] { "Overwrite", "Skip" } : new[] { "Skip", "Overwrite" };
+                var expectedProfile = Profile(overwriteFirst && occupied ? 0 : 1);
+                toggle.IsChecked = false;
+                var native = PrepareShared("native-" + label);
+                ExecuteNativeExportCommand(previous, multiple: false);
+                var elapsed = Stopwatch.StartNew();
+                while (TryReadIcc(native) != expectedProfile && elapsed.Elapsed < TimeSpan.FromSeconds(30))
+                    await Task.Delay(80);
+                Check(TryReadIcc(native) == expectedProfile, "the native collision ends with the expected recipe's RGB16 TIFF");
+                references.Add((native, expectedProfile));
+
+                toggle.IsChecked = true;
+                var target = PrepareShared("film-" + label);
+                ExecuteNativeExportCommand(previous, multiple: false);
+                elapsed.Restart();
+                while (Prop(bridge, "Busy") is true && elapsed.Elapsed < TimeSpan.FromSeconds(45)) await Task.Delay(40);
+                var path = Directory.GetFiles(journalRoot, "pending.json", SearchOption.AllDirectories).Single();
+                using var data = JsonDocument.Parse(File.ReadAllBytes(path));
+                var batch = data.RootElement;
+                var entries = batch.GetProperty("Entries").EnumerateArray().ToArray();
+                var jobs = entries.Select(entry => entry.GetProperty("JobId").GetGuid()).ToArray();
+                Check(Prop(bridge, "Busy") is false && batch.GetProperty("Version").GetInt32() == 6
+                    && batch.GetProperty("Closed").GetBoolean() && entries.Length == 2
+                    && entries.All(entry => entry.GetProperty("Destination").GetString() == target)
+                    && entries.Select(entry => entry.GetProperty("RecipeName").GetString()).SequenceEqual(order),
+                    "the two policies retain the same destination and Capture One's recipe order in their journal");
+                var skipIndex = overwriteFirst ? 1 : 0;
+                bool HasFlag(string key) => entries[skipIndex].TryGetProperty(key, out var value) && value.GetBoolean();
+                Check(HasFlag("SkipExisting") == occupied && HasFlag("SkipApprovedEmpty") == (!occupied && overwriteFirst),
+                    "the journal distinguishes existing files from earlier queued writes");
+                var stages = jobs.Select(id =>
+                {
+                    var receiptPath = Directory.GetFiles(journalRoot, "*-" + id.ToString("N") + ".json", SearchOption.AllDirectories).Single();
+                    using var receipt = JsonDocument.Parse(File.ReadAllBytes(receiptPath));
+                    return receipt.RootElement.GetProperty("Stage").GetString();
+                }).ToArray();
+                Check(stages[skipIndex] == (occupied ? "Skipped" : "Completed")
+                    && stages[1 - skipIndex] == "Completed" && TryReadIcc(target) == expectedProfile
+                    && Directory.GetFiles(Path.GetDirectoryName(target)!).Length == 1,
+                    "mixed recipes match native Skip and Overwrite with one final RGB16 file and the exact winning ICC");
+                outcomes.Add(new { label, native, target, expectedProfile, jobs, stages, sha256 = Digest(target) });
+
+                string PrepareShared(string name)
+                {
+                    var root = Directory.CreateDirectory(Path.Combine(folder, name)).FullName;
+                    for (var index = 0; index < order.Length; index++)
+                    {
+                        var recipeIndex = order[index] == firstName ? 0 : 1;
+                        Configure(recipeIndex, root, "Shared");
+                        var (item, values) = originalValues[recipeIndex];
+                        var format = values["FileType"].Property;
+                        format.SetValue(item, Enum.Parse(format.PropertyType, "Tiff"));
+                        var policy = values["FileOverwriteAction"].Property;
+                        policy.SetValue(item, Enum.Parse(policy.PropertyType, policies[index]));
+                    }
+                    var file = Path.Combine(root, "Shared.tif");
+                    if (occupied) File.WriteAllBytes(file, [4, 3, 9]);
+                    return file;
+                }
+            }
+            Check(references.All(reference => TryReadIcc(reference.File) == reference.ExpectedProfile),
+                "all independent native controls still contain the expected winning recipe");
+            File.WriteAllText(Path.Combine(folder, "native-mixed-recipe-collisions.json"), JsonSerializer.Serialize(outcomes));
+            File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native mixed-recipe collision assertions");
+
+            static string? TryReadIcc(string path)
+            {
+                try
+                {
+                    using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    if (stream.Length < 4096) return null;
+                    var image = BitmapDecoder.Create(stream, BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat,
+                        BitmapCacheOption.OnDemand).Frames.Single();
+                    if (image.Format != PixelFormats.Rgb48 || image.ColorContexts is not { Count: 1 }) return null;
+                    using var profile = image.ColorContexts[0].OpenProfileStream();
+                    return Convert.ToHexString(SHA256.HashData(profile));
+                }
+                catch (IOException) { return null; }
+                catch (FileFormatException) { return null; }
+            }
         }
 
         void Prepare(string output, string firstTemplate, string secondTemplate)

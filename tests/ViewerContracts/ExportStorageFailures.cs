@@ -367,6 +367,29 @@ internal static partial class Program
         Check(File.ReadAllText(destination) == "last film output" && File.ReadAllText(originalPath) == "untouched RAW"
             && reopened.ReadPendingBatch() is null, "the last variant publishes at the same path and the original is untouched");
 
+        var existing = Approve().CaptureOverwrite();
+        var savedSkip = first with { Overwrite = null, SkipExisting = true, Retry = null };
+        var mixed = ExportBatchPlan.Create(root, [savedSkip, last with { Overwrite = existing }], directory);
+        writer.SaveBatch(mixed);
+        Check(reopened.ReadPendingBatch()?.Entries.SequenceEqual(mixed.Entries) == true,
+            "an occupied output is safe to skip before a later explicitly approved overwrite of the same path");
+        File.Delete(destination);
+        var empty = Approve().CaptureOverwrite();
+        var firstWriter = first with { Overwrite = empty };
+        var admittedSkip = last with { Overwrite = empty, SkipApprovedEmpty = true };
+        var sequential = ExportBatchPlan.Create(root, [firstWriter, admittedSkip], directory);
+        writer.SaveBatch(sequential);
+        Check(reopened.ReadPendingBatch()?.Entries.SequenceEqual(sequential.Entries) == true,
+            "reopening retains Skip's empty-path approval beside its earlier writer");
+        ExpectRefused(() => reopened.ReadPreviousOutput(sequential, admittedSkip), "Skip waits for its earlier queued writer");
+        writer.Report(writer.BeginBatchItem(sequential, firstWriter), ExportStage.Failed);
+        Check(reopened.ReadPreviousOutput(sequential, admittedSkip) is null && !Approve().AlreadyExists,
+            "a failed earlier job leaves the pending Skip free to write to the approved empty filename");
+        File.WriteAllText(destination, "someone else's export");
+        ExpectRefused(() => Approve().VerifyOverwrite(empty, reopened.ReadPreviousOutput(sequential, admittedSkip), stop),
+            "Skip's empty-path approval cannot replace an independent file");
+        Check(File.ReadAllText(destination) == "someone else's export", "the independent output stays unchanged");
+
         ExportReceipt Publish(ExportBatchEntry entry, string content)
         {
             var receipt = writer.Report(writer.BeginBatchItem(plan, entry), ExportStage.Encoding, 2, 2);

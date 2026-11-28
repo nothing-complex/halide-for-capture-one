@@ -69,7 +69,8 @@ internal sealed record ExportBatchEntry(Guid JobId, Guid ImageId, Guid VariantId
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SkipExisting = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExportBatchRoot? RecipeRoot = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RecipeName = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OutputPathGuard.OverwriteApproval? Overwrite = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OutputPathGuard.OverwriteApproval? Overwrite = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SkipApprovedEmpty = false);
 
 internal enum ExportCounterAction { Reject, Reserve, Keep }
 
@@ -247,21 +248,21 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
     {
         var sharedRoot = plan.RootIdentity;
         var recipeSet = plan.IsRecipeSet;
-        var overwritePlan = plan.Version == 6;
+        var ordered = plan.Version == 6;
         var individualRoots = plan.Version is 3 or 5 || plan.Version is 4 or 6 && sharedRoot is null;
         if (plan.Version is not (1 or 2 or 3 or 4 or 5 or 6) || plan.Id == Guid.Empty || !Path.IsPathFullyQualified(plan.Folder)
             || (plan.Version is 1 or 3 || recipeSet) && sharedRoot is not null || plan.Version == 2 && sharedRoot is null
             || sharedRoot is not null && !Path.IsPathFullyQualified(sharedRoot.FinalName)
             || plan.AcceptedUtc.Ticks > DateTime.MaxValue.Ticks - MaxBatchEntries
             || plan.Entries is not { Length: > 0 and <= MaxBatchEntries }
-            || !recipeSet && !overwritePlan && (plan.Version == 4) != (plan.Counter is not null))
+            || !recipeSet && !ordered && (plan.Version == 4) != (plan.Counter is not null))
             throw new InvalidDataException("The saved export batch is invalid.");
         var ids = new HashSet<Guid>();
         var variants = new HashSet<(Guid Variant, string? Recipe)>();
-        var paths = new Dictionary<string, ExportBatchEntry>(StringComparer.OrdinalIgnoreCase);
-        if (overwritePlan != plan.Entries.Any(item => item?.Overwrite is not null))
-            throw new InvalidDataException("The saved export batch Overwrite policy is invalid.");
-        var originals = overwritePlan ? plan.Entries.Where(item => item is not null && Path.IsPathFullyQualified(item.OriginalPath))
+        var paths = new Dictionary<string, (bool InitiallyOccupied, OutputPathGuard.OverwriteApproval? Overwrite)>(StringComparer.OrdinalIgnoreCase);
+        if (ordered != plan.Entries.Any(item => item?.Overwrite is not null))
+            throw new InvalidDataException("The saved export batch collision policy is invalid.");
+        var originals = ordered ? plan.Entries.Where(item => item is not null && Path.IsPathFullyQualified(item.OriginalPath))
             .Select(item => Path.GetFullPath(item.OriginalPath)).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
         foreach (var item in plan.Entries)
         {
@@ -269,9 +270,10 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
                 || !variants.Add((item.VariantId, item.RecipeName))
                 || item.ImageId == Guid.Empty || !Path.IsPathFullyQualified(item.OriginalPath) || !Path.IsPathFullyQualified(item.Destination)
                 || item.Retry is { Valid: false } || item.SkipExisting && item.Retry is not null
+                || item.SkipApprovedEmpty && (item.SkipExisting || item.Overwrite is not { Prior: null })
                 || individualRoots != (item.RecipeRoot is not null)
                 || recipeSet != (item.RecipeName is not null) || recipeSet && (string.IsNullOrWhiteSpace(item.RecipeName) || item.RecipeName.Length > 4096)
-                || (plan.Counter is not null || recipeSet || overwritePlan) && !item.SkipExisting && item.Retry is null
+                || (plan.Counter is not null || recipeSet || ordered) && !item.SkipExisting && item.Retry is null
                 || item.RecipeRoot is { } approved && (!Path.IsPathFullyQualified(approved.Folder)
                     || approved.Identity is null || !Path.IsPathFullyQualified(approved.Identity.FinalName)))
                 throw new InvalidDataException("A saved export batch item is invalid.");
@@ -286,8 +288,16 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
                 throw new InvalidDataException("A saved Overwrite output has an invalid directory or policy.");
             if (!item.SkipExisting && originals?.Contains(destination) == true)
                 throw new InvalidDataException("A saved export output conflicts with a selected original.");
-            if (!paths.TryAdd(destination, item) && !CanShare(paths[destination], item))
-                throw new InvalidDataException("Two batch items would write to the same destination.");
+            var occupied = item.SkipExisting || item.Overwrite?.Prior is not null;
+            if (paths.TryGetValue(destination, out var prior))
+            {
+                if ((item.Overwrite is null && !item.SkipExisting) || occupied != prior.InitiallyOccupied
+                    || item.Overwrite is { } later && prior.Overwrite is { } first && later != first)
+                    throw new InvalidDataException("Batch items disagree on the approved destination or its collision policy.");
+            }
+            else if (item.SkipApprovedEmpty || item.Overwrite is not null && root is null)
+                throw new InvalidDataException("A saved collision has no earlier writer or approved folder.");
+            paths[destination] = (occupied, prior.Overwrite ?? item.Overwrite);
         }
         if (recipeSet)
         {
@@ -301,10 +311,6 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         if (plan.Counter is { } counter && !counter.Valid(plan.CounterSlots))
             throw new InvalidDataException("The saved Output Counter range is invalid.");
 
-        static bool CanShare(ExportBatchEntry first, ExportBatchEntry item) =>
-            first.SkipExisting ? item.SkipExisting : item.Overwrite is { } overwrite && !item.SkipExisting
-                && overwrite.Prior == first.Overwrite?.Prior
-                && (first.Overwrite is null || overwrite.Folder == first.Overwrite.Folder);
     }
 
     private static bool ValidReceipt(ExportReceipt receipt, string path) =>
