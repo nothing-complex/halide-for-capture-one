@@ -80,6 +80,7 @@ internal static class HostImageSource
         PsdCropPath? CropPath, PsdGuide[]? Guides)
     {
         internal long? RenderCanvasPixels { get; init; }
+        internal bool OverwriteExistingOutput { get; init; }
         internal string? SuggestedFilename => Naming?.Stem;
         internal string? SuggestedDirectory => Location.Suggested;
         internal string? ExactDirectory => Location.Exact;
@@ -90,7 +91,8 @@ internal static class HostImageSource
             && Subfolder == other.Subfolder && Filename == other.Filename && Suffix == other.Suffix
             && ColorProfilePath == other.ColorProfilePath && TiffCompression == other.TiffCompression
             && Resolution == other.Resolution && ResolutionUnit == other.ResolutionUnit && Sharpening == other.Sharpening
-            && AddSuffixToExistingFileName == other.AddSuffixToExistingFileName && SkipExistingOutput == other.SkipExistingOutput;
+            && AddSuffixToExistingFileName == other.AddSuffixToExistingFileName && SkipExistingOutput == other.SkipExistingOutput
+            && OverwriteExistingOutput == other.OverwriteExistingOutput;
     }
 
     internal static (Guid VariantId, NativeImageRevision AdjustmentKey, bool OriginalAvailable) GetSelectedSourceState(object window)
@@ -303,6 +305,7 @@ internal static class HostImageSource
             omissions, cropPath, guides)
         {
             RenderCanvasPixels = canvasPixels is >= 1 and <= RenderFrameLimits.MaxHighDepthPixels ? (long)canvasPixels : null,
+            OverwriteExistingOutput = recipe.FileOverwriteAction == ProcessedFileOverwriteAction.Overwrite,
         };
     }
 

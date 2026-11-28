@@ -1470,7 +1470,7 @@ internal sealed partial class SpatialPreview : IDisposable
                 if (writeRecipeDestination && recipeDirectory is not null)
                 {
                     var proposed = ApproveRecipePath(Path.Combine(recipeDirectory, suggestedName));
-                    if (!proposed.AlreadyExists)
+                    if (!proposed.AlreadyExists || recipe is { OverwriteExistingOutput: true } && proposed.IsDirectExistingFile)
                         approved = proposed;
                     else if (StringComparer.OrdinalIgnoreCase.Equals(skipPath, proposed.Path))
                         return Skip(proposed);

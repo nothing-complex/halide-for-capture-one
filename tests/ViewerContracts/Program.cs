@@ -992,8 +992,11 @@ internal static partial class Program
                     ExpectRefused(() => OutputPathGuard.PrepareRecipeRoot(Path.Combine(junction, "Missing recipe base"),
                         create: true, CancellationToken.None), "automatic recipe root creation followed a redirected ancestor");
                     Check(!Directory.Exists(Path.Combine(junctionTarget, "Missing recipe base")), "the redirected target was modified");
-                    OutputPathGuard.Approve(Path.Combine(junction, "separate.tif"), junctionSource).Write(stream => stream.WriteByte(17));
+                    var redirected = Path.Combine(junction, "separate.tif");
+                    OutputPathGuard.Approve(redirected, junctionSource).Write(stream => stream.WriteByte(17));
                     Check(File.ReadAllBytes(Path.Combine(junctionTarget, "separate.tif")).SequenceEqual(new byte[] { 17 }), "Separate junction output was not committed");
+                    Check(!OutputPathGuard.Approve(redirected, junctionSource).IsDirectExistingFile,
+                        "automatic replacement admitted an existing output reached through a junction");
                     Check(File.ReadAllText(junctionSource) == "JUNCTION ORIGINAL", "Junction test altered the original");
                 }
                 finally
@@ -1011,6 +1014,7 @@ internal static partial class Program
 
         var late = Path.Combine(folder, "late.tif");
         var approved = OutputPathGuard.Approve(late, source);
+        Check(!approved.IsDirectExistingFile, "a missing output was classified as a direct replacement");
         ExpectRefused(() => approved.Write(stream =>
         {
             stream.WriteByte(20);
@@ -1019,6 +1023,7 @@ internal static partial class Program
         Check(File.ReadAllText(late) == "CONCURRENT", "Concurrent destination bytes changed");
 
         var replacement = OutputPathGuard.Approve(late, source);
+        Check(replacement.IsDirectExistingFile, "an existing file in its direct recipe folder could not be replaced");
         ExpectRefused(() => replacement.Write(stream =>
         {
             stream.WriteByte(21);
@@ -1026,6 +1031,16 @@ internal static partial class Program
             File.WriteAllText(late, "DIFFERENT");
         }), "Replacement with a different identity was silently overwritten");
         Check(File.ReadAllText(late) == "DIFFERENT", "Replacement bytes changed");
+        File.SetLastWriteTimeUtc(late, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var fixedTime = File.GetLastWriteTimeUtc(late);
+        var inPlace = OutputPathGuard.Approve(late, source);
+        ExpectRefused(() => inPlace.Write(stream =>
+        {
+            stream.WriteByte(24);
+            File.WriteAllText(late, "NEW BYTES");
+            File.SetLastWriteTimeUtc(late, fixedTime);
+        }), "an in-place change with identical length and last-write time was overwritten");
+        Check(File.ReadAllText(late) == "NEW BYTES", "concurrent in-place output bytes changed");
         OutputPathGuard.Approve(late, source).Write(stream => stream.WriteByte(22));
         Check(File.ReadAllBytes(late).SequenceEqual(new byte[] { 22 }), "Unchanged approved destination could not be replaced");
         using var stop = new CancellationTokenSource();

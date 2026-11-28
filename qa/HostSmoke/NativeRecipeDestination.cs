@@ -107,16 +107,57 @@ public static partial class StartupHook
                     "Previous Settings also saves the supported 16-bit Photoshop recipe directly");
             }
             foreach (var item in new[] { tiff, pngReceipt, photoshopReceipt })
-            {
-                var id = ((Guid)Prop(item, "JobId")!).ToString();
-                Check(File.ReadLines(Path.Combine(folder, "panel.log")).Any(line =>
-                    line.Contains("export.performance.v2", StringComparison.Ordinal)
-                    && line.Contains(id, StringComparison.OrdinalIgnoreCase)
-                    && RenderedFilm(line)),
+                Check(UsedFilm(item),
                     "the native confirmation ran the film pipeline for the directly saved recipe file");
-            }
             Choose("FileType", "Tiff");
+            Choose("FileOverwriteAction", "Overwrite");
+            Set("DestinationFilename", "Overwrite proof");
+            var overwrite = Path.Combine(proof, "Overwrite proof.tif");
+            var previousBytes = File.ReadAllBytes(next);
+            File.WriteAllBytes(overwrite, previousBytes);
+            var overwriteHash = Convert.ToHexString(SHA256.HashData(previousBytes));
+            var overwriteRecipe = CurrentRecipe();
+            Check(Prop(overwriteRecipe, "OverwriteExistingOutput") is true && Prop(overwriteRecipe, "SkipExistingOutput") is false
+                && Prop(overwriteRecipe, "AddSuffixToExistingFileName") is false,
+                "the real recipe records Overwrite as a distinct file policy");
+            ShowNativeExportDialog(bridge, window, normal, () =>
+            {
+                if (Prop(bridge, "Dialog") is not Window { IsVisible: true } owner) return false;
+                owner.Close();
+                return true;
+            });
+            Check(File.ReadAllBytes(overwrite).SequenceEqual(previousBytes) && Equals(Call(journal, "ReadLatest"), photoshopReceipt),
+                "closing native Export before confirmation preserves the occupied Overwrite destination and its job history");
+
+            exposureValue.SetValue(exposure, .65);
+            ConfirmSingle();
+            var overwritten = await WaitForReceipt(overwrite, "Completed", photoshopReceipt);
+            var confirmedHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(overwrite)));
+            Check(UsedFilm(overwritten) && confirmedHash != overwriteHash
+                && VerifyDepth(overwrite, PixelFormats.Rgb48, icc) == dimensions,
+                "confirmed native Export overwrites the exact occupied TIFF with the changed 16-bit film look and recipe ICC");
+
+            exposureValue.SetValue(exposure, -.3);
+            File.SetAttributes(overwrite, FileAttributes.ReadOnly);
+            object failure;
+            try
+            {
+                ExecuteNativeExportCommand(previous);
+                failure = await WaitForReceipt(overwrite, "Failed", overwritten);
+                Check(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(overwrite))) == confirmedHash,
+                    "a read-only Overwrite failure preserves every byte of the previously delivered TIFF");
+            }
+            finally { File.SetAttributes(overwrite, FileAttributes.Normal); }
+            ExecuteNativeExportCommand(previous);
+            var previousOverwrite = await WaitForReceipt(overwrite, "Completed", failure);
+            var previousHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(overwrite)));
+            Check(UsedFilm(previousOverwrite) && previousHash != confirmedHash
+                && VerifyDepth(overwrite, PixelFormats.Rgb48, icc) == dimensions && File.ReadAllBytes(next).SequenceEqual(previousBytes),
+                "Previous Settings replaces the same approved file with current 16-bit film pixels and leaves the other output intact");
+
+            exposureValue.SetValue(exposure, 1.15);
             Choose("FileOverwriteAction", "Rename");
+            Set("DestinationFilename", "Native proof");
             var singleSubfolder = Path.Combine("Single", "Proofs");
             Set("DestinationSubFolder", singleSubfolder);
             var nested = Path.Combine(output, singleSubfolder, "Native proof.tif");
@@ -130,10 +171,10 @@ public static partial class StartupHook
                 owner.Close();
                 return true;
             });
-            Check(Equals(Call(journal, "ReadLatest"), photoshopReceipt) && !Directory.Exists(Path.Combine(output, "Single")),
+            Check(Equals(Call(journal, "ReadLatest"), previousOverwrite) && !Directory.Exists(Path.Combine(output, "Single")),
                 "closing native Export before confirmation leaves the missing recipe subfolder absent");
             ConfirmSingle();
-            var nestedReceipt = await WaitForReceipt(nested, "Completed", photoshopReceipt);
+            var nestedReceipt = await WaitForReceipt(nested, "Completed", previousOverwrite);
             Check(VerifyDepth(nested, PixelFormats.Rgb48, icc) == dimensions,
                 "native Export creates the exact missing recipe subfolder and writes the high-depth TIFF there");
 
@@ -199,6 +240,7 @@ public static partial class StartupHook
                 nativeExport = next,
                 previousSettings = png,
                 photoshop,
+                overwrite = new { destination = overwrite, before = overwriteHash, afterConfirmed = confirmedHash, afterPreviousSettings = previousHash },
                 singleCreatedSubfolder = nested,
                 previousCreatedSubfolder = previousNested,
                 singleCreatedRoot = newBaseTiff,
@@ -223,6 +265,12 @@ public static partial class StartupHook
 
         void Set(string name, object value) => saved[name].Property.SetValue(recipe, value);
         void Choose(string name, string value) => Set(name, Enum.Parse(saved[name].Property.PropertyType, value));
+        bool UsedFilm(object receipt)
+        {
+            var id = ((Guid)Prop(receipt, "JobId")!).ToString();
+            return File.ReadLines(Path.Combine(folder, "panel.log")).Any(line => line.Contains("export.performance.v2", StringComparison.Ordinal)
+                && line.Contains(id, StringComparison.OrdinalIgnoreCase) && RenderedFilm(line));
+        }
         object CurrentRecipe() => panel.GetType().Assembly.GetType("HostImageSource", true)!
             .GetMethod("ActiveRecipe", Flags)!.Invoke(null, new[] { window })!;
         void ConfirmSingle() => ShowNativeExportDialog(bridge, window, normal, () =>

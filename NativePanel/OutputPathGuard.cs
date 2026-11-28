@@ -181,12 +181,15 @@ internal static class OutputPathGuard
             if (approvedRoot is { } batch)
                 VerifyBatchFolder(selectedDirectory, batch.Path, batch.Identity, directory.FinalName);
             resolvedDestination = System.IO.Path.Combine(directory.FinalName, System.IO.Path.GetFileName(Path));
-            existing = Describe(Path, allowMissing: true);
+            existing = Describe(Path, allowMissing: true, readChangeTime: true);
             CheckOriginal(source, existing);
         }
 
         internal string Path { get; }
         internal bool AlreadyExists => existing is not null;
+        internal bool IsDirectExistingFile => existing?.Identity is not null
+            && IsDirectDirectory(selectedDirectory, new(directory.FinalName, directory.Identity))
+            && SamePath(existing.FinalName, resolvedDestination);
 
         internal void Write(Action<Stream> write, CancellationToken stop = default)
         {
@@ -208,7 +211,7 @@ internal static class OutputPathGuard
         {
             var source = original.ReadCurrent();
             var folder = Describe(selectedDirectory)!;
-            var destination = Describe(Path, allowMissing: true);
+            var destination = Describe(Path, allowMissing: true, readChangeTime: existing is not null);
             CheckOriginal(source, destination);
             if (!SameObject(folder, directory)
                 || !SamePath(folder.FinalName, directory.FinalName) || !SameDestination(destination, existing))
@@ -228,7 +231,7 @@ internal static class OutputPathGuard
     private static bool SameDestination(PathInfo? first, PathInfo? second) => first is null || second is null
         ? first is null && second is null
         : SameObject(first, second) && SamePath(first.FinalName, second.FinalName)
-            && first.Length == second.Length && first.LastWrite == second.LastWrite;
+            && first.Length == second.Length && first.LastWrite == second.LastWrite && first.ChangeTime == second.ChangeTime;
 
     private static bool SameObject(PathInfo first, PathInfo second) => first.Identity is { } a && second.Identity is { } b
         ? a.Equals(b)

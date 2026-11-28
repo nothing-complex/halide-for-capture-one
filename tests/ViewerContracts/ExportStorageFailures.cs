@@ -314,7 +314,6 @@ internal static partial class Program
         byte[] previous = { 4, 2, 8 };
         File.WriteAllBytes(original, source);
         File.WriteAllBytes(destination, previous);
-        var approved = OutputPathGuard.Approve(destination, original);
         var image = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Rgb48, null, new byte[24], 12);
 
         using var account = WindowsIdentity.GetCurrent();
@@ -324,7 +323,8 @@ internal static partial class Program
         directory.SetAccessControl(restricted);
         try
         {
-            ExpectDenied(() => SpektraExport.SaveApproved(approved, image, CancellationToken.None),
+            var destinationInRestrictedFolder = OutputPathGuard.Approve(destination, original);
+            ExpectDenied(() => SpektraExport.SaveApproved(destinationInRestrictedFolder, image, CancellationToken.None),
                 "a Windows directory ACL denies creation of export staging");
         }
         finally
@@ -337,13 +337,15 @@ internal static partial class Program
         File.SetAttributes(destination, FileAttributes.ReadOnly);
         try
         {
-            ExpectDenied(() => SpektraExport.SaveApproved(approved, image, CancellationToken.None),
+            var readOnlyDestination = OutputPathGuard.Approve(destination, original);
+            ExpectDenied(() => SpektraExport.SaveApproved(readOnlyDestination, image, CancellationToken.None),
                 "Windows refuses the final rename over a read-only destination");
         }
         finally { File.SetAttributes(destination, FileAttributes.Normal); }
         VerifyOutputs();
 
         var diskFull = new IOException("The test volume exhausted its available storage.", unchecked((int)0x80070070));
+        var approved = OutputPathGuard.Approve(destination, original);
         try
         {
             approved.Write(stream =>
