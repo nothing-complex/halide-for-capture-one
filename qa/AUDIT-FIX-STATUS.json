@@ -1173,7 +1173,8 @@
         "A numbered pre-render request reports the selected Vulkan device UUID and heap, driver budget and usage, retained and reclaimable allocation bytes, and the next full-frame estimate before pixel upload. Separate the shared reported heap budget from each worker's existing conservative tile-planning ceiling. The worker still checks current memory again after admission.",
         "When a same-heap interactive or output request is short of shared headroom, probe idle Viewer workers for their reclaimable bytes. Only a worker still idle and owning the same residency record can be retired. Refresh the requesting plan after process exit. Active jobs and speculative warm-up are protected. Pass 192 managed client checks and retire a real RTX 3090 Viewer rendering a 3000 × 2000 frame under a synthetic competing budget. The next worker produces byte-identical pixels. The warm request took 8.09 ms and the first request after reclamation took 417.78 ms. Pass 32 existing physical Vulkan checks.",
         "Refresh admission for interactive or export requests that actually spent time in the queue. Release a completed worker's pipe turn before waking the queued job, which rechecks and can retire that now-idle same-heap worker. Pass 196 managed checks and eight physical idle-worker assertions on RTX 3090. An initially active 6 MP Viewer finishes under a competing simulated budget, then its worker exits before the output resumes. The finished frame and its regenerated packed output match byte for byte.",
-        "Share active render estimates per Vulkan heap across Windows processes in one account and session. The renderer pins a named mapping and its live marker, so a Capture One process termination retains the estimate as long as its child can still own GPU memory. The 211-check managed suite verifies eventual reclaim, cancellation, independent heaps, priority and accepting jobs that fit. Separate RTX 3090 controller processes verify byte-identical packed and float replies in concurrent 6 and 24 MP work and queued 6 and 60 MP work."
+        "Share active render estimates per Vulkan heap across Windows processes in one account and session. The renderer pins a named mapping and its live marker, so a Capture One process termination retains the estimate as long as its child can still own GPU memory. The 211-check managed suite verifies eventual reclaim, cancellation, independent heaps, priority and accepting jobs that fit. Separate RTX 3090 controller processes verify byte-identical packed and float replies in concurrent 6 and 24 MP work and queued 6 and 60 MP work.",
+        "Record the worker's measured post-frame Vulkan residency in the Windows heap ledger until it takes another render or exits. A waiting interactive or output request can ask an idle worker's owning process to release it. The owner preserves its completed receipt and declines stale retirement requests after the next admission. The peer waits for actual worker exit. A controller crash keeps its idle bytes counted while the child remains. Separate RTX 3090 controllers retain the Viewer with sufficient headroom, retire it under controlled pressure and reproduce the packed preview byte for byte. The 226-check managed suite covers warmup, cancellation and a reentering edit racing retirement."
       ],
       "evidence_paths": [
         "qa/renderer-benchmark.py",
@@ -1221,11 +1222,15 @@
         "tests/renderer/CrossProcessAdmission.cs",
         ".test-results/cross-host-gpu-20261128/managed.log",
         ".test-results/cross-host-gpu-20261128/room.json",
-        ".test-results/cross-host-gpu-20261128/pressure.json"
+        ".test-results/cross-host-gpu-20261128/pressure.json",
+        ".test-results/shared-idle-gpu-20261128/managed.log",
+        ".test-results/shared-idle-gpu-20261128/physical-cross-idle.json",
+        ".test-results/shared-idle-gpu-20261128/physical-same-host.json",
+        ".test-results/shared-idle-gpu-20261128/physical-active-pressure.json"
       ],
       "remaining_work": [
         "Calibrate all optics graphs, shared GPU activity and system memory on real 4/6/8 GB hardware from different vendors.",
-        "Complete idle residency accounting across host processes. Model incremental tile allocations alongside full-frame estimates. Measure real memory pressure across native hosts, Windows user sessions and discrete and shared-memory devices.",
+        "Model incremental tile allocations alongside full-frame estimates. Measure real memory pressure across native hosts, Windows user sessions and discrete and shared-memory devices. Current Windows controllers coordinate active and measured idle residency within one account and session. Older controllers share active records but do not report idle residency.",
         "The latest 45 MP jointly enabled optics graph uses 10.60 GiB of reported live transient allocations with 1465 px support and a 7 GiB planning target. Profile per-graph scratch by heap, bound working tiles and model temporary overlap when a user actually replaces a large RAW."
       ],
       "original_acceptance_tests": [
@@ -3880,7 +3885,8 @@
         "Extend the comparison to local ICC and LCC profile bytes resolved from the current native variant and layers. The old serialized-only ICC inventory missed an active profile. The 42-check ICC fixture replaces valid bytes under the same live ID, proves Capture One resolves the replacement, and verifies an approved export fails with its existing PNG intact. The 47-check LCC fixture uses Capture One's importer and LCC creator on a synthetic flat-field RAW, verifies the exact loaded sidecar and tests a counter-only update with the visible correction retained. An independent reader verifies all three LCC fixture files at RGBA16 with the selected recipe ICC. The plain-source 50-check regression passes. The source catalog, original sidecar and native recipes verify. The signed 16.7 reference build matches all 627 compiled host references.",
         "An interactive Viewer job or output can retire only confirmed idle workers on its Vulkan heap under estimated pressure. Warm-up does not trigger reclamation, and a canceled contender keeps an active Viewer intact. The managed client waits for actual process exit and refreshes the driver plan. The RTX 3090 controlled fixture reopens a 6 MP packed Viewer render byte-exact after retirement. Pass 59 licensed Viewer stress assertions and preserve the donor catalog, including native motion, renderer recovery, durable edits and Export remaining connected. The corrected Auto fixture checks both the native revision and the selected quality tier, and the passing launch retains the original frame at the same revision.",
         "After waiting in the GPU queue, a managed interactive or export worker checks for a Viewer that became idle. Controlled same-heap pressure verifies true process exit after the active Viewer delivers its last frame. Pass the RTX 3090 overlap and pressure cases with byte-exact packed Viewer and full float export replies.",
-        "Apply the same adapter and heap estimates across all participating Windows processes in one session. Preserve output priority and cancellation and hold active admission across a host crash until the worker exits. The 211 managed checks include abrupt controller exit before a new controller opens the heap. The physical test uses independent controller processes and proves both concurrency when estimates fit and queuing when they exceed budget, with byte-identical replies. Licensed Capture One 16.4.6 passes 89 native Export checks and 80 native Viewer checks on each of two launches. Both donor verifications and the nine native recipe verifications pass."
+        "Apply the same adapter and heap estimates across all participating Windows processes in one session. Preserve output priority and cancellation and hold active admission across a host crash until the worker exits. The 211 managed checks include abrupt controller exit before a new controller opens the heap. The physical test uses independent controller processes and proves both concurrency when estimates fit and queuing when they exceed budget, with byte-identical replies. Licensed Capture One 16.4.6 passes 89 native Export checks and 80 native Viewer checks on each of two launches. Both donor verifications and the nine native recipe verifications pass.",
+        "Use the same heap queue for measured idle Viewer leases from independent Windows hosts. Low-priority warmup waits without requesting retirement. An edit racing an already requested retirement releases the old worker and can negotiate a fresh process. The physical same-host test waits for the active frame to finish before reclaiming and refreshes GPU admission after exit. The cross-process pressure regression retains byte-exact replies during paired 6 MP preview and 60.22 MP float output. Licensed 16.4.6 passes 114 Viewer stress assertions on launch and restart and 106 native multi-recipe export assertions."
       ],
       "evidence_paths": [
         "NativePanel/SpatialPreview.cs",
@@ -3934,7 +3940,12 @@
         ".test-results/cross-host-gpu-20261128/room.json",
         ".test-results/cross-host-gpu-20261128/pressure.json",
         ".test-results/host-cross-process-gpu-export-20261128/host-smoke.log",
-        ".test-results/host-cross-process-gpu-viewer-20261128/host-smoke.log"
+        ".test-results/host-cross-process-gpu-viewer-20261128/host-smoke.log",
+        ".test-results/shared-idle-gpu-20261128/managed.log",
+        ".test-results/shared-idle-gpu-20261128/physical-cross-idle.json",
+        ".test-results/shared-idle-gpu-20261128/physical-active-pressure.json",
+        ".test-results/host-shared-idle-viewer-20261128/restart.passed",
+        ".test-results/host-shared-idle-export-20261128/native-multi-recipe.json"
       ],
       "remaining_work": [
         "Collect a synchronized, unheld p50/p95 comparison using the cross-process scheduler across more GPUs, parent memory, tile allocations and cancellation stages. Verify the queue-stage change under deliberate cross-process pressure in the licensed Viewer and export routes.",

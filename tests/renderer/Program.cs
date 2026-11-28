@@ -17,12 +17,16 @@ internal static partial class Program
     {
         if (args.Length == 1 && args[0].EndsWith("stream")) { Worker(); return; }
         if (args is ["--gpu-admission-worker"]) { await Console.In.ReadLineAsync(); return; }
-        if (args is ["--gpu-admission-holder", var device, var workerId])
+        if (args is [var holdMode, var device, var workerId]
+            && holdMode is "--gpu-admission-holder" or "--gpu-admission-idle-holder")
         {
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
             using var worker = Process.GetProcessById(int.Parse(workerId, CultureInfo.InvariantCulture));
             using var lease = await WindowsGpuRenderAdmission.AcquireAsync(
                 new(new(Guid.ParseExact(device, "N"), 0), 100, 70), GpuWorkPriority.Output, worker, default);
+            if (holdMode == "--gpu-admission-idle-holder")
+                while (!((WindowsGpuRenderAdmission)lease.Lease).TryRetainIdle(70, _ => { }))
+                    await Task.Delay(16);
             Console.WriteLine("held");
             await Console.In.ReadLineAsync();
             return;
@@ -37,6 +41,17 @@ internal static partial class Program
         if (args is ["--gpu-admission-export-peer", var peerRuntime, var peerScenario])
         {
             await RunGpuExportPeer(peerRuntime, peerScenario == "pressure");
+            return;
+        }
+        if (args is ["--gpu-cross-process-idle-peer", var workerRuntime])
+        {
+            await RunPhysicalIdleViewerPeer(workerRuntime);
+            return;
+        }
+        if (args is ["--gpu-cross-process-idle", var crossRuntime, var deviceId, var heapId, var crossReport])
+        {
+            await CheckCrossProcessPhysicalIdle(crossRuntime, Guid.ParseExact(deviceId, "N"),
+                int.Parse(heapId, CultureInfo.InvariantCulture), crossReport);
             return;
         }
         if (args is [var mode, var admissionRuntime, var admissionReport, var admissionScenario]
@@ -56,7 +71,12 @@ internal static partial class Program
         try
         {
             await CheckGpuAdmission();
-            if (OperatingSystem.IsWindows()) await CheckCrossProcessGpuAdmission();
+            if (OperatingSystem.IsWindows())
+            {
+                await CheckCrossProcessGpuAdmission();
+                await CheckCrashedIdleController();
+                await CheckIdleOwnerReentry();
+            }
             await CheckWorkerAdmission(scratch);
             await CheckIdleWorkerReclamation(scratch);
             foreach (var malformed in new[] { "status", "fatal", "wrong-request", "length", "truncated", "truncated-header", "error-size",
@@ -599,11 +619,11 @@ internal static partial class Program
 
         await Output("gpu-plan-headroom");
         await Output("gpu-plan-other-heap");
-        Setup(scratch, "gpu-plan");
+        Setup(scratch, "gpu-plan-headroom");
         await using (var warmup = new OpticalRenderer(nativePreview: true))
             Check((await warmup.WarmPreviewAsync(1, 1, rgba, [], default, displayPixels: false)).SequenceEqual(baseline),
                 "speculative warmup renders without evicting another Viewer");
-        Check(!process.HasExited && File.ReadLines(file).Count(line => line.Contains(" PLAN ")) == 1,
+        Check(!process.HasExited && File.ReadLines(file).Count(line => line.Contains(" PLAN ")) == (OperatingSystem.IsWindows() ? 2 : 1),
             "headroom, a different heap and optional warmup preserve the idle worker without probing its pipe");
 
         Environment.SetEnvironmentVariable("SPEKTRAFILM_ROOT", root);
@@ -646,7 +666,7 @@ internal static partial class Program
                 && (await accepted.WaitAsync(TimeSpan.FromSeconds(5))).SequenceEqual(baseline),
                 "the active Viewer and the queued output both deliver exact pixels");
             var requests = File.ReadAllLines(Path.Combine(remaining, "renderer", "trace.txt"));
-            Check(requests.Count(line => line.Contains(" PLAN ")) == 3 && process.HasExited,
+            Check(requests.Count(line => line.Contains(" PLAN ")) == (OperatingSystem.IsWindows() ? 2 : 3) && process.HasExited,
                 "the queued request refreshes admission and retires the newly idle worker before output");
         }
         finally { File.WriteAllText(Path.Combine(viewerFolder, "release-response"), ""); }
@@ -746,7 +766,7 @@ internal static partial class Program
                 Volatile.Write(ref holdsReply, false);
             }
             var queuedTrace = File.ReadAllLines(Path.Combine(queued, "renderer", "trace.txt"));
-            Check(activeChild.HasExited && queuedTrace.Count(line => line.Contains(" PLAN ")) == 3,
+            Check(activeChild.HasExited && queuedTrace.Count(line => line.Contains(" PLAN ")) == (OperatingSystem.IsWindows() ? 2 : 3),
                 "the queued contender waits for physical Viewer exit and refreshes its plan again");
             var editedHash = Convert.ToHexString(SHA256.HashData(await active));
             Environment.SetEnvironmentVariable("SPEKTRAFILM_ROOT", root);
@@ -1159,7 +1179,9 @@ internal static partial class Program
                 {
                     schema = 1, adapter = target?[0] ?? "3980bc7b9d534ba3ba9f62b5f7cb97c4",
                     heap = target is not null ? int.Parse(target[1], CultureInfo.InvariantCulture) : scenario == "gpu-plan-other-heap" ? 1 : 0,
-                    sharedPlanningBytes = 100, estimatedFullFrameBytes = estimate,
+                    sharedPlanningBytes = File.Exists("gpu-budget.txt")
+                        ? long.Parse(File.ReadAllText("gpu-budget.txt"), CultureInfo.InvariantCulture) : 100,
+                    estimatedFullFrameBytes = estimate,
                     reclaimableBytes = scenario == "gpu-plan-resident" && pixels.Length != 0 ? 50 : 0,
                 };
                 Reply(output, 0, JsonSerializer.SerializeToUtf8Bytes(gpuPlan), request: request);

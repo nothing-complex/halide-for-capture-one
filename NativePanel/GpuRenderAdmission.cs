@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 
 internal enum GpuWorkPriority { Output, Interactive, Warmup }
 
+internal sealed class GpuIdleWorkerRequestedException : Exception;
+
 internal readonly record struct GpuHeapIdentity(Guid Adapter, int Heap);
 
 internal readonly record struct GpuRenderPlan(GpuHeapIdentity Heap, long PlanningBytes, long EstimatedBytes,

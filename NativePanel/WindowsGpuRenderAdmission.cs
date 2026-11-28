@@ -18,7 +18,10 @@ internal sealed class WindowsGpuRenderAdmission : IDisposable
     private const int Slots = 128;
     private const int RecordSize = 48;
     private const long HeaderSize = sizeof(long);
-    private const int Waiting = 1, Active = 2;
+    private const int Waiting = 1, Active = 2, Idle = 3;
+    // Older panels treat other nonzero states as waiting. This priority keeps
+    // their active reservations interoperable without treating idle as a waiter.
+    private const GpuWorkPriority IdlePriority = (GpuWorkPriority)3;
     private static readonly ConditionalWeakTable<Process, WorkerPin> Pinned = new();
     private static readonly Lazy<string> Scope = new(() =>
     {
@@ -35,6 +38,9 @@ internal sealed class WindowsGpuRenderAdmission : IDisposable
     private int slot = -1;
     private long sequence;
     private int disposed;
+    private EventWaitHandle? reclaim;
+    private RegisteredWaitHandle? reclaimWait;
+    internal bool IsIdle { get; private set; }
 
     private WindowsGpuRenderAdmission(GpuRenderPlan plan, Process worker)
     {
@@ -121,6 +127,9 @@ internal sealed class WindowsGpuRenderAdmission : IDisposable
         var limit = plan.PlanningBytes;
         var used = 0L;
         var active = 0;
+        var retained = 0L;
+        var ownIdle = -1;
+        Entry largest = default;
         for (var i = 0; i < Slots; i++)
         {
             var offset = Offset(i);
@@ -137,15 +146,34 @@ internal sealed class WindowsGpuRenderAdmission : IDisposable
                 used += entry.Estimated;
                 active++;
             }
-            else if (entry.Priority < firstPriority || (entry.Priority == firstPriority && entry.Sequence < first))
+            else if (entry.State == Idle)
+            {
+                if (entry.Worker == workerMarker)
+                    ownIdle = i;
+                else
+                {
+                    retained += entry.Estimated;
+                    if (entry.Estimated > largest.Estimated)
+                        largest = entry;
+                }
+            }
+            else if (entry.State == Waiting
+                && (entry.Priority < firstPriority || (entry.Priority == firstPriority && entry.Sequence < first)))
             {
                 firstPriority = entry.Priority;
                 first = entry.Sequence;
             }
         }
+        if (ownIdle >= 0 && ObserveReclaim(workerMarker, signal: false))
+            throw new GpuIdleWorkerRequestedException();
         if (slot < 0)
         {
-            if (free < 0) return false;
+            if (free < 0)
+            {
+                if (priority != GpuWorkPriority.Warmup && largest.State == Idle)
+                    ObserveReclaim(largest.Worker, signal: true);
+                return false;
+            }
             slot = free;
             sequence = checked(records.ReadInt64(0) + 1);
             records.Write(0, sequence);
@@ -156,14 +184,58 @@ internal sealed class WindowsGpuRenderAdmission : IDisposable
             records.Write(offset, ref entry);
             records.Write(offset, Waiting);
         }
-        if (firstPriority < priority || (firstPriority == priority && first < sequence)
-            || (active > 0 && (used > limit || plan.EstimatedBytes > limit - used)))
+        if (firstPriority < priority || (firstPriority == priority && first < sequence))
             return false;
+        if ((active > 0 || retained > 0) && plan.EstimatedBytes > limit - used - retained)
+        {
+            if (priority != GpuWorkPriority.Warmup && largest.State == Idle
+                && (active == 0 || plan.EstimatedBytes <= limit - used))
+                ObserveReclaim(largest.Worker, signal: true);
+            return false;
+        }
         records.Write(Offset(slot), Active);
+        if (ownIdle >= 0)
+            records.Write(Offset(ownIdle), 0);
         return true;
     }
 
+    // The caller serializes promotion, transfer and disposal of this lease.
+    // The notification itself only asks the owning controller to check its
+    // request turn. A peer never terminates a process.
+    internal bool TryRetainIdle(long bytes, Action<WindowsGpuRenderAdmission> requestRetirement)
+    {
+        if (!TryEnter())
+            return false;
+        try
+        {
+            var offset = Offset(slot);
+            records.Read(offset, out Entry entry);
+            if (entry.Sequence != sequence || entry.State != Active)
+                throw new InvalidOperationException("The renderer no longer owns its GPU slot.");
+            reclaim = new EventWaitHandle(false, EventResetMode.ManualReset, ReclaimName(workerMarker));
+            reclaim.Reset();
+            reclaimWait = ThreadPool.RegisterWaitForSingleObject(reclaim, (_, _) => requestRetirement(this), null,
+                Timeout.Infinite, executeOnlyOnce: true);
+            // Keep the active marker during the change. A dead controller
+            // must not leave an empty slot while the worker still owns memory.
+            records.Write(offset + sizeof(int), (int)IdlePriority);
+            records.Write(offset + RecordSize - sizeof(long), bytes);
+            records.Write(offset, Idle);
+            IsIdle = true;
+            return true;
+        }
+        finally { gate.ReleaseMutex(); }
+    }
+
     private static string WorkerName(Guid marker) => Scope.Value + ".worker." + marker.ToString("N");
+    private static string ReclaimName(Guid marker) => WorkerName(marker) + ".reclaim";
+
+    private static bool ObserveReclaim(Guid worker, bool signal)
+    {
+        if (!EventWaitHandle.TryOpenExisting(ReclaimName(worker), out var request))
+            return false;
+        using (request) return signal ? request.Set() : request.WaitOne(0);
+    }
 
     private static bool WorkerAlive(Guid marker)
     {
@@ -217,6 +289,8 @@ internal sealed class WindowsGpuRenderAdmission : IDisposable
 
     private void Close()
     {
+        reclaimWait?.Unregister(null);
+        reclaim?.Dispose();
         records.Dispose();
         mapping.Dispose();
         gate.Dispose();

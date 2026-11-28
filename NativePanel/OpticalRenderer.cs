@@ -100,8 +100,16 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
                 || process is not { HasExited: false } accepted
                 || !HasResidentSource(width, height, rgba))
                 return null;
-            return await RenderCoreAsync(width, height, rgba, arguments, linked.Token, true, GpuWorkPriority.Interactive,
-                region, accepted, strength).ConfigureAwait(false);
+            try
+            {
+                return await RenderCoreAsync(width, height, rgba, arguments, linked.Token, true, GpuWorkPriority.Interactive,
+                    region, accepted, strength).ConfigureAwait(false);
+            }
+            catch (GpuIdleWorkerRequestedException)
+            {
+                await StopAsync(abort: false, keepRenderReceipt: true).ConfigureAwait(false);
+                return null;
+            }
         }
         finally { FinishRequest(); }
     }
@@ -116,8 +124,19 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             await shutdown.WaitAsync(linked.Token).ConfigureAwait(false);
-            var pixels = await RenderCoreAsync(width, height, rgba, arguments, linked.Token, displayPixels, priority,
-                viewer: viewer).ConfigureAwait(false);
+            byte[] pixels;
+            try
+            {
+                pixels = await RenderCoreAsync(width, height, rgba, arguments, linked.Token, displayPixels, priority,
+                    viewer: viewer).ConfigureAwait(false);
+            }
+            catch (GpuIdleWorkerRequestedException)
+            {
+                await StopAsync(abort: false, keepRenderReceipt: true).ConfigureAwait(false);
+                linked.Token.ThrowIfCancellationRequested();
+                pixels = await RenderCoreAsync(width, height, rgba, arguments, linked.Token, displayPixels, priority,
+                    viewer: viewer).ConfigureAwait(false);
+            }
             return new(pixels, LastRender!.Value);
         }
         finally { FinishRequest(); }
@@ -125,7 +144,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
 
     private void FinishRequest()
     {
-        var lease = TakeGpuLease();
+        var lease = TakeActiveGpuLease();
         requests.Release();
         // A queued job can check this worker's residency as soon as the
         // lease is released, so publish its idle state first.
@@ -180,6 +199,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         var output = renderer.StandardOutput.BaseStream;
         GpuRenderPlan? admittedPlan = null;
         var newSource = !HasResidentSource(width, height, rgba);
+        var options = string.Join(' ', arguments);
         if (region.HasValue && (!negotiatedPackedRegion || newSource))
             throw new InvalidOperationException("The full Viewer source is no longer resident.");
         try
@@ -202,11 +222,10 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
             }
             if (displayPixels && !negotiatedPackedDisplay)
                 throw new InvalidOperationException("This renderer build does not support packed Viewer pixels.");
-            var options = string.Join(' ', arguments);
             double? gpuWaitMs = null;
             if (negotiatedGpuPlan && await ReadGpuPlanAsync(renderer, width, height, options, token).ConfigureAwait(false) is { } plan)
             {
-                if (priority != GpuWorkPriority.Warmup)
+                if (priority != GpuWorkPriority.Warmup && !OperatingSystem.IsWindows())
                     plan = await ReclaimIdleViewerMemoryAsync(renderer, width, height, options, plan, token).ConfigureAwait(false);
                 var queuedAt = Stopwatch.GetTimestamp();
                 bool queued;
@@ -220,7 +239,8 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
                 if (queued && priority != GpuWorkPriority.Warmup)
                 {
                     plan = await ReadGpuPlanAsync(renderer, width, height, options, token).ConfigureAwait(false) ?? plan;
-                    plan = await ReclaimIdleViewerMemoryAsync(renderer, width, height, options, plan, token).ConfigureAwait(false);
+                    if (!OperatingSystem.IsWindows())
+                        plan = await ReclaimIdleViewerMemoryAsync(renderer, width, height, options, plan, token).ConfigureAwait(false);
                 }
                 admittedPlan = plan;
             }
@@ -309,7 +329,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
                 sourceHeight = height;
             }
             LastRender = new OpticalRenderReceipt(processId, request, newSource, displayPixels, ParameterContract, AssetContract, gpuWaitMs);
-            if (nativePreview && admittedPlan is { } resident)
+            if (nativePreview && !OperatingSystem.IsWindows() && admittedPlan is { } resident)
             {
                 lock (sync)
                     if (ReferenceEquals(process, renderer))
@@ -339,6 +359,8 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         {
             if (frameInFlight)
                 await StopAsync(abort: true).ConfigureAwait(false);
+            else if (nativePreview && OperatingSystem.IsWindows() && admittedPlan is { } resident)
+                await RetainWindowsViewerMemoryAsync(renderer, width, height, options, resident.Heap).ConfigureAwait(false);
         }
     }
 
@@ -471,29 +493,90 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
 
     private sealed record ResidentFrame(Process Child, int Width, int Height, string Options, GpuRenderPlan Plan);
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private async Task RetainWindowsViewerMemoryAsync(Process child, int width, int height, string options, GpuHeapIdentity heap)
+    {
+        lock (sync)
+            if (!ReferenceEquals(process, child) || gpuAdmission is not WindowsGpuRenderAdmission)
+                return;
+        using var probe = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        probe.CancelAfter(TimeSpan.FromSeconds(1));
+        try
+        {
+            // The preflight plan predates the GPU upload and cache allocations.
+            // Only the measured post-frame footprint belongs in the idle slot.
+            if (await ReadGpuPlanAsync(child, width, height, options, probe.Token).ConfigureAwait(false) is not { } measured
+                || measured.Heap != heap || measured.ReclaimableBytes == 0)
+                return;
+            while (true)
+            {
+                probe.Token.ThrowIfCancellationRequested();
+                lock (sync)
+                {
+                    if (!ReferenceEquals(process, child) || gpuAdmission is not WindowsGpuRenderAdmission lease
+                        || lease.TryRetainIdle(measured.ReclaimableBytes, value => _ = RetireRequestedViewerAsync(value)))
+                        return;
+                }
+                await Task.Delay(16, probe.Token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException
+            or OperationCanceledException or JsonException)
+        {
+            // A partial read cannot be left in the pipe. The frame itself is
+            // already complete, so preserve its receipt and displayed pixels.
+            await StopIdleWorkerAsync(abort: true).ConfigureAwait(false);
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private async Task RetireRequestedViewerAsync(WindowsGpuRenderAdmission lease)
+    {
+        try { await requests.WaitAsync(lifetime.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return; }
+        try
+        {
+            lock (sync)
+                if (!ReferenceEquals(gpuAdmission, lease) || !lease.IsIdle)
+                    return;
+            await StopIdleWorkerAsync(abort: false).ConfigureAwait(false);
+        }
+        finally { requests.Release(); }
+    }
+
     private async Task<bool> ReserveGpuAsync(Process child, GpuRenderPlan plan, GpuWorkPriority priority, CancellationToken token)
     {
         var reservation = OperatingSystem.IsWindows()
             ? await WindowsGpuRenderAdmission.AcquireAsync(plan, priority, child, token).ConfigureAwait(false)
             : await GpuRenderAdmission.Shared.AcquireAsync(plan, priority, token).ConfigureAwait(false);
+        IDisposable? previous = null;
+        bool accepted;
         lock (sync)
         {
-            if (ReferenceEquals(process, child) && !disposed && !token.IsCancellationRequested)
+            accepted = ReferenceEquals(process, child) && !disposed && !token.IsCancellationRequested;
+            if (accepted)
             {
+                previous = gpuAdmission;
                 gpuAdmission = reservation.Lease;
-                return reservation.Queued;
             }
+        }
+        if (accepted)
+        {
+            previous?.Dispose();
+            return reservation.Queued;
         }
         reservation.Dispose();
         token.ThrowIfCancellationRequested();
         throw new ObjectDisposedException(nameof(OpticalRenderer));
     }
 
-    private IDisposable? TakeGpuLease()
+    private IDisposable? TakeActiveGpuLease()
     {
         lock (sync)
         {
             var lease = gpuAdmission;
+            if (OperatingSystem.IsWindows() && lease is WindowsGpuRenderAdmission { IsIdle: true })
+                return null;
             gpuAdmission = null;
             return lease;
         }
