@@ -111,7 +111,8 @@ function Confirm-CatalogIsIdle([string] $path) {
     }
 }
 
-function Get-CatalogPath([string] $path) {
+function Get-CatalogPath {
+    param([string] $path)
     $item = Get-Item -LiteralPath $path
     if ($item.PSIsContainer) {
         $databases = @(Get-ChildItem -LiteralPath $item.FullName -File -Filter '*.cocatalogdb')
@@ -123,6 +124,66 @@ function Get-CatalogPath([string] $path) {
         throw 'Choose the original catalog database path.'
     }
     return $item.FullName
+}
+
+function Test-NetworkCatalogPath([string] $path) {
+    if ($path.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    if ($path.StartsWith('\\')) { return !$path.StartsWith('\\?\') -and !$path.StartsWith('\\.\') }
+    $root = [IO.Path]::GetPathRoot($path)
+    if ($root -notmatch '^[A-Za-z]:\\$') { return $false }
+    # A remembered mapping can be disconnected when we first see it.
+    $mapping = Get-ItemProperty -LiteralPath ('HKCU:\Network\' + $root[0]) -Name RemotePath -ErrorAction SilentlyContinue
+    return $mapping.RemotePath -like '\\*' -or [IO.DriveInfo]::new($root).DriveType -eq [IO.DriveType]::Network
+}
+
+function Invoke-NetworkCatalogPathProbe([string] $path, [int] $TimeoutMilliseconds = 8000) {
+    # Keep the initial remote lookup and read in a child that can be stopped even
+    # when Windows is still waiting on the share. It never starts the host or a backup.
+    $body = @'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+    $catalog = Get-CatalogPath $env:SPEKTRAFILM_CATALOG_PROBE_PATH
+    $stream = [IO.File]::Open($catalog, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        if ($stream.ReadByte() -lt 0) { throw 'The selected catalog database is empty.' }
+    } finally { $stream.Dispose() }
+    [Console]::Out.WriteLine((@{catalog=$catalog} | ConvertTo-Json -Compress))
+} catch {
+    [Console]::Out.WriteLine((@{error=$_.Exception.Message} | ConvertTo-Json -Compress))
+}
+'@
+    $resolver = (Get-Item -LiteralPath 'Function:Get-CatalogPath').ScriptBlock
+    $script = 'function Get-CatalogPath {' + $resolver.ToString() + "}`n" + $body
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } else { 'pwsh.exe' })
+    $start.Arguments = '-NoLogo -NoProfile -NonInteractive -EncodedCommand ' + $encoded
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $start.EnvironmentVariables['SPEKTRAFILM_CATALOG_PROBE_PATH'] = $path
+    [void]$start.EnvironmentVariables.Remove('DOTNET_STARTUP_HOOKS')
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $output = $process.StandardOutput.ReadToEndAsync()
+        if (!$process.WaitForExit($TimeoutMilliseconds)) {
+            throw 'The network catalog did not respond. Check the connection and launch Spektrafilm again.'
+        }
+        if ($process.ExitCode -ne 0) { throw 'Spektrafilm could not check the network catalog.' }
+        $result = $output.GetAwaiter().GetResult() | ConvertFrom-Json
+        if ($result.error) { throw "Could not open the network catalog. $($result.error)" }
+        if (!$result.catalog) { throw 'Spektrafilm could not resolve the network catalog.' }
+        return [string]$result.catalog
+    } finally {
+        try {
+            if (!$process.HasExited) { $process.Kill() }
+        } catch [InvalidOperationException] {
+            if (!$process.HasExited) { throw }
+        } finally { $process.Dispose() }
+    }
 }
 
 function Test-CatalogLookState([string] $key) {
@@ -509,7 +570,9 @@ try {
     if (!$CatalogPath) { $CatalogPath = Select-ExistingFile 'Choose an existing Capture One catalog database' 'Capture One catalog database|*.cocatalogdb' }
     if (!$CatalogPath) { return }
     if ($UserDataDirectory) { $userData = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UserDataDirectory) }
-    $database = Get-CatalogPath $CatalogPath
+    $catalogCandidate = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CatalogPath)
+    $database = if (Test-NetworkCatalogPath $catalogCandidate) { Invoke-NetworkCatalogPathProbe $catalogCandidate }
+        else { Get-CatalogPath $CatalogPath }
     $restoreScript = Join-Path $PSScriptRoot 'Restore-SpektrafilmCatalog.ps1'
     $recoveryOptions = @{SkipRecovery=$SkipCatalogLookRecovery; AcceptUpdated=$RecoverUpdatedCatalogLooks; AskAboutUpdated=$Shortcut}
     $backup = Prepare-SpektrafilmCatalog $database $restoreScript @recoveryOptions

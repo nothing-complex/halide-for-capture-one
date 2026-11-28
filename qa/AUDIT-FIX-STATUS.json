@@ -2595,7 +2595,8 @@
         "Startup subscribes to the native lifecycle watchdog once and defers palette binding until the form has a handle and is alive. The startup hook removes its redundant filesystem existence probe and retains the launcher backup and active native document authorization. Native Export uses the same cached active document and path delegates. The Windows state suite passes 731 assertions including normalization of a UNC selection without contacting the server.",
         "The licensed host passes 74 native workspace assertions. A handleless form and disposed form are skipped. Explicit removal of the temporary tab from the live palette restores one Spektrafilm tool and one replacement Export binding while respecting native tab selection. Two real custom workspace transitions restore floating placement and both native export commands produce 16-bit effects output. The two workspace files and original catalog verify.",
         "Pass 85 Capture One 16.4 checks including its actual WinForms Window > Workspace > Default command. The native workspace event fires, one Spektrafilm tab stays attached, the same variant and 1.37 EV look are available, and both native export commands deliver 16-bit output with stacked film and optics. Both original workspace files and the donor catalog verify.",
-        "Run the exact extracted audit.35 launcher in Windows PowerShell 5.1 against a unique nonexistent loopback UNC share with an explicit installed host path. It returns the missing-catalog error in 699 ms, with no Capture One process or user-data directory created."
+        "Run the exact extracted audit.35 launcher in Windows PowerShell 5.1 against a unique nonexistent loopback UNC share with an explicit installed host path. It returns the missing-catalog error in 699 ms, with no Capture One process or user-data directory created.",
+        "Bound the launcher's initial UNC and mapped-drive catalog resolution and first read in a dedicated read-only child process. Recognize remembered disconnected mappings and use the existing local and remote backup flow after a successful check. Pass 138 joint and probe checks in each supported PowerShell shell. A simulated 20-second lookup stops at its three-second test deadline and retries against the exact unchanged Unicode path. The full Windows PowerShell 5.1 launcher reports the nonexistent loopback share in 911 ms without starting Capture One or creating its backup root."
       ],
       "evidence_paths": [
         "NativePanel/HostDocumentAccess.cs",
@@ -2612,10 +2613,15 @@
         ".test-results/host-default-workspace-reset-20261121/host-smoke.log",
         ".test-results/host-default-workspace-reset-20261121/native-workspace-switch.json",
         ".test-results/host-default-workspace-reset-20261121/native-workspace-files-verified.json",
-        ".test-results/catalog-unavailable-loopback-20261121/receipt.json"
+        ".test-results/catalog-unavailable-loopback-20261121/receipt.json",
+        "Start-Spektrafilm.ps1",
+        "tests/installer/Test-CatalogBackup.ps1",
+        ".test-results/net5/backup-5d5d48cbfe24452c9dc50905e8c02dad/network-catalog-probe.json",
+        ".test-results/net7/backup-976d5437d284484fabd8c5ea62ed4321/network-catalog-probe.json",
+        ".test-results/launcher-network-20261128/verification.json"
       ],
       "remaining_work": [
-        "Measure launcher and native host behavior when a previously accessible network share stops responding, including OS timeout and eventual reconnect. The missing loopback share fails quickly and the startup hook uses lexical authorization without probing the UNC target."
+        "Measure launcher and native host behavior when a reachable share drops after the initial check, during backup or while Capture One owns the catalog. Verify actual SMB reconnect and a real remembered disconnected mapping. Initial remote resolution has an eight-second deadline and the startup hook compares paths lexically without contacting the server."
       ],
       "original_acceptance_tests": [
         "measure idle UI thread cost/IO and zero-change work",

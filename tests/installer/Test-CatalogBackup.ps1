@@ -15,7 +15,7 @@ if($errors.Count){throw 'Launcher syntax failed.'}
 . (Join-Path $repo 'CatalogIntegrity.ps1')
 foreach($name in @('Test-CatalogLookState','New-LookBackup','Save-CatalogBackup',
         'Read-LookRecoveryManifest','Find-CatalogLookBackup','Test-CurrentBackupLookState','Restore-DiscoveredCatalogLooks',
-        'Prepare-SpektrafilmCatalog')) {
+        'Prepare-SpektrafilmCatalog','Get-CatalogPath','Test-NetworkCatalogPath','Invoke-NetworkCatalogPathProbe')) {
     $definition=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
     . ([scriptblock]::Create($definition.Extent.Text))
 }
@@ -808,4 +808,41 @@ $record[$record.Length - 1] = $record[$record.Length - 1] -bxor 1
 $failure = $null
 try { $null = Save-CatalogBackup $journalDonor -Clock $clock } catch { $failure = $_.Exception.Message }
 Assert ($failure -match 'failed its checksum' -and (Test-Path -LiteralPath ($journalBackup + '.spektrafilm.zip'))) 'A damaged pair fails backup and the earlier verified archive remains available'
+
+$notFound = '\\127.0.0.1\Spektrafilm-probe-' + [Guid]::NewGuid().ToString('N') + '\test.cocatalogdb'
+Assert ((Test-NetworkCatalogPath $notFound) -and (Test-NetworkCatalogPath '\\?\UNC\example.invalid\share\test.cocatalogdb') -and
+    !(Test-NetworkCatalogPath $db)) 'Recognizes both UNC forms without treating the local fixture as a remote path'
+$shareError = $null
+$shareClock = [Diagnostics.Stopwatch]::StartNew()
+try { $null = Invoke-NetworkCatalogPathProbe $notFound } catch { $shareError = $_.Exception.Message }
+$shareClock.Stop()
+$boundedError = $shareError -match 'Could not open the network catalog|The network catalog did not respond' -and $shareClock.Elapsed.TotalSeconds -lt 12
+Assert $boundedError 'An unavailable loopback share reports a bounded readable error'
+
+$probeCatalog = Join-Path $root ('catalog ' + [char]0x00C5 + ' [copy].cocatalogdb')
+[IO.File]::Copy($db, $probeCatalog)
+$probeHash = (Get-FileHash -LiteralPath $probeCatalog).Hash
+Assert ((Invoke-NetworkCatalogPathProbe $probeCatalog) -ceq $probeCatalog) 'The child returns the exact readable path with Unicode and literal brackets'
+$originalResolver = (Get-Item -LiteralPath 'Function:Get-CatalogPath').ScriptBlock
+$timeoutError = $null
+$timeoutClock = [Diagnostics.Stopwatch]::StartNew()
+try {
+    Set-Item -Path Function:Get-CatalogPath -Value {
+        param($path)
+        [IO.File]::WriteAllText($path + '.started', [string]$PID)
+        Start-Sleep -Seconds 20
+        return $path
+    }
+    try { $null = Invoke-NetworkCatalogPathProbe $probeCatalog -TimeoutMilliseconds 3000 } catch { $timeoutError = $_.Exception.Message }
+} finally { Set-Item -Path Function:Get-CatalogPath -Value $originalResolver }
+$timeoutClock.Stop()
+$boundedTimeout = $timeoutError -match 'The network catalog did not respond' -and $timeoutClock.Elapsed.TotalSeconds -lt 6
+Assert $boundedTimeout 'A stalled lookup reaches the launcher deadline before the simulated operating-system wait finishes'
+$childId = [int][IO.File]::ReadAllText($probeCatalog + '.started')
+$child = Get-Process -Id $childId -ErrorAction SilentlyContinue
+try { Assert (!$child -or $child.WaitForExit(1000)) 'A timed-out probe releases its dedicated child process' }
+finally { if ($child) { $child.Dispose() } }
+Assert ((Invoke-NetworkCatalogPathProbe $probeCatalog) -ceq $probeCatalog -and (Get-FileHash -LiteralPath $probeCatalog).Hash -eq $probeHash) 'Retry after an interrupted lookup reopens the same unchanged database'
+[ordered]@{ loopbackMs=$shareClock.ElapsedMilliseconds; timeoutMs=$timeoutClock.ElapsedMilliseconds; retryVerified=$true; catalogSha256=$probeHash } |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'network-catalog-probe.json')
 Write-Output "PASS: $count joint backup assertions. Evidence: $root"

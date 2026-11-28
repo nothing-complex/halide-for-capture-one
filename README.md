@@ -131,6 +131,7 @@ py -3.13 -m pip download --only-binary=:all: --require-hashes -r requirements-lu
 | Viewer is slow | Select a smaller Viewer and drag-preview resolution. Lower the grain synthesis sample count if you are using synthesis. |
 | Viewer stops after a processing error | Choose **Retry Viewer** to render the current photo again with its saved look. |
 | Launcher finds an open or busy catalog | Open it in Capture One normally, close it, and retry. |
+| Launcher reports that a network catalog did not respond | Reconnect the share or mapped drive and launch Spektrafilm again. The initial connection check has an eight-second deadline. |
 | GPU or startup error | Run `.\Start-Spektrafilm.ps1 -CheckOnly` in PowerShell from the installed folder. It checks the release files, Capture One build and a Vulkan test frame. |
 
 Diagnostic logs and up to five joint backups per catalog are under `%LOCALAPPDATA%\FilmToolsForCaptureOne`. A changed database copy passes SQLite integrity verification before publication and backup rotation. Each database backup has matching `.spektrafilm.zip` and `.manifest.json` files containing its saved looks, pending recovery records and checksums. Keep all three together. A look-only change creates a new backup even if the catalog database hash is the same. Original images and Capture One previews need their own backups.
