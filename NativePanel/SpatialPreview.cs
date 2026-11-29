@@ -786,8 +786,9 @@ internal sealed partial class SpatialPreview : IDisposable
         if (owner is not null) owner.Closed += StopBatchPreparationOnDialogClose;
         try
         {
-            var confirmedRecipe = useRecipeDestination ? HostImageSource.ActiveRecipe(window)
+            var recipeCopy = useRecipeDestination ? HostImageSource.CopySelectedRecipe(window)
                 ?? throw new InvalidOperationException("Select an Export Recipe before starting the batch.") : null;
+            var confirmedRecipe = recipeCopy is null ? null : HostImageSource.ReadSelectedRecipe(window, recipeCopy);
             var counter = confirmedRecipe?.Naming?.AdvanceCounter is not null
                 ? new ExportBatchCounter(document.OutputCounter, document.OutputCounterIncrement, confirmedRecipe.Name, confirmedRecipe.Filename)
                 : null;
@@ -800,7 +801,7 @@ internal sealed partial class SpatialPreview : IDisposable
             {
                 try
                 {
-                    sources.Add(await CaptureBatchSourceAsync(item, token));
+                    sources.Add(await CaptureBatchSourceAsync(item, token, recipeCopy));
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
                 {

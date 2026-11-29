@@ -38,6 +38,7 @@ param(
     [switch] $NativeLookBatch,
     [switch] $NativeLookBatchCrash,
     [switch] $NativeBatchExport,
+    [switch] $NativeBatchRecipeSnapshot,
     [switch] $NativeBatchExportCrash,
     [switch] $NativeNumberedBatchCrash,
     [switch] $NativeVariantLineage,
@@ -213,6 +214,10 @@ if ($NativeNumberedBatchCrash) {
 }
 if ($NativeBatchExportCrash) {
     if ($SkipRestart) { throw 'Batch recovery needs a second host process.' }
+    $NativeBatchExport=$true
+}
+if ($NativeBatchRecipeSnapshot) {
+    if ($NativeBatchExport -or $NativeBatchExportCrash) { throw 'Run the recipe snapshot separately from other batch fixtures.' }
     $NativeBatchExport=$true
 }
 if ($NativeBatchExport) {
@@ -1087,7 +1092,7 @@ try {
     $env:SPEKTRAFILM_HOST_SLIDER_INTERACTION=if($NativeSliderInteraction){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_GRAIN_RECOVERY=if($NativeGrainRecovery){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_OPTICAL_AVAILABILITY=if($NativeOpticalAvailability){'1'}else{$null}
-    $env:SPEKTRAFILM_HOST_BATCH_EXPORT=if($NativeNumberedBatchCrash){'numbered-crash'}elseif($NativeBatchExportCrash){'crash'}elseif($NativeBatchExport){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_BATCH_EXPORT=if($NativeNumberedBatchCrash){'numbered-crash'}elseif($NativeBatchExportCrash){'crash'}elseif($NativeBatchRecipeSnapshot){'recipe-snapshot'}elseif($NativeBatchExport){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VARIANT_LINEAGE=if($NativeVariantLineage){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS=if($NativeSupportDiagnostics){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_LOOK_SESSION=if($NativeLookSession){'1'}else{$null}

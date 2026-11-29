@@ -153,17 +153,25 @@ internal static class HostImageSource
         }
     }
 
-    internal static RecipeInfo? ActiveRecipe(object window)
+    internal static RecipeInfo? ActiveRecipe(object window) => ReadSelectedRecipe(window, null);
+
+    internal static RecipeInfo? ReadSelectedRecipe(object window, IDestinationProcessingSettings? recipe)
     {
         var selection = HostProfile.ReadSelection(window);
         var settings = selection.Variant.GetICProcessSettings();
-        return ReadRecipe(selection, ref settings);
+        return ReadRecipe(selection, ref settings, recipe);
     }
 
-    internal static IDestinationProcessingSettings[] CopyRecipes(IEnumerable<IDestinationProcessingSettings> recipes)
+    internal static IDestinationProcessingSettings? CopySelectedRecipe(object window) =>
+        DestinationManager(HostProfile.ReadSelection(window))?.SelectedDestination is { } selected ? CopyRecipe(selected) : null;
+
+    internal static IDestinationProcessingSettings[] CopyRecipes(IEnumerable<IDestinationProcessingSettings> recipes) =>
+        recipes.Select(CopyRecipe).ToArray();
+
+    private static IDestinationProcessingSettings CopyRecipe(IDestinationProcessingSettings recipe)
     {
         var profiles = (ColorProfileLibrary)ColorProfilesProperty.GetValue(null)!;
-        return recipes.Select(recipe => recipe.CreateDeepCopy(profiles, profiles.WatermarkProfilePath)).ToArray();
+        return recipe.CreateDeepCopy(profiles, profiles.WatermarkProfilePath);
     }
 
     internal static IDestinationProcessingSettings? FindEnabledRecipe(object window, string name)

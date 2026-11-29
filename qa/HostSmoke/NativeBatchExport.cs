@@ -1,4 +1,6 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -17,6 +19,147 @@ using Microsoft.Win32;
 
 public static partial class StartupHook
 {
+    private static async Task TestNativeBatchRecipeSnapshot(object bridge, object panel, object spatial, object window)
+    {
+        var recipe = ReadSelectedRecipeForTest(bridge, out var suppress);
+        var name = (string)Prop(recipe, "Name")!;
+        var document = Field(panel, "document")!;
+        var originalRecipes = ((IEnumerable)Prop(document, "OutputRecipes")!).Cast<string>().ToArray();
+        var manager = ((Delegate)Field(bridge, "destinations")!).DynamicInvoke()!;
+        var selection = new FixtureSelection(panel);
+        var variants = selection.Variants.Take(2).ToArray();
+        Check(variants.Length == 2, "the recipe snapshot fixture has two separate originals");
+        var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
+        var previousLooks = variants.Select(id => { selection.Select(id, id); return toggle.IsChecked; }).ToArray();
+        var fields = new[] { "FileType", "TiffBits", "TiffCompression", "DestinationRootFolder", "DestinationCustomRootFolder",
+            "DestinationSubFolder", "DestinationFilename", "FileOverwriteAction", "ScaleType", "ScaleUnit", "ScaleLongEdge",
+            "CropExportMethod", "WatermarkType", "SharpeningOutputControl", "IncludeAnnotations", "IncludeOverlay", "IncludeGuides",
+            "ColorProfilePath" }.Select(field => recipe.GetType().GetProperty(field, Flags)!)
+            .ToDictionary(property => property.Name, property => (Property: property, Value: property.GetValue(recipe)));
+        void Set(string field, object value) => fields[field].Property.SetValue(recipe, value);
+        void Choose(string field, string value) => Set(field, Enum.Parse(fields[field].Property.PropertyType, value));
+        var program = window.GetType().Assembly.GetType("P1.C1.Program", true)!;
+        var profiles = program.GetProperty("ColorProfileLibrary", Flags)!.GetValue(null)!;
+        var srgb = (string)Prop(profiles, "SRGBProfilePath")!;
+        var adobe = (string)Prop(profiles, "AdobeRGB1998ProfilePath")!;
+        var expectedProfile = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(srgb)));
+        var changedRoot = Directory.CreateDirectory(Path.Combine(folder, "recipe-edited-later")).FullName;
+        var activity = Field(spatial, "exportActivity")!;
+        var status = (TextBlock)Field(spatial, "exportStatus")!;
+        var changed = activity.GetType().GetEvent("Changed", Flags)!;
+        var readings = new List<object>();
+        try
+        {
+            suppress.SetValue(recipe, true);
+            Call(document, "ResetOutputRecipes", (object)new[] { name });
+            Check(((IEnumerable)Prop(manager, "EnabledDestinations")!).Cast<object>().Select(item => (string)Prop(item, "Name")!)
+                .SequenceEqual(new[] { name }), "the actual native Export command has exactly one enabled recipe");
+            Choose("FileType", "Tiff");
+            Set("TiffBits", 16);
+            Choose("DestinationRootFolder", "CustomPath");
+            Set("DestinationSubFolder", "");
+            Set("DestinationFilename", NativeNameToken("OriginalName"));
+            Choose("FileOverwriteAction", "Rename");
+            Choose("ScaleType", "LongEdge");
+            Choose("ScaleUnit", "Pixel");
+            Set("ScaleLongEdge", Convert.ChangeType(720, fields["ScaleLongEdge"].Property.PropertyType));
+            Choose("CropExportMethod", "Default");
+            Choose("WatermarkType", "None");
+            Choose("SharpeningOutputControl", "LensAndSharpening");
+            Set("IncludeAnnotations", false);
+            Set("IncludeOverlay", false);
+            Set("IncludeGuides", false);
+            foreach (var id in variants)
+            {
+                selection.Select(id, id);
+                toggle.IsChecked = true;
+            }
+            selection.Select(variants[0], variants);
+            Check(Call(bridge, "RequiresSpektrafilm", true) is true, "the two selected originals use the Spektrafilm batch");
+            await VerifyRoute("normal", useDialog: true);
+            await VerifyRoute("previous", useDialog: false);
+        }
+        finally
+        {
+            try
+            {
+                foreach (var (property, value) in fields.Values) property.SetValue(recipe, value);
+                Call(document, "ResetOutputRecipes", (object)originalRecipes);
+                for (var index = 0; index < variants.Length; index++)
+                {
+                    selection.Select(variants[index], variants[index]);
+                    toggle.IsChecked = previousLooks[index];
+                }
+            }
+            finally { suppress.SetValue(recipe, false); }
+        }
+        var deliveries = File.ReadLines(Path.Combine(folder, "panel.log"))
+            .Where(line => line.Contains("\"Message\":\"export.performance.v2\"", StringComparison.Ordinal))
+            .Select(line =>
+            {
+                using var record = JsonDocument.Parse(line);
+                return record.RootElement.GetProperty("Details").Clone();
+            }).ToArray();
+        Check(deliveries.Length == 4 && deliveries.All(delivery => delivery.GetProperty("FilmApplied").GetBoolean()
+            && delivery.GetProperty("SourceBitDepth").GetInt32() == 16), "all four deliveries apply film to native RGB16 development");
+        File.WriteAllText(Path.Combine(folder, "native-batch-recipe-snapshot.json"), JsonSerializer.Serialize(readings));
+        File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native batch recipe snapshot assertions");
+
+        async Task VerifyRoute(string route, bool useDialog)
+        {
+            var approved = Directory.CreateDirectory(Path.Combine(folder, "approved-" + route)).FullName;
+            Set("DestinationCustomRootFolder", approved);
+            Choose("TiffCompression", "LZW");
+            Set("ColorProfilePath", srgb);
+            var edited = false;
+            Action editDuringPreparation = () =>
+            {
+                if (edited || status.Text != "Preparing batch export…") return;
+                edited = true;
+                Set("DestinationCustomRootFolder", changedRoot);
+                Choose("TiffCompression", "Zip");
+                Set("ColorProfilePath", adobe);
+            };
+            changed.GetAddMethod(nonPublic: true)!.Invoke(activity, new object[] { editDuringPreparation });
+            try
+            {
+                var command = Field(Field(bridge, route)!, "command")!;
+                if (useDialog)
+                    ShowNativeExportDialog(bridge, window, command, () =>
+                    {
+                        if (Prop(bridge, "Dialog") is not Window { IsVisible: true } owner
+                            || owner.DataContext is not { } model || Prop(model, "ExportCommand") is not ICommand confirm
+                            || !confirm.CanExecute(null)) return false;
+                        confirm.Execute(null);
+                        return true;
+                    }, failureAfterHandling: () => edited && Prop(activity, "BatchActive") is false
+                        && !status.Text.StartsWith("Saved 2 of 2 images", StringComparison.Ordinal) ? status.Text : null, multiple: true);
+                else
+                    ExecuteNativeExportCommand(command, multiple: true);
+                var wait = Stopwatch.StartNew();
+                while (Prop(bridge, "Busy") is true && wait.Elapsed < TimeSpan.FromSeconds(20)) await Task.Delay(40);
+                Check(edited && Prop(bridge, "Busy") is false && status.Text.StartsWith("Saved 2 of 2 images", StringComparison.Ordinal),
+                    $"the {route} native command completes both images with the recipe confirmed before the live recipe edit");
+                var outputs = Directory.GetFiles(approved, "*.tif");
+                Check(outputs.Length == 2 && !Directory.EnumerateFiles(changedRoot).Any(),
+                    $"the {route} batch uses the approved folder and never writes to the later recipe destination");
+                foreach (var output in outputs)
+                {
+                    using var stream = File.OpenRead(output);
+                    var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnDemand).Frames.Single();
+                    using var icc = frame.ColorContexts!.Single().OpenProfileStream();
+                    Check(frame.Format == PixelFormats.Rgb48 && Math.Max(frame.PixelWidth, frame.PixelHeight) == 720
+                        && frame.Metadata is BitmapMetadata metadata && metadata.GetQuery("/ifd/{ushort=259}") is (ushort)5
+                        && Convert.ToHexString(SHA256.HashData(icc)) == expectedProfile,
+                        $"the {route} batch preserves the confirmed 16-bit TIFF size, LZW and sRGB ICC");
+                }
+                readings.Add(new { route, files = outputs.Select(Path.GetFileName).ToArray(), profile = expectedProfile,
+                    bytes = outputs.Sum(output => new FileInfo(output).Length) });
+            }
+            finally { changed.GetRemoveMethod(nonPublic: true)!.Invoke(activity, new object[] { editDuringPreparation }); }
+        }
+    }
+
     private static async Task TestNativeBatchExport(object bridge, object panel, object spatial, object window)
     {
         var select = new FixtureSelection(panel);

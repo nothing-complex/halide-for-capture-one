@@ -164,6 +164,11 @@ public static partial class StartupHook
                 File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native slider interaction assertions");
                 return;
             }
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_BATCH_EXPORT") == "recipe-snapshot")
+            {
+                await TestNativeBatchRecipeSnapshot(exportHook!, panel, spatial, window);
+                return;
+            }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_BATCH_EXPORT") == "1")
             {
                 await TestNativeBatchExport(exportHook!, panel, spatial, window);
