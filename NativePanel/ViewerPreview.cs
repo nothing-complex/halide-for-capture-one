@@ -48,7 +48,8 @@ internal sealed class ViewerPreview : IDisposable
     private readonly object window;
     private readonly Func<Guid, string?> readPreviewLookRevision;
     private readonly Dictionary<Guid, ComparisonFrame> comparisonFrames = new();
-    private readonly Dictionary<Guid, Attachment> comparisonSurfaces = new();
+    private readonly Dictionary<(FrameworkElement Grid, Guid Variant), Attachment> comparisonSurfaces = new();
+    private FrameworkElement? comparisonMirrorGrid;
     private readonly ApplicationSettings applicationSettings;
     private bool selectedNamedProof;
     private readonly byte[] sampleBytes = new byte[4];
@@ -142,7 +143,7 @@ internal sealed class ViewerPreview : IDisposable
             if (ProofingReason(ApplicationSettings.Default) is not null) return null;
             var manager = HostDocumentAccess.Current();
             if (manager?.ActiveDocument() is not { } document || !ApprovedCatalog.IsApproved(manager.ActivePath(), document.Path)
-                || !IsSelected(document, variant) || ReadGrid(document, out _) is not { IsVisible: true } grid
+                || !IsSelected(document, variant) || ReadGrid(document, variant, out _) is not { IsVisible: true } grid
                 || FindVisibleItems(grid, document, variant) is not [{ Item: var item, View: var view }]
                 || !CanPaintAfterView(item, view)
                 || !view.IsEnabled || view.IsMovie || view.BlackWhiteMode
@@ -162,7 +163,7 @@ internal sealed class ViewerPreview : IDisposable
         }
     }
 
-    private FrameworkElement? ReadGrid(ICaptureOneDocument document, out FrameworkElement? mirror)
+    private FrameworkElement? ReadGrid(ICaptureOneDocument document, Guid variant, out FrameworkElement? mirror)
     {
         var main = Get(window, "Viewer") is { } view ? Get(view, "VariantGridView") as FrameworkElement : null;
         mirror = null;
@@ -173,7 +174,17 @@ internal sealed class ViewerPreview : IDisposable
             && ExternalViewerWindow.GetValue(manager) is Window { IsVisible: true, WindowState: not WindowState.Minimized } external
             && ReadExternalGrid(external, document) is { } grid)
         {
-            if (!ReferenceEquals(main, grid)) mirror = main;
+            if (main is { IsVisible: true } && !ReferenceEquals(main, grid))
+            {
+                if (!(attachment is { } current && Owns(current, grid, document, variant))
+                    && FindVisibleItems(grid, document, variant).Count != 1
+                    && FindVisibleItems(main, document, variant).Count == 1)
+                {
+                    mirror = grid;
+                    return main;
+                }
+                mirror = main;
+            }
             return grid;
         }
         return main;
@@ -229,7 +240,7 @@ internal sealed class ViewerPreview : IDisposable
             var manager = HostDocumentAccess.Current();
             if (manager?.ActiveDocument() is not { } document || !IsSelected(document, variantId))
                 return Unavailable("The selected image changed.");
-            if (ReadGrid(document, out var mirror) is not { IsVisible: true } grid)
+            if (ReadGrid(document, variantId, out var mirror) is not { IsVisible: true } grid)
                 return Unavailable(ShowViewer);
             if (GridModelField?.GetValue(grid) is not { } gridModel)
                 return Unavailable("Capture One did not expose its Viewer image list.");
@@ -295,26 +306,53 @@ internal sealed class ViewerPreview : IDisposable
     {
         if (attachment is not { } primary || !HasPainted || primary.Item.BeforeAfterLabelsViewModel is { HasBeforeView: true })
             return [];
-        var viewed = primary.ReadViewedVariants();
-        if (viewed.Count is < 2 or > 4) return [];
-        var targets = new List<ComparisonTarget>(viewed.Count - 1);
-        foreach (var item in viewed)
+        return ReadComparisonTargets(primary, missingFramesOnly);
+    }
+
+    private ComparisonTarget[] ReadComparisonTargets(Attachment primary, bool missingFramesOnly)
+    {
+        var targets = new List<ComparisonTarget>();
+        AddTargets(primary.Grid, primary.GridModel, primary.ReadViewedVariants());
+        if (comparisonMirrorGrid is { IsVisible: true } mirror && GridModelField?.GetValue(mirror) is { } model)
         {
-            if (!ReferenceEquals(item.Document, primary.Document) || item.Variant is not ICoreVariant native
-                || native.UUID == primary.VariantId || native.CoreImage is not { IsFileAvailable: true, IsICProcessable: true, IsMovie: false, IsCorrupt: false }
-                || missingFramesOnly && comparisonFrames.TryGetValue(native.UUID, out var cached)
-                    && cached.Matches(primary.Document, native, readPreviewLookRevision(native.UUID))
-                || FindVisibleItems(primary.Grid, primary.Document, native.UUID) is not [{ Item: var surface, View: var view }]
-                || surface.BeforeAfterLabelsViewModel is { HasBeforeView: true } || view.WpfViewer is not { } painter
-                || !view.IsEnabled || view.IsMovie || view.BlackWhiteMode || painter.InSlideShowMode
-                || (int)view.ShowLocalAdjustmentsMask != 0 || applicationSettings.ExposureWarning && painter.MayShowWarnings)
-                continue;
-            var target = new ComparisonTarget(primary.Document, native, primary.Grid, surface, view, painter,
-                HostProfile.TargetFor(native), HostImageSource.ReadRevision(native));
-            if (!targets.Exists(other => other.Source.VariantId == native.UUID))
-                targets.Add(target);
+            if (mirroredAttachment is { } attached && ReferenceEquals(attached.Grid, mirror) && ReferenceEquals(attached.GridModel, model)
+                && ReferenceEquals(attached.ReadGridDocument(), primary.Document))
+                AddTargets(mirror, model, attached.ReadViewedVariants());
+            else if (ReferenceEquals(Get(model, "Document"), primary.Document)
+                && Get(model, "ViewedVariants") is IReadOnlyList<GridViewItemData> viewed)
+                AddTargets(mirror, model, viewed);
         }
         return targets.ToArray();
+
+        void AddTargets(FrameworkElement grid, object gridModel, IReadOnlyList<GridViewItemData> viewed)
+        {
+            if (viewed.Count is < 2 or > 4) return;
+            foreach (var item in viewed)
+            {
+                if (!ReferenceEquals(item.Document, primary.Document) || item.Variant is not ICoreVariant native
+                    || native.UUID == primary.VariantId || native.CoreImage is not { IsFileAvailable: true, IsICProcessable: true, IsMovie: false, IsCorrupt: false }
+                    || missingFramesOnly && (targets.Exists(other => other.Source.VariantId == native.UUID)
+                        || comparisonFrames.TryGetValue(native.UUID, out var cached)
+                            && cached.Matches(primary.Document, native, readPreviewLookRevision(native.UUID))))
+                    continue;
+                var (surface, view) = comparisonSurfaces.TryGetValue((grid, native.UUID), out var current)
+                    && Owns(current, grid, primary.Document, native.UUID) ? (current.Item, current.View)
+                    : FindVisibleItems(grid, primary.Document, native.UUID) is [{ Item: var itemView, View: var variantView }]
+                        ? (itemView, variantView) : default;
+                if (surface is null || view is null || surface.BeforeAfterLabelsViewModel is { HasBeforeView: true }
+                    || view.WpfViewer is not { } painter
+                    || !view.IsEnabled || view.IsMovie || view.BlackWhiteMode || painter.InSlideShowMode
+                    || (int)view.ShowLocalAdjustmentsMask != 0 || applicationSettings.ExposureWarning && painter.MayShowWarnings)
+                    continue;
+                var matchingViews = 0;
+                foreach (var candidate in viewed)
+                    if (ReferenceEquals(candidate.Document, primary.Document) && candidate.Variant?.UUID == native.UUID)
+                        matchingViews++;
+                if (matchingViews == 1)
+                    targets.Add(new(primary.Document, native, grid, gridModel, surface, view, painter,
+                        HostProfile.TargetFor(native), HostImageSource.ReadRevision(native)));
+            }
+        }
     }
 
     internal string? ComparisonLookRevision(ComparisonTarget target) => readPreviewLookRevision(target.Source.VariantId);
@@ -336,8 +374,8 @@ internal sealed class ViewerPreview : IDisposable
     private bool RememberComparisonFrame(Guid variant, ComparisonIdentity identity, BitmapSource bitmap)
     {
         ForgetComparisonFrame(variant);
-        // Allow for the retained packed bitmap and the native window's presentation surface.
-        if (ViewerCacheBudget.Shared.TryRetain((long)bitmap.PixelWidth * bitmap.PixelHeight * 8) is not { } lease)
+        // Share one packed bitmap. Each native painter accounts for its own surface.
+        if (ViewerCacheBudget.Shared.TryRetain((long)bitmap.PixelWidth * bitmap.PixelHeight * 4) is not { } lease)
             return false;
         comparisonFrames.Add(variant, new(identity, bitmap, lease));
         return true;
@@ -346,53 +384,61 @@ internal sealed class ViewerPreview : IDisposable
     private void RefreshComparisonSurfaces(Attachment primary)
     {
         if (comparisonFrames.Count == 0) return;
-        var viewed = primary.ReadViewedVariants();
-        if (viewed.Count is < 2 or > 4 || primary.Item.BeforeAfterLabelsViewModel is { HasBeforeView: true })
+        if (primary.Item.BeforeAfterLabelsViewModel is { HasBeforeView: true })
         {
             ClearComparisonFrames();
             return;
         }
-
-        // A layout can briefly retain realized controls for photos it no longer displays.
-        var visible = new Dictionary<Guid, ICoreVariant>();
-        foreach (var item in viewed)
-            if (ReferenceEquals(item.Document, primary.Document) && item.Variant is ICoreVariant native)
-                visible.TryAdd(native.UUID, native);
-
-        foreach (var (variant, frame) in comparisonFrames)
+        var targets = ReadComparisonTargets(primary, missingFramesOnly: false);
+        var active = new HashSet<(FrameworkElement Grid, Guid Variant)>();
+        var retained = new HashSet<Guid>();
+        if (primary.ReadViewedVariants().Count is >= 2 and <= 4 || targets.Length > 0)
+            retained.Add(primary.VariantId);
+        foreach (var target in targets)
         {
-            if (!visible.TryGetValue(variant, out var native) || !frame.Matches(primary.Document, native, readPreviewLookRevision(variant)))
+            var variant = target.Source.VariantId;
+            if (!comparisonFrames.TryGetValue(variant, out var frame)) continue;
+            retained.Add(variant);
+            if (!frame.Matches(primary.Document, target.Variant, readPreviewLookRevision(variant)))
             {
                 ForgetComparisonFrame(variant);
                 continue;
             }
-            if (variant == primary.VariantId)
-            {
-                DetachComparisonSurface(variant);
+            var key = (target.Grid, variant);
+            active.Add(key);
+            if (comparisonSurfaces.TryGetValue(key, out var current)
+                && ReferenceEquals(current.Painter, target.Painter) && Owns(current, target.Grid, primary.Document, variant))
                 continue;
-            }
-            if (comparisonSurfaces.TryGetValue(variant, out var current) && Owns(current, primary.Grid, primary.Document, variant))
-                continue;
-            DetachComparisonSurface(variant);
-            if (FindVisibleItems(primary.Grid, primary.Document, variant) is [{ Item: var item, View: var view }]
-                && item.BeforeAfterLabelsViewModel is not { HasBeforeView: true }
-                && !ReferenceEquals(primary.Painter, view.WpfViewer)
-                && Attach(primary.Grid, primary.GridModel, primary.Document, variant, item, view, frame.Bitmap, frame) is { } attached)
+            DetachComparisonSurface(key);
+            var lease = ViewerCacheBudget.Shared.TryRetain((long)frame.Bitmap.PixelWidth * frame.Bitmap.PixelHeight * 4);
+            if (lease is null) continue;
+            try
             {
-                comparisonSurfaces.Add(variant, attached);
-                Invalidate(view);
+                if (Attach(target.Grid, target.GridModel, primary.Document, variant, target.Item, target.View, frame.Bitmap, frame) is { } attached)
+                {
+                    attached.ComparisonSurfaceLease = lease;
+                    comparisonSurfaces.Add(key, attached);
+                    lease = null;
+                    Invalidate(target.View);
+                }
             }
+            finally { lease?.Dispose(); }
         }
+        foreach (var key in comparisonSurfaces.Keys)
+            if (!active.Contains(key)) DetachComparisonSurface(key);
+        foreach (var variant in comparisonFrames.Keys)
+            if (!retained.Contains(variant)) ForgetComparisonFrame(variant);
     }
 
-    private void DetachComparisonSurface(Guid variant)
+    private void DetachComparisonSurface((FrameworkElement Grid, Guid Variant) key)
     {
-        if (comparisonSurfaces.Remove(variant, out var current)) ReleaseAttachment(current);
+        if (comparisonSurfaces.Remove(key, out var current)) ReleaseAttachment(current);
     }
 
     private void ForgetComparisonFrame(Guid variant)
     {
-        DetachComparisonSurface(variant);
+        foreach (var key in comparisonSurfaces.Keys)
+            if (key.Variant == variant) DetachComparisonSurface(key);
         if (comparisonFrames.Remove(variant, out var previous)) previous.Lease.Dispose();
     }
 
@@ -403,7 +449,7 @@ internal sealed class ViewerPreview : IDisposable
 
     private bool IsAttached(Attachment current) => ReferenceEquals(attachment, current)
         || ReferenceEquals(mirroredAttachment, current)
-        || comparisonSurfaces.TryGetValue(current.VariantId, out var compared) && ReferenceEquals(compared, current);
+        || comparisonSurfaces.TryGetValue((current.Grid, current.VariantId), out var compared) && ReferenceEquals(compared, current);
 
     private static bool Owns(Attachment current, FrameworkElement grid, ICaptureOneDocument document, Guid variant) =>
         ReferenceEquals(current.Grid, grid) && ReferenceEquals(current.Document, document) && current.VariantId == variant
@@ -444,6 +490,7 @@ internal sealed class ViewerPreview : IDisposable
 
     private void RefreshMirror(FrameworkElement? grid, ICaptureOneDocument document, Guid variant, BitmapSource bitmap, bool refresh)
     {
+        comparisonMirrorGrid = grid;
         if (grid is not { IsVisible: true })
         {
             DetachMirror();
@@ -599,7 +646,8 @@ internal sealed class ViewerPreview : IDisposable
         regionLease?.Dispose();
         regionLease = null;
         DetachMirror();
-        foreach (var variant in comparisonSurfaces.Keys) DetachComparisonSurface(variant);
+        comparisonMirrorGrid = null;
+        foreach (var key in comparisonSurfaces.Keys) DetachComparisonSurface(key);
         ReleaseAttachment(previous);
     }
 
@@ -619,6 +667,7 @@ internal sealed class ViewerPreview : IDisposable
 
         previous.View.Unloaded -= previous.OnUnloaded;
         previous.UnwatchLayout();
+        previous.ComparisonSurfaceLease?.Dispose();
         if (previous.Comparison is null)
         {
             previous.Painter.RemoveHandler(UIElement.MouseMoveEvent, new MouseEventHandler(OnPointerMoved));
@@ -651,7 +700,7 @@ internal sealed class ViewerPreview : IDisposable
             Suspend(ShowViewer);
         else if (ReferenceEquals(mirroredAttachment, current))
             DetachMirror();
-        else DetachComparisonSurface(current.VariantId);
+        else DetachComparisonSurface((current.Grid, current.VariantId));
         QueueLayoutUpdate(current.View.Dispatcher);
     }
 
@@ -1018,7 +1067,7 @@ internal sealed class ViewerPreview : IDisposable
         throw new MissingMemberException(type.FullName, name);
     }
 
-    internal sealed record ComparisonTarget(ICaptureOneDocument Document, ICoreVariant Variant, FrameworkElement Grid,
+    internal sealed record ComparisonTarget(ICaptureOneDocument Document, ICoreVariant Variant, FrameworkElement Grid, object GridModel,
         CompareCapableVariantGridItem Item, VariantViewWpf View, WPFViewer Painter, HostProfile.Target Source, NativeImageRevision Revision);
 
     private sealed record ComparisonIdentity(ICaptureOneDocument Document, Guid ImageId, NativeImageRevision Revision, string Look);
@@ -1081,6 +1130,7 @@ internal sealed class ViewerPreview : IDisposable
 
         internal NativeViewerFilmLayer? Layer { get; set; }
         internal ComparisonFrame? Comparison { get; init; }
+        internal IDisposable? ComparisonSurfaceLease { get; set; }
         internal required BitmapSource Bitmap { get; set; }
         internal string? PaintUnavailable { get; set; }
         internal bool HasDrawn { get; set; }

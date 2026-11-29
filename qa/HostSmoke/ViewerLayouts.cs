@@ -49,6 +49,8 @@ public static partial class StartupHook
         FrameworkElement Grid() => (FrameworkElement)Prop(Prop(window, "Viewer")!, "VariantGridView")!;
         IDictionary ComparisonFrames() => (IDictionary)Field(viewer, "comparisonFrames")!;
         IDictionary ComparisonSurfaces() => (IDictionary)Field(viewer, "comparisonSurfaces")!;
+        object ComparisonSurface(FrameworkElement grid, Guid variant) => ComparisonSurfaces().Values.Cast<object>()
+            .Single(surface => ReferenceEquals(Prop(surface, "Grid"), grid) && Equals(Prop(surface, "VariantId"), variant));
         BitmapSource? ComparisonBitmap(Guid variant) => ComparisonFrames()[variant] is { } frame
             ? (BitmapSource)Prop(frame, "Bitmap")! : null;
 
@@ -144,9 +146,8 @@ public static partial class StartupHook
 
         async Task TestComparisonRevision()
         {
-            var surfaces = ComparisonSurfaces();
-            var compared = surfaces[candidates[0]]!;
-            var unchanged = surfaces[candidates[1]]!;
+            var compared = ComparisonSurface(Grid(), candidates[0]);
+            var unchanged = ComparisonSurface(Grid(), candidates[1]);
             var layer = Prop(compared, "Layer")!;
             var view = Prop(compared, "View")!;
             var native = Prop(view, "Variant")!;
@@ -164,7 +165,7 @@ public static partial class StartupHook
                 await Task.Delay(100);
             } while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(15));
             Check(replacement is not null && !ReferenceEquals(replacement, original) && ImageLayers(painter).Contains(replacement)
-                && ReferenceEquals(surfaces[candidates[1]], unchanged) && ReferenceEquals(Field(spatial, "viewerFrame"), primary)
+                && ReferenceEquals(ComparisonSurface(Grid(), candidates[1]), unchanged) && ReferenceEquals(Field(spatial, "viewerFrame"), primary)
                 && Equals(Prop(panel, "DisplayedVariant"), candidates[3]) && Field(layer, "draw") is null
                 && !ImageLayers(painter).Contains(original),
                 "an inactive photo's native revision replaces its own frame without rerendering or reselecting the primary");
@@ -558,6 +559,7 @@ public static partial class StartupHook
                     "closing the external Viewer retires the second surface's callback and storage allowance");
                 Record("external-close", restored);
                 CheckDisplayReport("main-after", restored.Attachment, mainHandle);
+                await TestComparisonWindows();
                 toggle.IsChecked = false;
                 Check(Field(viewer, "attachment") is null, "the master switch detaches the live Viewer for the report fallback");
                 var fallback = DisplayReport();
@@ -573,6 +575,73 @@ public static partial class StartupHook
                 quality.SelectedItem = previous;
                 File.WriteAllText(Path.Combine(folder, "viewer-external-window.json"), JsonSerializer.Serialize(readings,
                     new JsonSerializerOptions { WriteIndented = true }));
+            }
+
+            async Task TestComparisonWindows()
+            {
+                var variant = candidates[1];
+                selection.Select(variant, candidates[..2]);
+                open.Invoke(manager, new[] { window, Field(panel, "document") });
+                var external = (Window)Field(manager, "m_viewerWindow")!;
+                var companion = candidates[0];
+                var started = Stopwatch.GetTimestamp();
+                var mainViews = 0;
+                var externalViews = 0;
+                object? mainSurface = null;
+                object? externalSurface = null;
+                BitmapSource? shared = null;
+                var painted = false;
+                do
+                {
+                    var mainNodes = NativeViewerNodes(Grid(), selection).ToArray();
+                    var externalNodes = NativeViewerNodes(external, selection).ToArray();
+                    mainViews = mainNodes.Length;
+                    externalViews = externalNodes.Length;
+                    if (ComparisonBitmap(companion) is { } bitmap)
+                    {
+                        mainSurface = ComparisonSurfaces().Values.Cast<object>().SingleOrDefault(surface =>
+                            ReferenceEquals(Prop(surface, "Grid"), Grid()) && Equals(Prop(surface, "VariantId"), companion));
+                        externalSurface = ComparisonSurfaces().Values.Cast<object>().SingleOrDefault(surface =>
+                            Prop(surface, "Grid") is FrameworkElement grid && ReferenceEquals(Window.GetWindow(grid), external)
+                            && Equals(Prop(surface, "VariantId"), companion));
+                        var mainPaint = mainNodes.Where(item => item.Id == companion).Select(item => item.Painter).ToArray();
+                        var externalPaint = externalNodes.Where(item => item.Id == companion).Select(item => item.Painter).ToArray();
+                        var externalPrimary = externalNodes.Where(item => item.Id == variant).Select(item => item.Painter).ToArray();
+                        if (mainSurface is not null && mainViews == 2 && mainPaint is [var mainPainter]
+                            && ReferenceEquals(Prop(mainSurface, "Painter"), mainPainter) && ImageLayers(mainPainter).Contains(bitmap)
+                            && externalPrimary is [var primaryPainter] && Field(spatial, "viewerFrame") is BitmapSource primaryFrame
+                            && !ReferenceEquals(bitmap, primaryFrame) && ImageLayers(primaryPainter).Contains(primaryFrame)
+                            && !ImageLayers(primaryPainter).Contains(bitmap))
+                        {
+                            painted = externalViews switch
+                            {
+                                1 => externalSurface is null && externalPaint.Length == 0,
+                                2 => externalSurface is not null && externalPaint is [var externalPainter]
+                                    && ReferenceEquals(Prop(externalSurface, "Painter"), externalPainter)
+                                    && ImageLayers(externalPainter).Contains(bitmap)
+                                    && Prop(externalSurface, "ComparisonSurfaceLease") is IDisposable,
+                                _ => false,
+                            };
+                            if (painted)
+                            {
+                                shared = bitmap;
+                                break;
+                            }
+                        }
+                    }
+                    await Task.Delay(50);
+                } while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(12));
+
+                Check(painted && mainSurface is not null && Prop(mainSurface, "ComparisonSurfaceLease") is IDisposable,
+                    $"each native grid paints only its visible photos with a lease for each companion surface (main {mainViews}, external {externalViews})");
+                var retiredLayer = externalSurface is not null ? Prop(externalSurface, "Layer")! : null;
+                Call(manager, "CloseViewer");
+                await WaitBound(Grid(), variant, _ => NativeViewerNodes(Grid(), selection)
+                    .Any(item => item.Id == companion && ImageLayers(item.Painter).Contains(shared!)));
+                Check((retiredLayer is null || Field(retiredLayer, "draw") is null)
+                    && ReferenceEquals(ComparisonBitmap(companion), shared) && ComparisonSurfaces().Values.Cast<object>()
+                        .All(surface => ReferenceEquals(Prop(surface, "Grid"), Grid())),
+                    "closing the separate Viewer leaves the main companion painted from its cached frame");
             }
 
             void Record(string transition, (object Attachment, BitmapSource Frame) paint)
