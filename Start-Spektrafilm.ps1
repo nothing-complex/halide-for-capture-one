@@ -103,10 +103,35 @@ function Confirm-RequiredFile([string] $path) {
     }
 }
 
-function Confirm-CatalogIsIdle([string] $path) {
+function Confirm-CaptureOneIsClosed {
     if (Get-Process -Name CaptureOne -ErrorAction SilentlyContinue) {
-        throw "Close every Capture One window before starting $appName."
+        throw 'Capture One is already running. Use its open window, or close Capture One and reopen it from the Spektrafilm shortcut.'
     }
+}
+
+function Enter-SpektrafilmLaunch([string] $Name = 'Local\FilmToolsForCaptureOne.Launch') {
+    $lease = [Threading.Mutex]::new($false, $Name)
+    $owned = $false
+    try {
+        try { $owned = $lease.WaitOne(0) }
+        catch [Threading.AbandonedMutexException] { $owned = $true }
+        if (!$owned) { throw 'Spektrafilm is already preparing a Capture One launch. Wait for that launch to finish.' }
+        Confirm-CaptureOneIsClosed
+        return $lease
+    } catch {
+        if ($owned) { $lease.ReleaseMutex() }
+        $lease.Dispose()
+        throw
+    }
+}
+
+function Exit-SpektrafilmLaunch([Threading.Mutex] $Lease) {
+    try { $Lease.ReleaseMutex() }
+    finally { $Lease.Dispose() }
+}
+
+function Confirm-CatalogIsIdle([string] $path) {
+    Confirm-CaptureOneIsClosed
     foreach ($suffix in @('-wal', '-shm', '-journal')) {
         if (Test-Path -LiteralPath "$path$suffix") {
             throw "Capture One left catalog transaction files. Open the catalog in Capture One normally, close it, then launch $appName again."
@@ -669,8 +694,10 @@ if ($NetworkCatalogOperation) {
     return
 }
 
+$launchLease = $null
 try {
     if (![Environment]::Is64BitOperatingSystem) { throw "$appName requires 64-bit Windows." }
+    if (!$CheckOnly) { Confirm-CaptureOneIsClosed }
     . (Join-Path $PSScriptRoot 'ReleaseManifest.ps1')
     $hostProfiles = @(Get-CaptureOneHostProfiles $PSScriptRoot)
     if ((Test-Path -LiteralPath (Join-Path $PSScriptRoot 'runtime-manifest.required')) -and
@@ -721,9 +748,11 @@ try {
         return
     }
 
-    if (Get-Process -Name CaptureOne -ErrorAction SilentlyContinue) { throw "Close every Capture One window before starting $appName." }
     if (!$CatalogPath) { $CatalogPath = Select-ExistingFile 'Choose an existing Capture One catalog database' 'Capture One catalog database|*.cocatalogdb' }
     if (!$CatalogPath) { return }
+    # Keep catalog recovery, backup and process creation under the same
+    # Windows session lease. Readiness waits belong to the started process.
+    $launchLease = Enter-SpektrafilmLaunch
     if ($UserDataDirectory) { $userData = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UserDataDirectory) }
     $restoreScript = Join-Path $PSScriptRoot 'Restore-SpektrafilmCatalog.ps1'
     $recoveryOptions = @{SkipRecovery=$SkipCatalogLookRecovery; AcceptUpdated=$RecoverUpdatedCatalogLooks; AskAboutUpdated=$Shortcut}
@@ -760,8 +789,11 @@ try {
         . $upgradeScript.FullName
         $upgrade = Get-LaunchUpgradeCandidate $PSScriptRoot
     } catch { Write-Warning "Could not read the pending upgrade. Previous installations are retained. $($_.Exception.Message)" }
+    Confirm-CaptureOneIsClosed
     $process = [Diagnostics.Process]::Start($start)
     try {
+        Exit-SpektrafilmLaunch $launchLease
+        $launchLease = $null
         Write-Output "Started Capture One ($($process.Id)). Catalog backup: $($plan.Backups[0])"
         foreach ($extraBackup in @($plan.Backups | Select-Object -Skip 1)) { Write-Output "Additional catalog backup: $extraBackup" }
         Write-Output "Launch status file: $launchStatus"
@@ -780,6 +812,10 @@ try {
         }
     } finally { $process.Dispose() }
 } catch {
+    if ($launchLease) {
+        Exit-SpektrafilmLaunch $launchLease
+        $launchLease = $null
+    }
     $message = $_.Exception.Message
     [Console]::Error.WriteLine("${appName}: $message")
     if ($Shortcut) {

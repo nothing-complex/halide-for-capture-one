@@ -2738,7 +2738,8 @@
         "Run the exact extracted audit.35 launcher in Windows PowerShell 5.1 against a unique nonexistent loopback UNC share with an explicit installed host path. It returns the missing-catalog error in 699 ms, with no Capture One process or user-data directory created.",
         "Bound the launcher's initial UNC and mapped-drive catalog resolution and first read in a dedicated read-only child process. Recognize remembered disconnected mappings and use the existing local and remote backup flow after a successful check. Pass 138 joint and probe checks in each supported PowerShell shell. A simulated 20-second lookup stops at its three-second test deadline and retries against the exact unchanged Unicode path. The full Windows PowerShell 5.1 launcher reports the nonexistent loopback share in 911 ms without starting Capture One or creating its backup root.",
         "Bound mandatory network backup to two minutes and post-probe duplicate-file and final idle checks to eight seconds in a dedicated worker. A missing catalog or a transaction sidecar at the final check stops launch. Both Windows PowerShell 5.1 and PowerShell 7 pass 180 assertions. The stalled-copy fixture reaches the stage, stops the launch plan after roughly 3.3 seconds at its test deadline, preserves the previous verified triplet and retries with the source unchanged.",
-        "Use the active Viewer grid's native collection and visibility events to wake the existing presentation check immediately. Coalesce a synchronous burst into one dispatcher notification and retain the fallback cadence for other native state. The 65-check licensed 16.4.6 fixture verifies event ownership, cached frame reuse and retirement of previous handlers."
+        "Use the active Viewer grid's native collection and visibility events to wake the existing presentation check immediately. Coalesce a synchronous burst into one dispatcher notification and retain the fallback cadence for other native state. The 65-check licensed 16.4.6 fixture verifies event ownership, cached frame reuse and retirement of previous handlers.",
+        "Check for an open Capture One process before catalog, manifest or backup work in normal launches. Serialize simultaneous launch preparation in one Windows session with a named mutex through process creation. Both supported PowerShell versions pass 14 launch assertions, including contention and recovery after the owner exits. A real 16.4.6 process owns the disposable catalog while the Windows PowerShell 5.1 launcher rejects a duplicate in 651 ms. The existing process remains open, its PID set is unchanged, no backup root is created, the donor hash verifies and no photos are exported."
       ],
       "evidence_paths": [
         "NativePanel/HostDocumentAccess.cs",
@@ -2765,10 +2766,12 @@
         "../network-backup-1129-pwsh/backup.log",
         "../network-backup-1129-winps/backup-8f95713f09b447b98d412d14ae01ba7e/network-catalog-backup.json",
         "../network-backup-1129-pwsh/backup-31177b25e02049998f574293314bb32f/network-catalog-backup.json",
+        "tests/installer/Test-LaunchStatus.ps1",
+        ".test-results/host-launcher-busy-guard-20261129/ordinary-launch.json",
         ".test-results/host-viewer-layout-events-20261129/host-smoke.log"
       ],
       "remaining_work": [
-        "Measure launcher behavior against an actual SMB transfer when a share drops after lookup, including reconnect from a remembered mapping. Measure native behavior when Capture One already owns the catalog. Saved-look restore retains its approval and existing resume flow, so its own network I/O still needs coverage."
+        "Measure launcher behavior against an actual SMB transfer when a share drops after lookup, including reconnect from a remembered mapping. The busy-host guard is verified on local storage. A share loss after Capture One opens the catalog and saved-look restore network I/O still need live SMB coverage."
       ],
       "original_acceptance_tests": [
         "measure idle UI thread cost/IO and zero-change work",

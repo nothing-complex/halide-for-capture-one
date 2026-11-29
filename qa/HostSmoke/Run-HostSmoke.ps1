@@ -49,6 +49,7 @@ param(
     [switch] $SkipRestart,
     [switch] $CheckOrdinaryLaunch,
     [switch] $OrdinaryLaunchOnly,
+    [switch] $NativeLauncherBusyGuard,
     [ValidateSet('Normal','Minimized')][string] $LaunchWindowStyle='Normal',
     [switch] $ShowTool,
     [switch] $ColorMatrix,
@@ -148,8 +149,9 @@ if ($NativeViewerTools) {
         throw 'The native Viewer tools fixture requires an isolated catalog and a verified preferences backup.'
     }
 }
+if ($NativeLauncherBusyGuard) { $OrdinaryLaunchOnly=$true }
 if ($OrdinaryLaunchOnly) {
-    $allowed=@('OrdinaryLaunchOnly','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    $allowed=@('OrdinaryLaunchOnly','NativeLauncherBusyGuard','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
         throw 'An ordinary-only launch needs a disposable catalog and verified preferences backup, without other fixture modes.'
     }
@@ -493,11 +495,13 @@ if($parseErrors.Count){throw 'Launcher syntax failed.'}
 $launcherHelpers = @('Read-SpektrafilmLaunchStatus','Wait-SpektrafilmPanel')
 if ($DiscoverSavedLooks -or $NativeVariantLineage -or $ApprovedConcurrentCatalogs) {
     . (Join-Path $root 'CatalogIntegrity.ps1')
-    $launcherHelpers += @('Confirm-CatalogIsIdle','Test-CatalogLookState','New-LookBackup','Save-CatalogBackup',
+    $networkCatalogLauncher = Join-Path $root 'Start-Spektrafilm.ps1'
+    $launcherHelpers += @('Confirm-CaptureOneIsClosed','Confirm-CatalogIsIdle','Test-CatalogLookState','New-LookBackup','Save-CatalogBackup',
+        'Test-NetworkCatalogPath','Invoke-NetworkCatalogWorker','Invoke-NetworkCatalogOperation','Save-LaunchCatalogBackup','Confirm-LaunchCatalogIsIdle',
         'Read-LookRecoveryManifest','Find-CatalogLookBackup','Test-CurrentBackupLookState','Restore-DiscoveredCatalogLooks','Prepare-SpektrafilmCatalog')
 }
 if ($ApprovedConcurrentCatalogs) {
-    $launcherHelpers += @('Get-CatalogPath','Test-NetworkCatalogPath','Invoke-NetworkCatalogPathProbe',
+    $launcherHelpers += @('Get-CatalogPath','Invoke-NetworkCatalogPathProbe',
         'Resolve-LaunchCatalogPath','New-CatalogLaunchPlan')
 }
 foreach($name in $launcherHelpers){
@@ -1201,7 +1205,7 @@ try {
         $process=Start-Process -FilePath $CaptureOnePath -WorkingDirectory $captureOneDirectory -ArgumentList ('"'+$catalog+'"') -WindowStyle $LaunchWindowStyle -PassThru
         $ordinary=[ordered]@{status='failed'; pid=$process.Id; hostVersion=$hostVersion; startupHook=$false;
             windowStyle=$LaunchWindowStyle; startedUtc=$phaseStarted.ToString('o'); finishedUtc=$null; sawCatalogWindow=$false;
-            exitCode=$null; failure=$null; sourceCatalogUnchanged=$false}
+            exitCode=$null; failure=$null; sourceCatalogUnchanged=$false; duplicateLaunch=$null; fixtureTerminated=$false}
         try {
             $deadline=[DateTime]::UtcNow.AddSeconds(90)
             do {
@@ -1217,7 +1221,43 @@ try {
             if($failure -notlike '*did not report the Spektrafilm startup hook*' -or (Test-Path -LiteralPath $status)){
                 throw "Ordinary launch unexpectedly reported startup state: $failure"
             }
-            if (!$process.CloseMainWindow() -or !$process.WaitForExit(20000) -or $process.ExitCode -ne 0) {
+            if ($NativeLauncherBusyGuard) {
+                $launcher = Join-Path $root 'Start-Spektrafilm.ps1'
+                $busyData = Join-Path $folder 'busy-launch-data'
+                $check = [Diagnostics.ProcessStartInfo]::new()
+                $check.FileName = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+                $check.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $launcher +
+                    '" -CaptureOnePath "' + $CaptureOnePath + '" -CatalogPath "' + $catalog + '" -UserDataDirectory "' + $busyData + '"'
+                $check.UseShellExecute = $false
+                $check.CreateNoWindow = $true
+                $check.RedirectStandardOutput = $true
+                $check.RedirectStandardError = $true
+                $before = @(Get-Process -Name CaptureOne | Select-Object -ExpandProperty Id)
+                $elapsed = [Diagnostics.Stopwatch]::StartNew()
+                $secondLaunch = [Diagnostics.Process]::Start($check)
+                try {
+                    $stdout = $secondLaunch.StandardOutput.ReadToEndAsync()
+                    $stderr = $secondLaunch.StandardError.ReadToEndAsync()
+                    if (!$secondLaunch.WaitForExit(10000)) {
+                        $secondLaunch.Kill()
+                        throw 'The launcher did not reject the open catalog promptly.'
+                    }
+                    $process.Refresh()
+                    $after = @(Get-Process -Name CaptureOne -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+                    $ordinary.duplicateLaunch = [ordered]@{
+                        exitCode=$secondLaunch.ExitCode; milliseconds=[math]::Round($elapsed.Elapsed.TotalMilliseconds)
+                        message=$stderr.GetAwaiter().GetResult().Trim(); output=$stdout.GetAwaiter().GetResult().Trim()
+                        originalStillOpen=!$process.HasExited; sameProcessSet=!([bool](Compare-Object $before $after))
+                        dataCreated=Test-Path -LiteralPath $busyData
+                    }
+                    $result = $ordinary.duplicateLaunch
+                    if ($result.exitCode -ne 1 -or $result.message -notlike '*Capture One is already running*' -or
+                        !$result.originalStillOpen -or !$result.sameProcessSet -or $result.dataCreated) {
+                        throw 'The second launcher did not preserve the running Capture One session.'
+                    }
+                    Write-Output 'PASS launcher leaves the open Capture One catalog, process set and backup data intact.'
+                } finally { $secondLaunch.Dispose() }
+            } elseif (!$process.CloseMainWindow() -or !$process.WaitForExit(20000) -or $process.ExitCode -ne 0) {
                 throw 'Ordinary Capture One did not finish a clean close of the disposable catalog.'
             }
             $message="PASS ordinary Capture One opened $title without a Spektrafilm startup report."
@@ -1228,8 +1268,12 @@ try {
             $ordinary.failure=$_.Exception.Message
             throw
         } finally {
-            if ($process.HasExited) { $ordinary.exitCode=$process.ExitCode }
-            else { Stop-Process -Id $process.Id; $process.WaitForExit() }
+            if (!$process.HasExited) {
+                Stop-Process -Id $process.Id
+                $process.WaitForExit()
+                $ordinary.fixtureTerminated=$true
+            }
+            $ordinary.exitCode=$process.ExitCode
             $process.Dispose()
             $ordinary.finishedUtc=[DateTime]::UtcNow.ToString('o')
             $ordinary.sourceCatalogUnchanged=(Get-FileHash -LiteralPath $source).Hash -eq $sourceHash

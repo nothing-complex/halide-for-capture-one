@@ -63,6 +63,8 @@ The preset dialogs open in `%LOCALAPPDATA%\FilmToolsForCaptureOne\Presets` by de
 
 Each Spektrafilm launch writes a status file under `%LOCALAPPDATA%/FilmToolsForCaptureOne/Launch status`. It records whether the panel is ready, whether native Export connected, and whether the Viewer is disabled, waiting, rendering, showing an image or reporting a processing error. For diagnosis from PowerShell, run `Start-Spektrafilm.ps1 -CatalogPath <database> -WaitForPanel`. A slow startup remains open if the readiness wait expires.
 
+If the shortcut reports that Capture One is already running, use the open window or close Capture One and reopen it through the shortcut. If Spektrafilm is still preparing a launch, give it time to finish the catalog backup.
+
 The PowerShell and portable launchers keep the workspace’s selected tab. Add `-ShowTool` to open the Spektrafilm tab immediately. The desktop shortcut opens that tab for you.
 
 Move the Spektrafilm tab using Capture One’s tab controls. Spektrafilm remembers its position in the active workspace and restores it the next time you open that workspace through the launcher.
