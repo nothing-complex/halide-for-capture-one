@@ -22,6 +22,8 @@ public static partial class StartupHook
         var second = selector.Variants[2];
         var other = selector.Variants[3];
         var progress = (TextBlock)Field(panel, "batchStatus")!;
+        var historyLoad = panel.GetType().GetField("batchStatusLoad", Flags)!;
+        Task PreviousStatus() => (Task?)historyLoad.GetValue(panel) ?? Task.CompletedTask;
         var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
         var exposure = Field(panel, "exposure")!;
         void SetExposure(double value) => exposure.GetType().GetProperty("Value", Flags)!.SetValue(exposure, value);
@@ -32,6 +34,7 @@ public static partial class StartupHook
             new System.Collections.Generic.KeyValuePair<string, JsonNode?>(id.ToString(), Saved(id)))).ToJsonString());
         if (phase == "restart")
         {
+            await PreviousStatus().WaitAsync(TimeSpan.FromSeconds(10));
             var expected = JsonNode.Parse(File.ReadAllText(expectedPath))!.AsObject();
             foreach (var variant in selector.Variants)
                 Check(JsonNode.DeepEquals(expected[variant.ToString()], Saved(variant)), "restart retains the exact saved batch outcome for " + selector.Format(variant));
@@ -64,12 +67,12 @@ public static partial class StartupHook
         Check(await Apply(count => count == 0) == 0 && JsonNode.DeepEquals(firstBaseline, Saved(first))
             && JsonNode.DeepEquals(secondBaseline, Saved(second)), "declining confirmation keeps every selected look");
         var confirmedCount = 0;
-        var applied = await Apply(count =>
+        var applied = await ApplyWithSlowHistory(() => Apply(count =>
         {
             confirmedCount = count;
             selector.Select(other, other);
             return true;
-        });
+        }));
         Check(confirmedCount == 2 && applied == 2 && Equals(Prop(panel, "DisplayedVariant"), other),
             "selection churn after capture cannot add or retarget a batch variant");
         var firstApplied = Saved(first)!;
@@ -125,5 +128,49 @@ public static partial class StartupHook
         Check(exactlyOne == 1, "stopping a batch leaves later destinations untouched");
         SaveExpected();
         File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native batch assertions");
+
+        async Task<int> ApplyWithSlowHistory(Func<Task<int>> start)
+        {
+            await PreviousStatus().WaitAsync(TimeSpan.FromSeconds(10));
+            var journal = Prop(store, "BatchHistory")!;
+            using (var interrupted = (IDisposable)Call(journal, "Start", 2)!)
+                Call(interrupted, "Prepare", first, null, new string('A', 64));
+
+            var hashField = journal.GetType().GetFields(Flags).Single(field => field.FieldType == typeof(Func<Guid, string>));
+            var previous = (Func<Guid, string?>)hashField.GetValue(journal)!;
+            using var release = new ManualResetEventSlim();
+            var atRead = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var uiThread = Environment.CurrentManagedThreadId;
+            hashField.SetValue(journal, (Func<Guid, string?>)(id =>
+            {
+                atRead.TrySetResult(Environment.CurrentManagedThreadId);
+                if (!release.Wait(TimeSpan.FromSeconds(8)))
+                    throw new IOException("The disposable look batch reader was not released.");
+                return previous(id);
+            }));
+            try
+            {
+                historyLoad.SetValue(panel, null);
+                Call(panel, "InitializeControls");
+                var reader = await atRead.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Check(reader != uiThread && Environment.CurrentManagedThreadId == uiThread && !PreviousStatus().IsCompleted,
+                    "the native UI stays available while a prior interrupted batch read holds the worker");
+                var writing = start();
+                Check(!writing.IsCompleted && progress.Text.Contains("Checking the previous", StringComparison.Ordinal),
+                    "an approved new batch waits asynchronously for the prior journal lease");
+                release.Set();
+                var count = await writing.WaitAsync(TimeSpan.FromSeconds(20));
+                Check(progress.Text.Contains("Applied copied settings to 2 of 2", StringComparison.Ordinal)
+                    && !progress.Text.Contains("was interrupted", StringComparison.Ordinal),
+                    "the completed command keeps its own status after the older read finishes");
+                return count;
+            }
+            finally
+            {
+                release.Set();
+                hashField.SetValue(journal, previous);
+                await PreviousStatus().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+        }
     }
 }

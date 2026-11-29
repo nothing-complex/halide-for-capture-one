@@ -508,7 +508,8 @@ internal static class SpektraFilmTool
         private readonly TextBlock exportRouteStatus = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         private readonly Button cancelBatch = new() { Content = "Stop applying copied settings", Visibility = Visibility.Collapsed };
         private CancellationTokenSource? batchWork;
-        private bool batchStatusLoaded;
+        private Task? batchStatusLoad;
+        private bool batchStatusSuperseded;
         private CancellationTokenSource? lutWork;
         private bool lutExporting;
         private readonly IUndoManager? nativeUndo;
@@ -660,16 +661,16 @@ internal static class SpektraFilmTool
         {
             if (disposed) return;
             LoadStocks();
-            LoadBatchStatus();
+            _ = batchStatusLoad ??= LoadBatchStatusAsync();
         }
 
-        private void LoadBatchStatus()
+        private async Task LoadBatchStatusAsync()
         {
-            if (batchStatusLoaded || batchWork is not null) return;
-            batchStatusLoaded = true;
+            var stop = lifetime.Token;
             try
             {
-                if (looks.BatchHistory.ReadLatest() is not { Result: not BatchResult.Completed } previous)
+                var latest = await Task.Run(looks.BatchHistory.ReadLatest, stop);
+                if (disposed || batchStatusSuperseded || latest is not { Result: not BatchResult.Completed } previous)
                     return;
                 var result = previous.Result switch
                 {
@@ -682,10 +683,12 @@ internal static class SpektraFilmTool
                     batchStatus.Text += " One look changed or could not be checked. Review it before applying again.";
                 batchStatus.Visibility = Visibility.Visible;
             }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
                 or JsonException or System.Text.DecoderFallbackException)
             {
                 StartupHook.Log("Could not read Spektrafilm batch history: " + error.GetBaseException().Message);
+                if (disposed || batchStatusSuperseded) return;
                 batchStatus.Text = "Spektrafilm could not read the previous batch outcome.";
                 batchStatus.Visibility = Visibility.Visible;
             }
@@ -1049,7 +1052,14 @@ internal static class SpektraFilmTool
                 confirmed = confirm(variants.Length);
                 if (!confirmed) return 0;
                 work.Token.ThrowIfCancellationRequested();
+                batchStatusSuperseded = true;
                 batchStatus.Visibility = cancelBatch.Visibility = Visibility.Visible;
+                if (batchStatusLoad is { IsCompleted: false } previous)
+                {
+                    batchStatus.Text = "Checking the previous Spektrafilm batch…";
+                    await previous.WaitAsync(work.Token);
+                }
+                work.Token.ThrowIfCancellationRequested();
                 journal = looks.BatchHistory.Start(variants.Length);
                 foreach (var (variant, image) in variants)
                 {
