@@ -1334,7 +1334,7 @@
       "id": "HS-11",
       "title": "No single validated parameter schema drives controls and state",
       "priority": "P2",
-      "status": "partial",
+      "status": "implemented",
       "implemented": [
         "Saved look/preset dictionaries, types, ranges, unknown fields and UI enum options are validated before application; parameter header is fingerprinted.",
         "The panel reads a bounded compiled parameter manifest and validates available options against its runtime. The licensed-host fixture checked the actual arguments from the full Print and Scan slider boundary presets.",
@@ -1355,7 +1355,8 @@
         "Drive the reconstruction menu and archived look validation from the exact stock and method pair, using both compiled Hanatos flags. Check an intentionally changed stock, a missing calibration, and the archived-look refusal on the real 16.4.6 tool. The real compiled descriptor covers all 20 public stock selections, retains the Hanatos 2025 default and validates all 112 numeric controls. The spectral checks passed. The broader run stopped after 364 assertions at the previously shelved detach receipt check.",
         "Use numeric stage thresholds in the shared optical definitions for enlarger offset, halation and scatter details, highlight boost, camera and print diffusion, scanner glare and sharpening, and the DIR diffusion tail. Evaluate the backend's float boundaries and update only dependent controls when a stage driver moves. Preserve every staged value in saved looks and use the same predicates for frozen exports. Pass 1,093 state checks, 105 licensed optical availability checks, 112 compiled numeric controls and 106 licensed native multi-recipe export checks. Both native commands deliver 16-bit film output with the selected profiles. The donor and nine recipe files verify.",
         "Share the preflash and DIR stage rules between native availability and the worker. At zero, preflash colour and DIR inhibition, diffusion and RGB overrides stay saved while the UI explains how to reactivate them. Reopened sparse version-one looks still default to active DIR. Pass 1,110 state and recovery assertions, 115 licensed optical availability assertions, 106 native multi-recipe export assertions and the compiled checks for 112 numeric controls and 20 public film stocks.",
-        "Use the selected spectral method as a prerequisite for the input spectral gamut compression toggle. The shared rule disables and omits it for Mallett, preserves the staged value and leaves the other color adaptation controls available. Both Hanatos methods restore the saved option. Pass 119 licensed optical availability checks, 1147 state assertions and all 112 compiled numeric control checks across 20 public films."
+        "Use the selected spectral method as a prerequisite for the input spectral gamut compression toggle. The shared rule disables and omits it for Mallett, preserves the staged value and leaves the other color adaptation controls available. Both Hanatos methods restore the saved option. Pass 119 licensed optical availability checks, 1147 state assertions and all 112 compiled numeric control checks across 20 public films.",
+        "The public Windows job built the real renderer and passed its numeric and choice contract on the CI-only branch based on v0.2.0. The hosted and current local descriptors have identical parameter and scientific entries. Their header hashes differ because the current source has two internal Viewer fields. The current managed verifier independently accepts both descriptions for all 112 numeric controls and 20 public stocks."
       ],
       "evidence_paths": [
         "NativePanel/LookStateValidation.cs",
@@ -1404,11 +1405,11 @@
         ".test-results/host-film-stage-export-20261128/native-multi-recipe.json",
         ".test-results/host-spectral-input-compression-20261129/host-smoke.log",
         ".test-results/spectral-input-compression-20261129/compiled.log",
-        ".test-results/spectral-input-compression-20261129/state.log"
+        ".test-results/spectral-input-compression-20261129/state.log",
+        "https://github.com/nothing-complex/spektrafilm-for-capture-one/actions/runs/46204110979/job/141162717992",
+        ".test-results/public-ci-46204110979/compiled-renderer-parameters/parameter-capabilities.json"
       ],
-      "remaining_work": [
-        "Observe the configured public compiled-renderer check on GitHub Actions. Extend the archived-look fixtures when another historical schema transition is introduced. The local Windows source build and native optical and film-development availability are verified."
-      ],
+      "remaining_work": [],
       "original_acceptance_tests": [
         "enumerate all upstream exposed controls and exact wire mappings",
         "fuzz bounded JSON",
@@ -2303,7 +2304,7 @@
         ".test-results/grain-synthesis-shortcuts-20261129/vulkan-smoke.log"
       ],
       "remaining_work": [
-        "Verify additional optional backend conditions beyond the tested print, optical, film-development input spectral compression and Grain Synthesis prerequisites. Preserve the verified v1 interpretation when adding subsequent appearance versions.",
+        "Verify additional optional backend conditions beyond the tested print, optical, film-development, input spectral compression and Grain Synthesis prerequisites. Preserve the verified v1 interpretation when adding subsequent appearance versions.",
         "Check host colour generation against native reference probes on each supported host; a worker accepting an encoding does not prove the exact native RAW transform."
       ],
       "original_acceptance_tests": [
@@ -4205,7 +4206,8 @@
         "Add a read-only public Windows Server 2022 compiled-controls job with pinned actions, SDK and loader checksums. Validate workflow YAML, embedded PowerShell and a fresh local renderer build without an available Vulkan device. The hosted job publishes only the compiled descriptor.",
         "Keep GPU and licensed-host results in the Windows receipt after an early failure. An explicitly requested GPU test fails if the renderer or Python is missing and marks that tier as not run with its reason. The local workflow exposes coverage in the job summary and requires a receipt attachment. Windows PowerShell 5.1 and PowerShell 7 each pass 12 runner assertions, and the release gate passes 31 manifest assertions. The public-equivalent local runner reports nine passing suites and both not-run tiers. The exact public release PR succeeded on both Windows images, while the PR 2 fork still has zero Windows workflow runs as of November 28.",
         "Verify the copied runtime in the private package stage and pass its exact renderer path to the GPU tier. Recheck the stage, build receipt and source after the contracts. A disposable run of the real packager with a simulated contract runner matches the exact archived renderer even when the shared build changes. It refuses an initial mismatch, a changed private renderer or a changed receipt and preserves the previous archive and checksum. Explicit failure status now overrides a zero exit code. Both Windows shells pass 32 manifest checks.",
-        "Recheck the public GitHub state. Contributor PR 2 remains mergeable against experimental/unchecked-capture-one at 2576830 and has no Actions runs. The base has no contracts.yml, while main contains only the previous Windows matrix. The compiled-controls job still lives on the local audit branch. The published release PR's Windows Server 2022 and 2025 jobs both succeeded."
+        "Recheck the public GitHub state. Contributor PR 2 remains mergeable against experimental/unchecked-capture-one at 2576830 and has no Actions runs. The base has no contracts.yml, while main contains only the previous Windows matrix. The compiled-controls job still lives on the local audit branch. The published release PR's Windows Server 2022 and 2025 jobs both succeeded.",
+        "Publish and observe a three-file CI-only branch against v0.2.0. The push runs both Windows Server runners and the compiled-controls job successfully. Each Windows receipt reports nine passing host-independent suites and explicitly records physical Vulkan and licensed Capture One as not-run. The fork PR event remains unverified."
       ],
       "evidence_paths": [
         ".github/workflows/contracts.yml",
@@ -4234,7 +4236,11 @@
         "https://github.com/nothing-complex/spektrafilm-for-capture-one/blob/main/.github/workflows/contracts.yml",
         ".test-results/rp/prove.ps1",
         ".test-results/rp/proof.json",
-        ".test-results/rpg-manifests"
+        ".test-results/rpg-manifests",
+        "https://github.com/nothing-complex/spektrafilm-for-capture-one/actions/runs/46204110979",
+        ".test-results/public-ci-46204110979/run.json",
+        ".test-results/public-ci-46204110979/summary.json",
+        ".test-results/public-ci-46204110979/windows-contracts-windows-2025/summary.json"
       ],
       "remaining_work": [
         "Observe the read-only Windows contract workflow and new compiled-controls job on a fork PR targeting a branch which contains the audited workflow. Keep licensed 16.4 and 16.7 compatibility evidence separate."
@@ -4591,8 +4597,8 @@
   ],
   "counts": {
     "total": 70,
-    "implemented": 43,
-    "partial": 27,
+    "implemented": 44,
+    "partial": 26,
     "pending": 0
   },
   "last_reconciled": "2026-11-28",

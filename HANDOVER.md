@@ -1,6 +1,6 @@
 # Spektrafilm for Capture One development handover
 
-Updated 2026-11-28. PR 1 was merged into `main` and the Windows `v0.2.0` package was published on November 21. The regular local installation still identifies the earlier `ffc4819` audit runtime. The 70-item integration audit tracks 43 bounded primary fixes implemented and 27 partial items, including feasibility investigations and enhancements.
+Updated 2026-11-29. PR 1 was merged into `main` and the Windows `v0.2.0` package was published on November 21. The regular local installation still identifies the earlier `ffc4819` audit runtime. The 70-item integration audit tracks 44 bounded primary fixes implemented and 26 partial items, including feasibility investigations and enhancements.
 
 ## Resume here
 
@@ -1941,6 +1941,11 @@ Two physical Vulkan runs on the same adapter passed across the packed Viewer and
 
 - Read camera metadata from the approved Capture One recipe together with permitted keywords. Build fresh XMP with capture date, camera make and model, lens, exposure time, aperture, focal length, exposure compensation and ISO. GPS and device serial numbers stay excluded. The existing delivery fingerprint includes the exact snapshot. An older pending export whose Camera Data snapshot differs may need fresh approval after upgrade. [Adobe EXIF fields in XMP](https://developer.adobe.com/xmp/docs/xmp-namespaces/exif/)
 - Both licensed 16.4.6 native Export commands preserve all eight camera fields from the Ricoh DNG native XMP in the TIFF, and suppress them for the PNG recipe when Camera Data is off. The 56-check run verifies applied film, 16-bit delivery, exact ICC, names, counter, original and all nine recipes. Six reduced images total 22,419,820 bytes. Pass 12,748 Viewer and Export checks, with the unrelated symlink case skipped for lack of privilege. Evidence is in `.test-results/host-export-camera-metadata-20261129/native-multi-recipe-smoke.json` and `.test-results/export-camera-metadata-20261129/viewer-contracts.log`.
+
+### November 29 hosted Windows contracts
+
+- Published CI-only commit `0dae204` on `audit/windows-ci-2026-11-29`, based on public v0.2.0. Only the workflow and its two entry scripts differ from that release. Both Windows Server jobs passed nine host-independent suites and marked the physical Vulkan and licensed host tiers as not run. The compiled-controls job built the real Windows renderer and checked 112 numeric controls. The uploaded descriptor matches the current local parameter and scientific entries. The fingerprint differs for the two added internal Viewer fields. The current managed verifier passes both descriptors and checks 20 public film stocks. HS-11 is now implemented. The local and installed runtime states are tracked separately. [Hosted Windows run](https://github.com/nothing-complex/spektrafilm-for-capture-one/actions/runs/46204110979)
+- RQ-05 still needs a run triggered by an actual fork PR against a base containing this workflow. The hosted run used the branch push event. Contributor PR 2 still targets the separate experimental branch. Local evidence is under `.test-results/public-ci-46204110979`. [Contributor PR](https://github.com/nothing-complex/spektrafilm-for-capture-one/pull/2)
 
 ## Status maintenance
 
