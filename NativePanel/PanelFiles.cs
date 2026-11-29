@@ -22,6 +22,9 @@ internal static class PanelFiles
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         MaxDepth = 32,
     };
+#if SPEKTRA_STORAGE_CRASH_FIXTURE
+    internal static Action<string, string>? AfterReleasedStageClosed { get; set; }
+#endif
 
     internal static T ReadPreset<T>(string path) => ReadPreset<T>(path, out _);
 
@@ -99,6 +102,9 @@ internal static class PanelFiles
                 }
             }
             if (!deletePending) beforeCommit?.Invoke();
+#if SPEKTRA_STORAGE_CRASH_FIXTURE
+            if (deletePending) AfterReleasedStageClosed?.Invoke(temp, destination);
+#endif
             File.Move(temp, destination, overwrite);
         }
         catch (Exception error)

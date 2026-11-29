@@ -6,6 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);SPEKTRA_STORAGE_CRASH_FIXTURE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../NativePanel/RenderFrameLimits.cs" Link="RenderFrameLimits.cs" />
