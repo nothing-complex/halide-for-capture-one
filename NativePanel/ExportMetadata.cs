@@ -10,7 +10,8 @@ using System.Xml.Linq;
 
 internal sealed record ExportMetadata(string? Copyright, string? Creator, string? Title, DateTime? CaptureDate,
     int? Rating, IReadOnlyList<string> Keywords, IReadOnlyList<string>? HierarchicalKeywords = null,
-    string? Description = null, string? Headline = null, string? Software = null, ExportCameraMetadata? Camera = null)
+    string? Description = null, string? Headline = null, string? Software = null, ExportCameraMetadata? Camera = null,
+    ExportEditorialMetadata? Editorial = null)
 {
     internal string CreateXmp(int width, int height)
     {
@@ -42,6 +43,15 @@ internal sealed record ExportMetadata(string? Copyright, string? Creator, string
                 ? new XAttribute(exif + "DateTimeOriginal", date.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture))
                 : null);
         Camera?.WriteTo(data, rdf, tiff, exif);
+        if (Editorial is { } editorial)
+        {
+            data.SetAttributeValue(photoshop + "AuthorsPosition", Clean(editorial.CreatorTitle));
+            data.SetAttributeValue(photoshop + "CaptionWriter", Clean(editorial.CaptionWriter));
+            data.SetAttributeValue(photoshop + "Credit", Clean(editorial.Credit));
+            data.SetAttributeValue(photoshop + "Source", Clean(editorial.Source));
+            data.SetAttributeValue(photoshop + "TransmissionReference", Clean(editorial.JobId));
+            data.SetAttributeValue(photoshop + "Instructions", Clean(editorial.Instructions));
+        }
         AddText(dc + "rights", Copyright);
         AddText(dc + "title", Title);
         AddText(dc + "description", Description);
@@ -84,6 +94,9 @@ internal sealed record ExportMetadata(string? Copyright, string? Creator, string
         return result.Length == 0 ? null : result.ToString();
     }
 }
+
+internal sealed record ExportEditorialMetadata(string? CreatorTitle, string? CaptionWriter, string? Credit,
+    string? Source, string? JobId, string? Instructions);
 
 internal sealed record ExportKeywordSet(IReadOnlyList<string> Flat, IReadOnlyList<string> Hierarchical)
 {

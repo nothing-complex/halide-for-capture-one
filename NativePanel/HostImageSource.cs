@@ -452,7 +452,9 @@ internal static class HostImageSource
             snapshot.Keywords.Flat, snapshot.Keywords.Hierarchical,
             Description: allOther ? variant.IptcDescription : null,
             Headline: allOther ? variant.IptcHeadline : null,
-            Software: StartupHook.ProductName, Camera: snapshot.Camera);
+            Software: StartupHook.ProductName, Camera: snapshot.Camera,
+            Editorial: allOther ? new ExportEditorialMetadata(variant.IptcCreatorTitle, variant.IptcDescriptionWriter,
+                variant.IptcStatusProvider, variant.IptcStatusSource, variant.IptcStatusJobID, variant.IptcStatusInstructions) : null);
     }
 
     private static HostProfile.Selection RequireSelection(object window, Guid variantId, bool forExport = false)

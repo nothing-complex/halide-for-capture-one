@@ -40,7 +40,7 @@ public static partial class StartupHook
         var fields = new[] { "FileType", "TiffBits", "DestinationRootFolder", "DestinationCustomRootFolder", "DestinationSubFolder",
             "DestinationFilename", "FileOverwriteAction", "CropExportMethod", "WatermarkType", "SharpeningOutputControl",
             "IncludeAnnotations", "IncludeOverlay", "IncludeGuides", "ColorProfilePath", "ScaleType", "ScaleUnit", "ScaleLongEdge",
-            "MetadataIncludeCameraData" };
+            "MetadataIncludeCameraData", "MetadataIncludeAllOther" };
         var originalValues = additional.Prepend(first).Select(item => (Item: item, Fields: fields.Select(name => item.GetType().GetProperty(name, Flags)!)
             .ToDictionary(member => member.Name, member => (Property: member, Value: member.GetValue(item))))).ToArray();
         var selection = new FixtureSelection(panel);
@@ -181,6 +181,19 @@ public static partial class StartupHook
             var currentName = Path.GetFileNameWithoutExtension(sourcePath);
             var selected = hostProfile.GetMethod("ReadSelection", Flags)!.Invoke(null, new[] { window })!;
             var variant = Prop(selected, "Variant")!;
+            // The runner opens a disposable catalog copy. These values are
+            // catalog edits and never need a sidecar or a modified RAW.
+            var editorialFields = new (string Property, string Xmp, string Value)[]
+            {
+                ("IptcCreatorTitle", "AuthorsPosition", "Fixture photographer"),
+                ("IptcDescriptionWriter", "CaptionWriter", "Fixture caption editor"),
+                ("IptcStatusProvider", "Credit", "Fixture agency ©"),
+                ("IptcStatusSource", "Source", "Fixture source"),
+                ("IptcStatusJobID", "TransmissionReference", "Fixture job 日"),
+                ("IptcStatusInstructions", "Instructions", "Use <caption> & credit"),
+            };
+            foreach (var field in editorialFields)
+                variant.GetType().GetProperty(field.Property, Flags)!.SetValue(variant, field.Value);
             var cameraMethod = variant.GetType().GetMethod("SerializeVariantInfoAsXmp", Flags)!;
             var noKeywords = Enum.Parse(cameraMethod.GetParameters()[0].ParameterType, "None");
             var cameraPacket = (string)cameraMethod.Invoke(variant,
@@ -258,7 +271,12 @@ public static partial class StartupHook
                 Check(!metadata.Descendants().Attributes().Any(field => field.Name.LocalName.Contains("GPS", StringComparison.Ordinal)
                     || field.Name.LocalName.Contains("SerialNumber", StringComparison.Ordinal)),
                     $"{label}/{file.Path} carries no GPS attributes or device serial numbers");
-                cameraMetadata.Add(new { label, file.Path, included, camera });
+                XNamespace photoshop = "http://ns.adobe.com/photoshop/1.0/";
+                var editorial = editorialFields.ToDictionary(field => field.Xmp,
+                    field => metadata.Descendants().Attributes(photoshop + field.Xmp).SingleOrDefault()?.Value);
+                Check(editorialFields.All(field => editorial[field.Xmp] == (included ? field.Value : null)),
+                    $"{label}/{file.Path} honors the selected recipe's All Other Metadata toggle for editorial fields");
+                cameraMetadata.Add(new { label, file.Path, included, camera, editorial });
             }
             var comparisons = native.Files.Select(file =>
             {
@@ -323,6 +341,7 @@ public static partial class StartupHook
                 Choose("ScaleType", "LongEdge");
                 Choose("ScaleUnit", "Pixel");
                 Set("MetadataIncludeCameraData", index == 0);
+                Set("MetadataIncludeAllOther", index == 0);
                 var edge = index == 0 ? SmokeExportLongEdge : 896;
                 Set("ScaleLongEdge", Convert.ChangeType(edge, set["ScaleLongEdge"].Property.PropertyType));
             }
