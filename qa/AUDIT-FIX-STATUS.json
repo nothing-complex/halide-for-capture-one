@@ -889,7 +889,8 @@
         "Add a metadata-only compatibility probe for the document, comparison and modal bindings that use native reflection. Both Authenticode-valid Capture One 16.4.6.2414 and 16.7.8.3529 assemblies expose the old main-form and factory field pair, with a .NET 8 runtime reference. Current panel rebuilds match 842 typed host references. Synthetic metadata verifies recognition of the fork's factory-owned shape and nonzero exit for an unresolved modal. The shared adapter passes 20 mock signature assertions. No Capture One process or catalog is involved.",
         "Obtain official 16.9.1.3943 from the public Windows updater and verify Capture One A/S Authenticode on the installer, executable and primary DLL. Extract the reference files without installing. Exact metadata confirms .NET 10, the factory-owned Export window, document ownership method and comparison fields. Add a separate .NET 10 target property and an explicit writable LUT grid span. The same source compiles for both reference sets, sharing 850 native references with two changed bindings for recipe naming and the inspector header. The candidate emits one vendor serialization warning but no direct assembly dependency. The default build passes with zero warnings and all 227 renderer client checks.",
         "Build exact candidate-only QA panels from signed 16.9.1.3943 and 16.7.8.3529 references and record their target frameworks and fingerprints. Verify both target runtimes, both candidate-only manifests and the older 16.7 receipt. Read the 16.9.1 recipe and workspace folder names from host metadata and use them for QA backups. Confirm that the runner rejects the missing fixture and older preferences before starting Capture One or creating test outputs. The donor, existing preferences and production manifest retain their hashes.",
-        "Inspect Source Filename in exact 16.9.1.3943 metadata. The new enum value is SourceFilename, the native naming metadata reads the original ICoreImage.SourceFilename, and the native Export naming preview passes null for the added optional source name override. The short compatibility fixture now uses the real token and the Image Name token in separate recipes on a renamed disposable RAW, and independently compares filenames, RGB16 results, profiles and counter behavior. The older token path and compact delivery sizes pass 47 licensed 16.4.6 checks."
+        "Inspect Source Filename in exact 16.9.1.3943 metadata. The new enum value is SourceFilename, the native naming metadata reads the original ICoreImage.SourceFilename, and the native Export naming preview passes null for the added optional source name override. The short compatibility fixture now uses the real token and the Image Name token in separate recipes on a renamed disposable RAW, and independently compares filenames, RGB16 results, profiles and counter behavior. The older token path and compact delivery sizes pass 47 licensed 16.4.6 checks.",
+        "Both exact signed 16.7.8.3529 and 16.9.1.3943 references expose IContentCredentialsProcessSettings.IncludeContentCredentials as a Boolean on the destination recipe. Compile the guard for both references and let the legacy contract proceed normally. The synthetic 16.7 confirmation verifies that signed selection never starts the effects writer and changing the recipe switch to Off restores the route. Live signed recipe confirmation requires a qualifying licensed host."
       ],
       "evidence_paths": [
         "capture-one-hosts.json",
@@ -951,7 +952,12 @@
         ".test-results/host1691/qa-prelaunch-guards.json",
         ".test-results/host1691/naming-bindings.json",
         "qa/HostSmoke/NativeMultiRecipeExport.cs",
-        ".test-results/host-native-compact-naming-20261129/native-multi-recipe-smoke.json"
+        ".test-results/host-native-compact-naming-20261129/native-multi-recipe-smoke.json",
+        ".test-results/content-credentials-state-20261129.log",
+        ".test-results/content-credentials-reference-20261129/recipe-bindings.json",
+        ".test-results/content-credentials-reference-20261129/compile-167.log",
+        ".test-results/content-credentials-reference-20261129/compile-169.log",
+        ".test-results/host-c2pa-legacy-export-20261129/native-multi-recipe-smoke.json"
       ],
       "remaining_work": [
         "Extend observed capability diagnostics and independent verification to each supported version, native history, floating and catalog teardown.",
@@ -1931,7 +1937,8 @@
         "For a fresh native recipe set, hash the 17 renderer asset files once and retain verified read handles through export. Append the same ordered per-file digests to each delivery fingerprint, share the combined digest with render reuse and recheck the file identities before use. Restarted jobs hash the active assets again. A 46-check licensed 16.4.6 run measures one 14,563,552-byte renderer fingerprint for each native command. Both commands write the approved film look in 16-bit TIFF and PNG with exact recipe ICC. Six images total 151 MiB. The donor catalog and all nine recipes verify.",
         "Bound the native naming smoke recipes to two distinct delivery sizes. The licensed 16.4.6 run passes 47 assertions and writes six images totaling 22,419,114 bytes, about 86 percent less than before. Both effects commands match the independent native names, shared counter, 1024 by 683 TIFF and 896 by 597 PNG, and both selected profiles at 16 bits. The image samples confirm the film change, and the donor catalog and all nine recipes verify.",
         "Honor the recipe Camera Data toggle for the capture date, camera make and model, lens, shutter speed, aperture, focal length, exposure compensation and ISO. Capture One supplies the native values. Rebuild only the allowed XMP, preserving normalized orientation and delivery dimensions. Both native Export commands match the RAW camera fields in 16-bit TIFF and exclude them in the second recipe’s PNG. Pass 56 licensed 16.4.6 checks with effects, ICCs, output counter, verified donor and nine recipes. Only six reduced files are created. Pass 12,748 Viewer and export contracts, including exact 16-bit samples and the camera XMP allowlist.",
-        "Honor All Other Metadata for creator job title, caption writer, credit, source, job identifier and delivery instructions. Both native commands pass 60 licensed 16.4.6 assertions with exact Unicode and XML-sensitive editorial text in the 16-bit TIFF, absent fields in the PNG for the unchecked recipe and film changes in both formats. Six reduced files total 22,420,796 bytes. The donor catalog and all nine recipes verify."
+        "Honor All Other Metadata for creator job title, caption writer, credit, source, job identifier and delivery instructions. Both native commands pass 60 licensed 16.4.6 assertions with exact Unicode and XML-sensitive editorial text in the 16-bit TIFF, absent fields in the PNG for the unchecked recipe and film changes in both formats. Six reduced files total 22,420,796 bytes. The donor catalog and all nine recipes verify.",
+        "Refuse Content Credentials recipes before starting either intercepted native Export command, including a set with any signed recipe enabled. Repeat the guard at recipe snapshot capture, including retry. The warning names the recipe. It explains how to export the look unsigned or delegate native signing with Spektrafilm disabled. Pass 1,160 managed checks and 60 licensed Capture One 16.4.6 native export checks with both commands, RGB16 applied film and recipe ICCs. The signed feature's live host test remains open."
       ],
       "evidence_paths": [
         "NativePanel/SpektraFilmTool.cs",
@@ -2106,7 +2113,12 @@
         "NativePanel/ExportMetadata.cs",
         ".test-results/host-export-camera-metadata-20261129/native-multi-recipe-smoke.json",
         ".test-results/export-camera-metadata-20261129/viewer-contracts.log",
-        ".test-results/host-export-editorial-metadata-20261129/native-multi-recipe-smoke.json"
+        ".test-results/host-export-editorial-metadata-20261129/native-multi-recipe-smoke.json",
+        ".test-results/content-credentials-state-20261129.log",
+        ".test-results/content-credentials-reference-20261129/recipe-bindings.json",
+        ".test-results/content-credentials-reference-20261129/compile-167.log",
+        ".test-results/content-credentials-reference-20261129/compile-169.log",
+        ".test-results/host-c2pa-legacy-export-20261129/native-multi-recipe-smoke.json"
       ],
       "remaining_work": [
         "Current interleaved render reuse requires a fresh compatible set and headroom for at most 256 MiB of retained frame buffers. Larger frames, low-memory cases and recovery jobs develop independently. Measure pressure and larger frame reuse before changing this policy. The licensed version 5 fixture covers interruption before publication at native development, recipe-specific settings changes, and numbered recovery. The licensed version 4 fixture covers reconciliation of a file published just before restart.",

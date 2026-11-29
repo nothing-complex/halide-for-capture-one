@@ -254,6 +254,7 @@ internal static class HostImageSource
         recipe ??= DestinationManager(selection)?.SelectedDestination;
         if (recipe is null)
             return null;
+        NativeRecipeContentCredentials<IDestinationProcessingSettings>.RequireUnsigned(recipe, recipe.Name);
 
         var ignoreCrop = recipe.CropExportMethod is CropExportMethod.Ignore or CropExportMethod.AsPath;
         var geometry = VariantGeometryTransformer.FromProcessSettings(ref settings);

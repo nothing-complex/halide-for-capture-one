@@ -218,6 +218,8 @@ internal sealed class ExportHook : IDisposable
     {
         var manager = destinations();
         var enabled = manager.EnabledDestinations;
+        foreach (var recipe in enabled)
+            NativeRecipeContentCredentials<IDestinationProcessingSettings>.RequireUnsigned(recipe, recipe.Name);
         if (enabled.Count == 1 && StringComparer.Ordinal.Equals(enabled[0].Name, manager.SelectedDestination?.Name))
             _ = ExportAsync(IsBatchSelection(editMultiple));
         else if (enabled.Count > 1 && RecipeSet is not null)

@@ -63,6 +63,28 @@ internal static class NativeHostShapeContracts
         check("recipe format binds on either native interface and reads the actual value",
             legacyFileType(new LegacyDestination()) == FileFormat.Tiff && currentFileType(new CurrentDestination()) == FileFormat.Png);
 
+        NativeRecipeContentCredentials<ILegacyDestination>.RequireUnsigned(new LegacyDestination(), "Legacy TIFF");
+        var credentialRecipe = new CurrentDestination();
+        var effectsStarts = 0;
+        reported.Clear();
+        var signNative = new AsyncClosure(_ => Task.FromResult(true));
+        using (NativeExportConfirmation.Attach(new ConcreteCommand(new Func<Action, Task<bool>>(signNative.Invoke)),
+            () =>
+            {
+                NativeRecipeContentCredentials<ICurrentDestination>.RequireUnsigned(credentialRecipe, "Signed TIFF");
+                effectsStarts++;
+                return false;
+            }, reported.Add))
+        {
+            credentialRecipe.Include = true;
+            check("a signed recipe refuses native confirmation before the effects writer starts",
+                !await signNative.Invoke(callback) && effectsStarts == 0 && reported.Count == 1
+                && reported[0].Message.Contains("'Signed TIFF' requests Content Credentials", StringComparison.Ordinal));
+            credentialRecipe.Include = false;
+            check("a recipe whose signing switch is off can continue in the existing effects route",
+                !await signNative.Invoke(callback) && effectsStarts == 1 && reported.Count == 1);
+        }
+
         var legacyMetadata = new NativeBitmapMetadata<int>();
         check("legacy bitmap destination remains unchanged", !legacyMetadata.RequiresAuthor && legacyMetadata.SetUnsigned(16, null) == 16);
         var currentMetadata = new NativeBitmapMetadata<Destination>();
@@ -131,15 +153,18 @@ internal static class NativeHostShapeContracts
     private enum ScaleByArea { ActiveCrop = 21, FullCrop = -2 }
     private enum FileFormat { Tiff, Png }
     private interface ILegacyDestination : IBasicProcessingSettings;
-    private interface ICurrentDestination : IFileTypeProcessSettings;
+    private interface ICurrentDestination : IFileTypeProcessSettings, IContentCredentialsProcessSettings;
     private interface IBasicProcessingSettings { FileFormat FileType { get; } }
     private interface IFileTypeProcessSettings { FileFormat FileType { get; } }
+    private interface IContentCredentialsProcessSettings { bool IncludeContentCredentials { get; } }
     private sealed class LegacyDestination : ILegacyDestination
     {
         FileFormat IBasicProcessingSettings.FileType => FileFormat.Tiff;
     }
     private sealed class CurrentDestination : ICurrentDestination
     {
+        public bool Include { get; set; }
+        bool IContentCredentialsProcessSettings.IncludeContentCredentials => Include;
         FileFormat IFileTypeProcessSettings.FileType => FileFormat.Png;
     }
     private interface IVariantGeometryTransformer;

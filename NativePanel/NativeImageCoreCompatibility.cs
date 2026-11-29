@@ -48,6 +48,31 @@ internal static class NativeRecipeFileFormat
     }
 }
 
+internal static class NativeRecipeContentCredentials<TRecipe>
+{
+    private static readonly Func<TRecipe, bool> ReadIncluded = Bind();
+
+    internal static void RequireUnsigned(TRecipe recipe, string recipeName)
+    {
+        if (ReadIncluded(recipe))
+            throw new InvalidOperationException($"Export Recipe '{recipeName}' requests Content Credentials. "
+                + "Spektrafilm does not sign its rendered files. Turn off Include Content Credentials for the recipe "
+                + "or turn off Spektrafilm for the selected images to let Capture One sign the export.");
+    }
+
+    private static Func<TRecipe, bool> Bind()
+    {
+        var recipe = typeof(TRecipe);
+        var contract = recipe.GetInterfaces().Prepend(recipe)
+            .SingleOrDefault(type => type.Name == "IContentCredentialsProcessSettings");
+        if (contract is null) return static _ => false;
+        var include = contract.GetProperty("IncludeContentCredentials", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+        if (include?.PropertyType != typeof(bool) || include.GetMethod is null || include.GetIndexParameters().Length != 0)
+            throw new InvalidOperationException("Capture One’s Export Recipe Content Credentials setting has an unsupported shape.");
+        return include.GetMethod.CreateDelegate<Func<TRecipe, bool>>();
+    }
+}
+
 internal sealed class NativeBitmapMetadata<TDestination>
 {
     private readonly FieldInfo? author;
