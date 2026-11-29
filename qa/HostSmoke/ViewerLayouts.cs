@@ -305,6 +305,80 @@ public static partial class StartupHook
             }
         }
 
+        async Task TestExternalViewer()
+        {
+            var quality = (ComboBox)Field(spatial, "previewSize")!;
+            var previous = quality.SelectedItem;
+            var program = app.GetType("P1.C1.Program", true)!;
+            var manager = program.GetProperty("ExternalViewerWindowManager", Flags)!.GetValue(null)!;
+            var open = manager.GetType().GetMethods(Flags).Single(method => method.Name == "ShowViewer"
+                && method.GetParameters().Length == 2);
+            var readings = new List<object>();
+            try
+            {
+                // A fixed Viewer size isolates window handoff from Auto quality.
+                quality.SelectedItem = quality.ItemsSource.Cast<object>().Single(item => Prop(item, "Id") is "1200");
+                await RenderLayout(1, 0);
+                var main = (BitmapSource)Field(spatial, "viewerFrame")!;
+                var oldNativeLayer = Prop(Field(viewer, "attachment")!, "Layer")!;
+                open.Invoke(manager, new[] { window, Field(panel, "document") });
+                var external = (Window)Field(manager, "m_viewerWindow")!;
+                var first = await WaitBound(external, candidates[0]);
+                Check(ReferenceEquals(first.Frame, main) && Field(oldNativeLayer, "draw") is null,
+                    "the external Viewer paints the same cached film frame and retires the main Viewer's paint callback");
+                Record("external-open", first);
+
+                selection.Select(candidates[1], candidates[1]);
+                var second = await WaitBound(external, candidates[1]);
+                Check(!ReferenceEquals(first.Frame, second.Frame) && Field(Prop(first.Attachment, "Layer")!, "draw") is null,
+                    "the external Viewer promptly replaces the old film when the selected RAW changes");
+                Record("external-selection", second);
+
+                Call(manager, "CloseViewer");
+                var restored = await WaitBound(Grid(), candidates[1]);
+                Check(ReferenceEquals(restored.Frame, second.Frame) && Field(Prop(second.Attachment, "Layer")!, "draw") is null,
+                    "closing the external Viewer resumes the main Viewer with the same film and detaches the closed callback");
+                Record("external-close", restored);
+            }
+            finally
+            {
+                if (Prop(manager, "IsWindowOpened") is true) Call(manager, "CloseViewer");
+                quality.SelectedItem = previous;
+                File.WriteAllText(Path.Combine(folder, "viewer-external-window.json"), JsonSerializer.Serialize(readings,
+                    new JsonSerializerOptions { WriteIndented = true }));
+            }
+
+            void Record(string transition, (object Attachment, BitmapSource Frame) paint)
+            {
+                readings.Add(new
+                {
+                    transition,
+                    variant = Prop(paint.Attachment, "VariantId"),
+                    width = paint.Frame.PixelWidth,
+                    height = paint.Frame.PixelHeight,
+                    nativeGrid = Prop(paint.Attachment, "Grid")!.GetType().FullName,
+                });
+            }
+
+            async Task<(object Attachment, BitmapSource Frame)> WaitBound(FrameworkElement surface, Guid variant)
+            {
+                var started = Stopwatch.GetTimestamp();
+                while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20))
+                {
+                    if (Field(spatial, "frameCurrent") is true && Prop(viewer, "HasPainted") is true
+                        && Field(viewer, "attachment") is { } attached && Prop(attached, "Grid") is FrameworkElement grid
+                        && (surface is Window host ? ReferenceEquals(Window.GetWindow(grid), host) : ReferenceEquals(grid, surface))
+                        && Equals(Prop(attached, "VariantId"), variant) && Field(spatial, "viewerFrame") is BitmapSource bitmap
+                        && Math.Max(bitmap.PixelWidth, bitmap.PixelHeight) == 1200
+                        && ImageLayers((Visual)Prop(attached, "Painter")!).OfType<BitmapSource>().Any(image => ReferenceEquals(image, bitmap))
+                        && (!ReferenceEquals(grid, Grid()) || Prop(manager, "IsWindowOpened") is false))
+                        return (attached, bitmap);
+                    await Task.Delay(75);
+                }
+                throw new TimeoutException($"The Viewer did not paint the selected film in the expected grid. State: {Prop(viewer, "UnavailableReason")}");
+            }
+        }
+
         try
         {
             onlyPrimary.SetValue(settings, false);
@@ -319,6 +393,7 @@ public static partial class StartupHook
             await TestNativeComparison();
             await TestSplitComparison();
             await TestAutoMemoryRefusal();
+            await TestExternalViewer();
         }
         finally
         {

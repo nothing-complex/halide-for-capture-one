@@ -16,6 +16,7 @@ using P1.C1.Core.ModelEntities;
 using P1.C1.Tools.Viewer;
 using P1.C1.Tools.Viewer.WPFViewing;
 using P1.C1.ViewModels.Viewer;
+using P1.C1.ViewModels.Windows.ExternalViewer;
 using PaintEventArgs = P1.C1.Tools.Viewer.WPFViewing.WPFControlWithGDIOnPaint.PaintEventArgsWithWPFContext;
 using SourceRectangle = System.Drawing.Rectangle;
 
@@ -23,11 +24,18 @@ internal sealed class ViewerPreview : IDisposable
 {
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const string InactiveDocument = "Activate the selected catalog to resume the Spektrafilm preview.";
-    private const string WaitingForGeometry = "Waiting for a visible image in the main Viewer.";
+    private const string WaitingForGeometry = "Waiting for a visible image in the Viewer.";
+    private const string ShowViewer = "Show the Viewer to see the live preview.";
+    private const string UniqueViewRequired = "Waiting for the selected image to reach a unique view in the Viewer.";
     private const string RecipeProofing = "Capture One is proofing the source image. Turn off Recipe Proofing to resume Spektrafilm.";
     private const string BeforeAfterUnavailable = "Switch to the Split View Slider or exit Before/After to see the live preview.";
     private static readonly FieldInfo? ComparisonView = typeof(CompareCapableVariantGridItem).GetField("CompareView", Instance);
     private static readonly PropertyInfo? ComparisonMode = typeof(CompareCapableVariantGridItem).GetProperty("CompareMode", Instance);
+    private static readonly FieldInfo? GridModelField = typeof(VariantGridViewWpf).GetField("m_viewModel", Instance);
+    private static readonly PropertyInfo? ExternalViewerManager = typeof(VariantViewWpf).Assembly.GetType("P1.C1.Program")
+        ?.GetProperty("ExternalViewerWindowManager", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+    private static readonly FieldInfo? ExternalViewerWindow = typeof(VariantViewWpf).Assembly
+        .GetType("P1.C1.Components.Windows.ExternalViewer.ViewerWindowManager")?.GetField("m_viewerWindow", Instance);
     private readonly object window;
     private readonly byte[] sampleBytes = new byte[4];
     private Attachment? attachment;
@@ -100,7 +108,7 @@ internal sealed class ViewerPreview : IDisposable
             if (ApplicationSettings.Default.IsProofingRecipeSettings) return null;
             var manager = HostDocumentAccess.Current();
             if (manager?.ActiveDocument() is not { } document || !ApprovedCatalog.IsApproved(manager.ActivePath(), document.Path)
-                || !IsSelected(document, variant) || ReadGrid() is not { IsVisible: true } grid
+                || !IsSelected(document, variant) || ReadGrid(document) is not { IsVisible: true } grid
                 || FindVisibleItems(grid, document, variant) is not [{ Item: var item, View: var view }]
                 || !CanPaintAfterView(item, view)
                 || !view.IsEnabled || view.IsMovie || view.BlackWhiteMode
@@ -120,8 +128,42 @@ internal sealed class ViewerPreview : IDisposable
         }
     }
 
-    private FrameworkElement? ReadGrid() =>
-        Get(window, "Viewer") is { } view ? Get(view, "VariantGridView") as FrameworkElement : null;
+    private FrameworkElement? ReadGrid(ICaptureOneDocument document)
+    {
+        // The separate Viewer has its own grid. Prefer it only when its live
+        // model belongs to the active document, and keep a single attachment.
+        if (ExternalViewerManager?.GetValue(null) is IViewerWindowManager { IsWindowOpened: true } manager
+            && ExternalViewerWindow?.DeclaringType?.IsInstanceOfType(manager) == true
+            && ExternalViewerWindow.GetValue(manager) is Window { IsVisible: true, WindowState: not WindowState.Minimized } external
+            && ReadExternalGrid(external, document) is { } grid)
+            return grid;
+        return Get(window, "Viewer") is { } view ? Get(view, "VariantGridView") as FrameworkElement : null;
+    }
+
+    private static VariantGridViewWpf? ReadExternalGrid(Window window, ICaptureOneDocument document)
+    {
+        VariantGridViewWpf? match = null;
+        return Visit(window) ? match : null;
+
+        bool Visit(DependencyObject element)
+        {
+            if (element is UIElement { IsVisible: false })
+                return true;
+            if (element is VariantGridViewWpf grid)
+            {
+                if (!grid.IsLoaded || !ReferenceEquals(grid.Document, document))
+                    return true;
+                if (match is not null)
+                    return false;
+                match = grid;
+                return true;
+            }
+            for (var index = 0; index < VisualTreeHelper.GetChildrenCount(element); index++)
+                if (!Visit(VisualTreeHelper.GetChild(element, index)))
+                    return false;
+            return true;
+        }
+    }
 
     internal void TrackFirstPaint(BitmapSource bitmap, ViewerFrameTiming timing)
     {
@@ -144,11 +186,17 @@ internal sealed class ViewerPreview : IDisposable
 
         try
         {
-            if (ReadGrid() is not { IsVisible: true } grid)
-                return Unavailable("Show the main Viewer to see the live preview.");
+            var manager = HostDocumentAccess.Current();
+            if (manager?.ActiveDocument() is not { } document || !IsSelected(document, variantId))
+                return Unavailable("The selected image changed.");
+            if (ReadGrid(document) is not { IsVisible: true } grid)
+                return Unavailable(ShowViewer);
+            if (GridModelField?.GetValue(grid) is not { } gridModel)
+                return Unavailable("Capture One did not expose its Viewer image list.");
 
             if (attachment is { } current && current.Grid == grid && current.VariantId == variantId
-                && current.View.Variant?.UUID == variantId && grid.IsAncestorOf(current.View))
+                && ReferenceEquals(current.Document, document) && current.View.Variant?.UUID == variantId
+                && current.OwnsView())
             {
                 var reason = Availability(current) ?? current.PaintUnavailable;
                 var changed = UnavailableReason != reason;
@@ -163,19 +211,11 @@ internal sealed class ViewerPreview : IDisposable
                 return UnavailableReason is null;
             }
 
-            var manager = HostDocumentAccess.Current();
-            if (manager?.ActiveDocument() is not { } document || !IsSelected(document, variantId))
-                return Unavailable("The selected image changed.");
-
-            if (Field(grid, "m_viewModel") is not { } gridModel)
-                return Unavailable("Capture One did not expose its Viewer image list.");
-
             if (FindVisibleItems(grid, document, variantId) is not [{ Item: var item, View: var view }])
             {
-                const string reason = "Waiting for the selected image to reach a unique view in the main Viewer.";
-                if (UnavailableReason != reason)
+                if (UnavailableReason != UniqueViewRequired)
                     StartupHook.Log($"Selected Viewer image control unavailable under {DescribeVisuals(grid)}");
-                return Unavailable(reason);
+                return Unavailable(UniqueViewRequired);
             }
             var painter = view.WpfViewer;
             if (painter is null)
@@ -184,7 +224,7 @@ internal sealed class ViewerPreview : IDisposable
             Detach();
             var readGridDocument = BindGetter<ICaptureOneDocument?>(gridModel, "Document");
             var readViewedVariants = BindGetter<IReadOnlyList<GridViewItemData>>(gridModel, "ViewedVariants");
-            var attached = new Attachment(this, variantId, document, grid, item, view, readGridDocument, readViewedVariants, painter)
+            var attached = new Attachment(this, variantId, document, grid, gridModel, item, view, readGridDocument, readViewedVariants, painter)
             {
                 Bitmap = bitmap,
                 PaintUnavailable = WaitingForGeometry,
@@ -313,7 +353,7 @@ internal sealed class ViewerPreview : IDisposable
     private void OnViewUnloaded(object sender, RoutedEventArgs args)
     {
         if (ReferenceEquals(attachment?.View, sender))
-            Suspend("Show the main Viewer to see the live preview.");
+            Suspend(ShowViewer);
     }
 
     public void Dispose()
@@ -491,7 +531,9 @@ internal sealed class ViewerPreview : IDisposable
         if (!CanPaintAfterView(current.Item, view))
             return BeforeAfterUnavailable;
         if (!current.Grid.IsVisible || !view.IsVisible)
-            return "Show the main Viewer to see the live preview.";
+            return ShowViewer;
+        if (!current.OwnsView())
+            return "Waiting for Capture One to finish updating the Viewer layout.";
         if (!view.IsEnabled)
             return "The Viewer is temporarily unavailable.";
         if (view.IsMovie)
@@ -512,7 +554,7 @@ internal sealed class ViewerPreview : IDisposable
                 matchingViews++;
         }
         if (matchingViews != 1)
-            return "Waiting for the selected image to reach a unique view in the main Viewer.";
+            return UniqueViewRequired;
         if (view.ViewerModel is not { IsDrawable: true } model)
             return "Waiting for the selected image to become drawable.";
         return model.ViewMode is ViewMode.Default or ViewMode.Canvas
@@ -552,8 +594,8 @@ internal sealed class ViewerPreview : IDisposable
                 return;
             if (element is CompareCapableVariantGridItem item)
             {
-                if (Field(item, "Viewer") is VariantViewWpf { IsVisible: true } view
-                    && view.Variant?.UUID == variant && ReferenceEquals(view.Document, document))
+                if (Field(item, "Viewer") is VariantViewWpf { IsLoaded: true, IsVisible: true } view
+                    && item.IsAncestorOf(view) && view.Variant?.UUID == variant && ReferenceEquals(view.Document, document))
                     matches.Add((item, view));
                 return;
             }
@@ -638,9 +680,12 @@ internal sealed class ViewerPreview : IDisposable
 
     private sealed record Attachment(
         ViewerPreview Owner, Guid VariantId, ICaptureOneDocument Document,
-        FrameworkElement Grid, CompareCapableVariantGridItem Item, VariantViewWpf View,
+        FrameworkElement Grid, object GridModel, CompareCapableVariantGridItem Item, VariantViewWpf View,
         Func<ICaptureOneDocument?> ReadGridDocument, Func<IReadOnlyList<GridViewItemData>> ReadViewedVariants, WPFViewer Painter)
     {
+        internal bool OwnsView() => View.IsLoaded && ReferenceEquals(View.WpfViewer, Painter)
+            && Grid.IsAncestorOf(Item) && Item.IsAncestorOf(View) && ReferenceEquals(GridModelField?.GetValue(Grid), GridModel);
+
         internal void OnPaint(PaintEventArgs args) => Owner.Paint(this, args);
         internal NativeViewerFilmLayer? Layer { get; set; }
         internal required BitmapSource Bitmap { get; set; }
