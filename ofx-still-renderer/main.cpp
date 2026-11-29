@@ -196,6 +196,7 @@ constexpr BooleanOption kBooleanOptions[] = {
     {"uv-enabled", &RenderParams::cameraUvFilterEnabled},
     {"ir-enabled", &RenderParams::cameraIrFilterEnabled},
     {"auto-exposure", &RenderParams::autoExposure},
+    {"dir-physical", &RenderParams::dirCouplersPhysical},
     {"grain-sublayers", &RenderParams::grainSublayersEnabled},
     {"grain-synthesis-layered", &RenderParams::grainSynthesisLayered},
     {"scanner-enabled", &RenderParams::scannerEnabled},

@@ -211,7 +211,8 @@ internal static class OpticalControls
                     new OpticalSlider("dir-tail-size", "Tail width (µm)", 0, 1000, 200, 1),
                 ], Requires: new("Increase Tail weight to adjust its width.", new("dir-tail-weight", Above: 0))),
                 new OpticalSlider("dir-tail-weight", "Tail weight", 0, 1, .06, .01),
-            ], Requires: new("Increase Diffusion width to use the coupler tail.", new("dir-diffusion", Above: 0))),
+                new OpticalToggle("dir-physical", "Preserve diffusion widths at high resolution"),
+            ], Requires: new("Increase Diffusion width to adjust the tail or preserve wide diffusion.", new("dir-diffusion", Above: 0))),
             new OpticalToggle("custom-dir-rgb", "Override stock coupler channels", SendsToWorker: false),
             new OpticalSection(null, "", [
                 .. Channels("dir-gamma", "Same-layer gamma", 0, 1, (.341, .319, .273), .001),

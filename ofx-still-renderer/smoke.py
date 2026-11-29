@@ -830,6 +830,15 @@ def check_scanner_cache(exe, frame, base):
               f"with {'tiled' if tiled else 'full-frame'} development and unchanged scratch bytes")
 
 
+def wide_blur_chart():
+    chart = np.full((97, 4609, 4), .22, dtype="<f4")
+    chart[:, :10, :3] = .5
+    chart[12:54, 750:892, :3] = (.42, .31, .55)
+    chart[24:77, 2311:2319, :3] = (.58, .4, .36)
+    chart[..., 3] = np.linspace(.03, .96, chart.shape[1], dtype=np.float32)
+    return chart
+
+
 def check_wide_scanner(exe, base):
     opts = (f"{base} --film-format 8 --grain-model off --halation-amount 0 --scatter-amount 0 "
             "--output-color linear_rec709 --scanner-enabled true --scanner-glare .02 --scanner-mtf 75 "
@@ -839,11 +848,7 @@ def check_wide_scanner(exe, base):
     legacy = {**env, "SPEKTRAFILM_VULKAN_TILE_MODE": "legacy"}
     tiled = {**env, "SPEKTRAFILM_VULKAN_TILE_MODE": "tiled",
              "SPEKTRAFILM_VULKAN_TILE_WIDTH": "767", "SPEKTRAFILM_VULKAN_TILE_HEIGHT": "383"}
-    chart = np.full((97, 4609, 4), .22, dtype="<f4")
-    chart[:, :10, :3] = .5
-    chart[12:54, 750:892, :3] = (.42, .31, .55)
-    chart[24:77, 2311:2319, :3] = (.58, .4, .36)
-    chart[..., 3] = np.linspace(.03, .96, chart.shape[1], dtype=np.float32)
+    chart = wide_blur_chart()
     mode = "--native-preview-stream"
     for src in (chart, np.ascontiguousarray(chart.transpose(1, 0, 2))):
         packet = frame_request(src, wide) + b"METRICS\n"
@@ -868,6 +873,42 @@ def check_wide_scanner(exe, base):
     assert [row["scannerUnsharpCacheHit"] for row in metrics] == [False, False, True, False]
     assert len({row["transientCachedBytes"] for row in metrics}) == 1
     print("Wide scanner radius: exact legacy restore, saved wide blur and unchanged scratch size")
+
+
+def check_wide_dir(exe, base):
+    opts = (f"{base} --mode scan --film-format 8 --grain-model off --halation-amount 0 --scatter-amount 0 "
+            "--output-color linear_rec709 --dir-amount 1 --dir-diffusion 100 --dir-tail-size 135 --dir-tail-weight .75")
+    wide = f"{opts} --dir-physical true"
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("SPEKTRAFILM_")}
+    legacy = {**env, "SPEKTRAFILM_VULKAN_TILE_MODE": "legacy"}
+    tiled = {**env, "SPEKTRAFILM_VULKAN_TILE_MODE": "tiled"}
+    chart = wide_blur_chart()
+    mode = "--native-preview-stream"
+    for src in (chart, np.ascontiguousarray(chart.transpose(1, 0, 2))):
+        packet = frame_request(src, wide) + b"METRICS\n"
+        a, full_metrics = run_stream(exe, packet, mode=mode, env=legacy)
+        b, tiled_metrics = run_stream(exe, packet, mode=mode, env=tiled)
+        assert all(status == 0 for status, _ in (a, b, full_metrics, tiled_metrics))
+        stats = json.loads(tiled_metrics[1])
+        assert not json.loads(full_metrics[1])["tiled"] and stats["tiled"] and stats["tileCount"] > 1, stats
+        full = np.frombuffer(a[1], "<f4").reshape(src.shape)
+        split = np.frombuffer(b[1], "<f4").reshape(src.shape)
+        error = float(np.max(np.abs(full[..., :3] - split[..., :3])))
+        assert error <= 2e-6, (src.shape, error)
+        np.testing.assert_array_equal(full[..., 3], src[..., 3])
+        np.testing.assert_array_equal(split[..., 3], src[..., 3])
+        print(f"Wide DIR: {src.shape[1]}x{src.shape[0]} {stats['tileCount']} tiles, maximum RGB error {error:.3g}, exact alpha")
+
+    packet = frame_request(chart, opts) + b"METRICS\n" + b"".join(
+        f"REUSE {args}\nMETRICS\n".encode("ascii") for args in (wide, f"{wide} --negative-bleach-bypass .2", opts))
+    sequence = run_stream(exe, packet, mode=mode, env=legacy)
+    assert len(sequence) == 8 and all(row[0] == 0 for row in sequence)
+    assert sequence[0] != sequence[2] and sequence[2] != sequence[4] and sequence[0] == sequence[6]
+    metrics = [json.loads(row[1]) for row in sequence[1::2]]
+    cache_hits = [row["negativeDensityCacheHit"] for row in metrics]
+    assert cache_hits == [False, False, True, False], cache_hits
+    assert len({row["transientCachedBytes"] for row in metrics}) == 1
+    print("Wide DIR: exact legacy restore, warm wide density reuse and unchanged scratch bytes")
 
 
 def check_tiled_halation_peak_cache(exe, frame, base):
@@ -1497,6 +1538,7 @@ def main():
     parser.add_argument("--grain-density-cache", action="store_true", help="Compare reuse of grained density with forced recomputation.")
     parser.add_argument("--scanner-cache", action="store_true", help="Compare scanner cache hits with forced recomputation.")
     parser.add_argument("--wide-scanner", action="store_true", help="Verify wide-radius scanner tiling and cache invalidation.")
+    parser.add_argument("--wide-dir", action="store_true", help="Verify wide DIR tiling and cache invalidation.")
     parser.add_argument("--gpu-memory-plans", action="store_true", help="Check tiled admission estimates against physical allocations.")
     args = parser.parse_args()
     base = "--stock kodak_portra_400 --paper kodak_portra_endura --input-color srgb"
@@ -1520,6 +1562,9 @@ def main():
         return
     if args.wide_scanner:
         check_wide_scanner(args.exe, base)
+        return
+    if args.wide_dir:
+        check_wide_dir(args.exe, base)
         return
     if args.gpu_memory_plans:
         check_gpu_memory_plans(args.exe, base)

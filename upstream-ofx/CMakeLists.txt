@@ -348,6 +348,7 @@ elseif(SPEKTRAFILM_USE_VULKAN)
   if(NOT SPEKTRAFILM_GLSLC_EXECUTABLE AND NOT SPEKTRAFILM_GLSLANG_VALIDATOR_EXECUTABLE)
     message(FATAL_ERROR "A Vulkan GLSL compiler is required. Install the Vulkan SDK so glslc or glslangValidator is on PATH.")
   endif()
+  set(SPEKTRAFILM_REDUCED_GAUSSIAN "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/SpektraReducedGaussian.glsl")
   foreach(vulkan_shader IN LISTS SPEKTRAFILM_VULKAN_SHADER_SOURCES)
     get_filename_component(vulkan_shader_name "${vulkan_shader}" NAME)
     set(vulkan_spv "${CMAKE_CURRENT_BINARY_DIR}/vulkan/${vulkan_shader_name}.spv")
@@ -360,7 +361,7 @@ elseif(SPEKTRAFILM_USE_VULKAN)
                 -fshader-stage=compute
                 "${vulkan_shader}"
                 -o "${vulkan_spv}"
-        DEPENDS "${vulkan_shader}"
+        DEPENDS "${vulkan_shader}" "${SPEKTRAFILM_REDUCED_GAUSSIAN}"
         VERBATIM
       )
     else()
@@ -371,7 +372,7 @@ elseif(SPEKTRAFILM_USE_VULKAN)
                 -V
                 "${vulkan_shader}"
                 -o "${vulkan_spv}"
-        DEPENDS "${vulkan_shader}"
+        DEPENDS "${vulkan_shader}" "${SPEKTRAFILM_REDUCED_GAUSSIAN}"
         VERBATIM
       )
     endif()

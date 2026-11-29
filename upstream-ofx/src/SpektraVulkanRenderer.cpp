@@ -1178,6 +1178,46 @@ constexpr uint32_t kVulkanGrainSpatialRadiusPx = 64u;
 constexpr uint32_t kVulkanSpatialEffectRadiusPx = 256u;
 constexpr uint32_t kDefaultVulkanTileWidth = 512u;
 constexpr uint32_t kDefaultVulkanTileHeight = 256u;
+constexpr std::array<float, 3> kDirTailMultipliers{0.5360f, 1.5236f, 2.7684f};
+
+uint32_t physicalGaussianReduction(bool enabled, float sigma) {
+  if (!enabled || !std::isfinite(sigma)) return 1u;
+  uint32_t factor = 1u;
+  while (factor < 256u && 3.0f * (sigma / factor) > kVulkanSpatialEffectRadiusPx) factor *= 2u;
+  return factor;
+}
+
+uint32_t cappedGaussianRadius(float sigma) {
+  if (!(sigma > 1.0e-4f)) return 0u;
+  return static_cast<uint32_t>(std::min(std::ceil(3.0f * sigma), static_cast<float>(kVulkanSpatialEffectRadiusPx)));
+}
+
+uint32_t physicalGaussianSupport(float sigma, uint32_t factor) {
+  // Include tent support and one adjacent coarse sample for interpolation.
+  return factor == 1u ? cappedGaussianRadius(sigma) : factor * (cappedGaussianRadius(sigma / factor) + 3u);
+}
+
+struct DirBlurPlan {
+  std::array<uint32_t, 4> reductions{1u, 1u, 1u, 1u};
+  uint32_t overlap = kVulkanSpatialEffectRadiusPx;
+};
+
+DirBlurPlan planDirBlur(const RenderParams &params, float filmPixelSizeUm, bool useTail) {
+  DirBlurPlan plan{};
+  if (!params.dirCouplersPhysical || !(params.dirCouplersDiffusionUm > 0.0f)) return plan;
+  const float pitch = std::max(filmPixelSizeUm, 1.0e-6f);
+  auto record = [&](size_t index, float sigma) {
+    const uint32_t factor = physicalGaussianReduction(true, sigma);
+    plan.reductions[index] = factor;
+    plan.overlap = std::max(plan.overlap, physicalGaussianSupport(sigma, factor));
+  };
+  record(0, params.dirCouplersDiffusionUm / pitch);
+  if (useTail) {
+    for (size_t component = 0; component < kDirTailMultipliers.size(); ++component)
+      record(component + 1u, params.dirCouplersDiffusionTailUm * kDirTailMultipliers[component] / pitch);
+  }
+  return plan;
+}
 
 float filmPixelSizeForLongEdge(const RenderParams &params, uint32_t longEdge);
 uint32_t scannerPostSupport(const RenderParams &params, float pixelSizeUm, bool glare, bool mtf, bool unsharp);
@@ -1256,7 +1296,8 @@ uint32_t estimateVulkanTileOverlap(const RenderParams &params, uint32_t longEdge
       params.process != ProcessMode::ProcessNegative &&
       (params.dirCouplersDiffusionUm > 0.0f ||
        (params.dirCouplersDiffusionTailUm > 0.0f && params.dirCouplersDiffusionTailWeight > 0.0f))) {
-    overlap += kVulkanSpatialEffectRadiusPx;
+    const bool tail = params.dirCouplersDiffusionTailUm > 0.0f && params.dirCouplersDiffusionTailWeight > 0.0f;
+    overlap += planDirBlur(params, filmPixelSizeForLongEdge(params, longEdge), tail).overlap;
   }
   if (params.grainEnabled &&
       params.process != ProcessMode::ProcessNegative &&
@@ -1382,7 +1423,7 @@ constexpr uint32_t kCoreFrameIntCount = 29u;
 constexpr uint32_t kCoreHalationSetCount = 13u;
 constexpr uint32_t kCoreDiffusionSetCount = 3u;
 constexpr uint32_t kCorePrintDiffusionSetCount = 2u;
-constexpr uint32_t kCoreDirSetCount = 7u;
+constexpr uint32_t kCoreDirSetCount = 10u;
 constexpr uint32_t kCoreScannerPostSetCount = 10u;
 constexpr uint32_t kCoreGrainSetCount = 5u;
 constexpr uint32_t kCoreDescriptorSetCount =
@@ -1549,6 +1590,12 @@ enum : uint32_t {
   kDirOpTailBlurX = 4u,
   kDirOpTailBlurYAccumulate = 5u,
   kDirOpRedevelop = 6u,
+  kDirOpReduceX = 7u,
+  kDirOpReduceY = 8u,
+  kDirOpReducedX = 9u,
+  kDirOpReducedY = 10u,
+  kDirOpReconstruct = 11u,
+  kDirOpTailReconstruct = 12u,
 };
 
 enum : uint32_t {
@@ -2303,32 +2350,14 @@ float scannerSigmaUmFromMtf50(float mtf50LpMm) {
   return 1000.0f * std::sqrt(std::log(2.0f) / (2.0f * kPi * kPi)) / mtf50LpMm;
 }
 
-uint32_t scannerUnsharpReduction(const RenderParams &params, float sigma) {
-  if (!params.scannerUnsharpPhysical || !std::isfinite(sigma)) return 1u;
-  uint32_t factor = 1u;
-  while (factor < 256u && 3.0f * (sigma / factor) > kVulkanSpatialEffectRadiusPx) factor *= 2u;
-  return factor;
-}
-
 uint32_t scannerPostSupport(const RenderParams &params, float pixelSizeUm, bool glare, bool mtf, bool unsharp) {
-  // Match the separable support used by SpektraScannerPost.comp. Serial passes
-  // need the sum of their radii so a tile never samples the artificial boundary.
-  auto kernelRadius = [](float sigma) -> uint32_t {
-    if (!(sigma > 1.0e-4f)) {
-      return 0u;
-    }
-    return static_cast<uint32_t>(std::min(std::ceil(3.0f * sigma), static_cast<float>(kVulkanSpatialEffectRadiusPx)));
-  };
+  // Serial passes need the sum of their radii so a tile never samples the artificial boundary.
   const float pixelSize = std::max(pixelSizeUm, 1.0e-6f);
   const float sigma = params.scannerUnsharpRadiusUm / pixelSize;
-  const uint32_t factor = scannerUnsharpReduction(params, sigma);
-  // One extra coarse sample is needed for reconstruction, and each reduced
-  // sample has tent support on both sides of its phase-aligned center.
-  const uint32_t unsharpSupport = factor == 1u ? kernelRadius(sigma)
-    : factor * (kernelRadius(sigma / factor) + 3u);
-  return (glare ? kernelRadius(params.glareBlur) : 0u) +
-    (mtf ? kernelRadius(scannerSigmaUmFromMtf50(params.scannerMtf50LpMm) / pixelSize) : 0u) +
-    (unsharp ? unsharpSupport : 0u);
+  const uint32_t factor = physicalGaussianReduction(params.scannerUnsharpPhysical, sigma);
+  return (glare ? cappedGaussianRadius(params.glareBlur) : 0u) +
+    (mtf ? cappedGaussianRadius(scannerSigmaUmFromMtf50(params.scannerMtf50LpMm) / pixelSize) : 0u) +
+    (unsharp ? physicalGaussianSupport(sigma, factor) : 0u);
 }
 
 float sampleTransferLut(float value, int32_t colorSpace, const float *luts) {
@@ -2841,9 +2870,9 @@ std::array<float, kDirFloatCount> makeDirFloatParams(
   out[10] = densityMaximums[1];
   out[11] = densityMaximums[2];
   out[12] = std::max(params.dirCouplersDiffusionUm, 0.0f) / std::max(filmPixelSizeUm, 1.0e-6f);
-  out[13] = std::max(params.dirCouplersDiffusionTailUm, 0.0f) * 0.5360f / std::max(filmPixelSizeUm, 1.0e-6f);
-  out[14] = std::max(params.dirCouplersDiffusionTailUm, 0.0f) * 1.5236f / std::max(filmPixelSizeUm, 1.0e-6f);
-  out[15] = std::max(params.dirCouplersDiffusionTailUm, 0.0f) * 2.7684f / std::max(filmPixelSizeUm, 1.0e-6f);
+  for (size_t component = 0; component < kDirTailMultipliers.size(); ++component)
+    out[13 + component] = std::max(params.dirCouplersDiffusionTailUm, 0.0f) * kDirTailMultipliers[component] /
+      std::max(filmPixelSizeUm, 1.0e-6f);
   out[16] = std::clamp(params.dirCouplersDiffusionTailWeight, 0.0f, 1.0f);
   out[17] = filmCurves.type && std::strcmp(filmCurves.type, "positive") == 0 ? 1.0f : 0.0f;
   return out;
@@ -5284,6 +5313,9 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     dirBlurPath &&
     params.dirCouplersDiffusionTailUm > 0.0f &&
     params.dirCouplersDiffusionTailWeight > 0.0f;
+  const DirBlurPlan dirPlan = dirBlurPath ? planDirBlur(params, filmPixelSizeUm, dirTailPath) : DirBlurPlan{};
+  const size_t wideDirPasses = std::count_if(dirPlan.reductions.begin(), dirPlan.reductions.end(),
+    [](uint32_t factor) { return factor > 1u; });
   const VkDeviceSize pixelStorageByteCount = byteCount;
   const VkDeviceSize diffusionTempByteCount =
     pixelStorageByteCount * static_cast<VkDeviceSize>(std::max(diffusionGroupSize, 1u));
@@ -5351,14 +5383,14 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     ? diffusionBlurPassCount(printDiffusionComponents) + 4u
     : 0u;
   const uint32_t dirExtraPassCount = dirPath
-    ? 2u + (dirBlurPath ? 2u : 0u) + (dirTailPath ? 7u : 0u)
+    ? 2u + (dirBlurPath ? 2u : 0u) + (dirTailPath ? 7u : 0u) + 3u * static_cast<uint32_t>(wideDirPasses)
     : 0u;
   const uint32_t scannerBasePassCount = (printGlarePath ? 2u + (printGlareBlurPath ? 2u : 0u) : 0u) +
     (scannerBlurPath ? 2u : 0u);
   const uint32_t printScanPassCount = printScanPassEnabled
     ? 1u + (printDiffusionPath ? printDiffusionExtraPassCount : 1u) : 0u;
   const float scannerUnsharpSigma = std::max(params.scannerUnsharpRadiusUm, 0.0f) / std::max(filmPixelSizeUm, 1.0e-6f);
-  const uint32_t unsharpFactor = scannerUnsharpPath ? scannerUnsharpReduction(params, scannerUnsharpSigma) : 1u;
+  const uint32_t unsharpFactor = scannerUnsharpPath ? physicalGaussianReduction(params.scannerUnsharpPhysical, scannerUnsharpSigma) : 1u;
   const uint32_t unsharpPassCount = !scannerUnsharpPath ? 0u : unsharpFactor > 1u ? 5u : 2u;
   const uint32_t scannerPostExtraPassCount = scannerPostPath ? scannerBasePassCount + unsharpPassCount + 1u : 0u;
   diagnostics.scannerUnsharpReduction = unsharpFactor;
@@ -5368,7 +5400,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   const auto bounceSigmas = halationBounceSigmas(params, staticFilm.curves);
   const auto halationSupport = halationTileSupport(params, filmPixelSizeUm, bounceSigmas,
     halationScatterEnabled, halationBounceEnabled);
-  const uint32_t dirRadius = dirBlurPath ? kVulkanSpatialEffectRadiusPx : 0u;
+  const uint32_t dirRadius = dirBlurPath ? dirPlan.overlap : 0u;
   const uint32_t grainRadius =
     (productionGrainPath || grainSynthesisPath) ? kVulkanGrainSpatialRadiusPx : 0u;
   const uint32_t printDiffusionRadius = printDiffusionPath ? kVulkanSpatialEffectRadiusPx : 0u;
@@ -6432,6 +6464,13 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     writeDirSet(coreFrame.dirDescriptorSets[4], dirCorrectionABufferInfo, dirCorrectionCBufferInfo, dirCorrectionABufferInfo, dirCorrectionCBufferInfo, dirCorrectedDensityCurvesBufferInfo);
     writeDirSet(coreFrame.dirDescriptorSets[5], dirCorrectionCBufferInfo, dirCorrectionBBufferInfo, dirCorrectionABufferInfo, dirCorrectionBBufferInfo, dirCorrectedDensityCurvesBufferInfo);
     writeDirSet(coreFrame.dirDescriptorSets[6], developInputBufferInfo, dirCorrectionABufferInfo, dirCorrectionFinalBufferInfo, dirDensityOutputBufferInfo, dirCorrectedDensityCurvesBufferInfo);
+    if (wideDirPasses != 0u) {
+      // Redevelopment has not written its output. Reuse that storage for the
+      // other reduced surface while keeping original correction and tail accumulation.
+      writeDirSet(coreFrame.dirDescriptorSets[7], dirCorrectionCBufferInfo, dirDensityBufferInfo, dirCorrectionABufferInfo, dirDensityBufferInfo, dirCorrectedDensityCurvesBufferInfo);
+      writeDirSet(coreFrame.dirDescriptorSets[8], dirDensityBufferInfo, dirCorrectionCBufferInfo, dirCorrectionABufferInfo, dirCorrectionCBufferInfo, dirCorrectedDensityCurvesBufferInfo);
+      writeDirSet(coreFrame.dirDescriptorSets[9], dirDensityBufferInfo, dirCorrectionBBufferInfo, dirCorrectionABufferInfo, dirCorrectionBBufferInfo, dirCorrectedDensityCurvesBufferInfo);
+    }
   }
   auto writeScannerPostSet = [&](
     VkDescriptorSet set,
@@ -6889,15 +6928,33 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     }
     dispatchDiffusion(descriptorSet, kDiffusionOpResolve, 0u);
   };
-  auto dispatchDir = [&](VkDescriptorSet descriptorSet, uint32_t operation, uint32_t component) {
+  auto dispatchDir = [&](VkDescriptorSet descriptorSet, uint32_t operation, uint32_t component, uint32_t factor = 1u) {
     pushConstants._pad0 = operation;
     pushConstants._pad1 = component;
-    pushConstants._pad2 = 0u;
+    pushConstants._pad2 = factor;
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, dirPipeline);
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, corePipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
     vkCmdPushConstants(commandBuffer, corePipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pushConstants), &pushConstants);
-    vkCmdDispatch(commandBuffer, activeGroupsX(), activeGroupsY(), 1);
+    if (operation >= kDirOpReduceX && operation <= kDirOpReducedY) {
+      const uint32_t width = alignedReducedDimension(pushConstants.width, pushConstants.tileOriginX, pushConstants.fullWidth, factor);
+      const uint32_t height = operation == kDirOpReduceX ? pushConstants.height
+        : alignedReducedDimension(pushConstants.height, pushConstants.tileOriginY, pushConstants.fullHeight, factor);
+      vkCmdDispatch(commandBuffer, (width + 31u) / 32u, (height + 7u) / 8u, 1);
+    } else {
+      vkCmdDispatch(commandBuffer, activeGroupsX(), activeGroupsY(), 1);
+    }
     insertComputeBarrier();
+  };
+  auto dispatchWideDir = [&](uint32_t component, uint32_t factor) {
+    const auto &sets = coreFrame.dirDescriptorSets;
+    dispatchDir(sets[4], kDirOpReduceX, component, factor);
+    dispatchDir(sets[7], kDirOpReduceY, component, factor);
+    dispatchDir(sets[8], kDirOpReducedX, component, factor);
+    dispatchDir(sets[7], kDirOpReducedY, component, factor);
+    if (component == 0u)
+      dispatchDir(sets[8], kDirOpReconstruct, component, factor);
+    else
+      dispatchDir(sets[9], kDirOpTailReconstruct, component, factor);
   };
   auto dispatchGrain = [&](VkDescriptorSet descriptorSet, uint32_t operation, uint32_t depth) {
     pushConstants._pad0 = operation;
@@ -6984,14 +7041,23 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     insertComputeBarrier();
     dispatchDir(coreFrame.dirDescriptorSets[0], kDirOpCorrectionFromDensity, 0u);
     if (dirBlurPath) {
-      dispatchDir(coreFrame.dirDescriptorSets[1], kDirOpBlurX, 0u);
-      dispatchDir(coreFrame.dirDescriptorSets[2], kDirOpBlurYStore, 0u);
+      if (dirPlan.reductions[0] > 1u) {
+        dispatchWideDir(0u, dirPlan.reductions[0]);
+      } else {
+        dispatchDir(coreFrame.dirDescriptorSets[1], kDirOpBlurX, 0u);
+        dispatchDir(coreFrame.dirDescriptorSets[2], kDirOpBlurYStore, 0u);
+      }
     }
     if (dirTailPath) {
       dispatchDir(coreFrame.dirDescriptorSets[3], kDirOpTailClear, 0u);
-      for (uint32_t component = 0u; component < 3u; ++component) {
-        dispatchDir(coreFrame.dirDescriptorSets[4], kDirOpTailBlurX, component);
-        dispatchDir(coreFrame.dirDescriptorSets[5], kDirOpTailBlurYAccumulate, component);
+      for (uint32_t component = 0u; component < kDirTailMultipliers.size(); ++component) {
+        const uint32_t factor = dirPlan.reductions[component + 1u];
+        if (factor > 1u) {
+          dispatchWideDir(component + 1u, factor);
+        } else {
+          dispatchDir(coreFrame.dirDescriptorSets[4], kDirOpTailBlurX, component);
+          dispatchDir(coreFrame.dirDescriptorSets[5], kDirOpTailBlurYAccumulate, component);
+        }
       }
     }
     dispatchDir(coreFrame.dirDescriptorSets[6], kDirOpRedevelop, 0u);
@@ -7493,15 +7559,30 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
 
   if (dirPath && !reuseNegativeDensity) {
     addComputePass("spektrafilm_dir_correction_from_density");
+    auto addWideDirPasses = [&](const char *reconstruct) {
+      addComputePass("spektrafilm_dir_reduce_x");
+      addComputePass("spektrafilm_dir_reduce_y");
+      addComputePass("spektrafilm_dir_reduced_blur_x");
+      addComputePass("spektrafilm_dir_reduced_blur_y");
+      addComputePass(reconstruct);
+    };
     if (dirBlurPath) {
-      addComputePass("spektrafilm_dir_blur_x");
-      addComputePass("spektrafilm_dir_blur_y");
+      if (dirPlan.reductions[0] > 1u) {
+        addWideDirPasses("spektrafilm_dir_reconstruct");
+      } else {
+        addComputePass("spektrafilm_dir_blur_x");
+        addComputePass("spektrafilm_dir_blur_y");
+      }
     }
     if (dirTailPath) {
       addComputePass("spektrafilm_dir_tail_clear");
-      for (uint32_t component = 0u; component < 3u; ++component) {
-        addComputePass("spektrafilm_dir_tail_blur_x");
-        addComputePass("spektrafilm_dir_tail_blur_y_accumulate");
+      for (uint32_t component = 0u; component < kDirTailMultipliers.size(); ++component) {
+        if (dirPlan.reductions[component + 1u] > 1u) {
+          addWideDirPasses("spektrafilm_dir_tail_reconstruct");
+        } else {
+          addComputePass("spektrafilm_dir_tail_blur_x");
+          addComputePass("spektrafilm_dir_tail_blur_y_accumulate");
+        }
       }
     }
     addComputePass("spektrafilm_dir_redevelop");

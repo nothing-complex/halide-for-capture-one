@@ -49,7 +49,7 @@ public static partial class StartupHook
             var selection = (IEnumerable)profile.GetMethod("CaptureSelectionSet", Flags)!
                 .Invoke(null, new[] { window, Prop(panel, "Document") })!;
             var item = selection.Cast<object>().Single(entry => Equals(Prop(Prop(entry, "Variant")!, "UUID"), variant));
-            var pending = (Task)Call(spatial, "CaptureBatchSourceAsync", item, CancellationToken.None)!;
+            var pending = (Task)Call(spatial, "CaptureBatchSourceAsync", item, CancellationToken.None, null)!;
             await pending.WaitAsync(TimeSpan.FromSeconds(15));
             var arguments = (string[])Prop(Prop(pending, "Result")!, "Arguments")!;
 
@@ -510,6 +510,19 @@ public static partial class StartupHook
             foreach (var entry in detail) Expect(entry.Key, (FrameworkElement)numbers[entry.Key]!, entry.Wire);
             Check(OpticalWire(panel, spatial, numericDormant).SequenceEqual(numericDormantWire),
                 "the frozen Export computes numeric prerequisites from its snapshot instead of the live controls");
+            const string wideDirKey = "dir-physical";
+            var wideDir = (CheckBox)toggles[wideDirKey]!;
+            Expect(wideDirKey, wideDir, "false");
+            Toggle(wideDirKey, true);
+            Expect(wideDirKey, wideDir, "true");
+            var wideDirLook = Call(spatial, "CaptureSettings")!;
+            Value("dir-diffusion", 0);
+            Expect(wideDirKey, wideDir, null);
+            Check(OpticalWire(panel, spatial, wideDirLook).GetValueOrDefault(wideDirKey) == "true",
+                "the frozen export look retains the wide DIR setting and diffusion width");
+            Call(spatial, "LoadSettings", wideDirLook);
+            Expect(wideDirKey, wideDir, "true");
+            Toggle(wideDirKey, false);
             var numericActive = OpticalWire(panel, spatial);
             Value("halation-boost", 0);
             Expect("halation-boost-range", (FrameworkElement)numbers["halation-boost-range"]!, null);

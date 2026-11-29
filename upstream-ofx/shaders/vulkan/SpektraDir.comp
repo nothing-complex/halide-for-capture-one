@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 layout(local_size_x = 32, local_size_y = 8, local_size_z = 1) in;
 
@@ -9,6 +10,12 @@ const uint kOpTailClear = 3u;
 const uint kOpTailBlurX = 4u;
 const uint kOpTailBlurYAccumulate = 5u;
 const uint kOpRedevelop = 6u;
+const uint kOpReduceX = 7u;
+const uint kOpReduceY = 8u;
+const uint kOpReducedX = 9u;
+const uint kOpReducedY = 10u;
+const uint kOpReconstruct = 11u;
+const uint kOpTailReconstruct = 12u;
 
 const uint kDirMatrix = 0u;
 const uint kDirDensityMax = 9u;
@@ -61,7 +68,7 @@ layout(push_constant) uniform CoreParams {
   uint hanatosHeight;
   uint operation;
   uint component;
-  uint _pad2;
+  uint reduction;
   int filmPushPullMode;
   float filmPushPullStops;
   uint fullWidth;
@@ -92,6 +99,15 @@ vec4 sampleInput0(int x, int y) {
   const uint sy = safeIndex(y, params.height);
   return loadInput0(sy * params.width + sx);
 }
+
+vec4 loadSourcePixel(uint index) { return loadInput0(index); }
+vec4 sampleSource(int x, int y) { return sampleInput0(x, y); }
+
+float gaussianWeight(float offset, float sigma) {
+  return exp(-0.5 * (offset * offset) / max(sigma * sigma, 1.0e-8));
+}
+
+#include "SpektraReducedGaussian.glsl"
 
 float sigmaForMode() {
   if (params.operation == kOpTailBlurX || params.operation == kOpTailBlurYAccumulate) {
@@ -283,8 +299,30 @@ float tailAmplitude(uint component) {
   return component == 0u ? 0.1633 : (component == 1u ? 0.6496 : 0.1870);
 }
 
+void accumulateTail(uint index, vec4 blurred, uint component) {
+  const float weight = clamp(dirFloats[kDirTailWeight], 0.0, 1.0) * tailAmplitude(component);
+  storeBuffer1(index, vec4(loadBuffer1(index).rgb + weight * blurred.rgb, blurred.a));
+}
+
 void main() {
   const uvec2 activeGid = gl_GlobalInvocationID.xy;
+  const uint operation = params.operation;
+  if (operation >= kOpReduceX && operation <= kOpReducedY) {
+    const uint factor = params.reduction;
+    const bool horizontalTent = operation == kOpReduceX;
+    uvec2 extent = reducedExtent(factor);
+    if (horizontalTent) extent.y = params.height;
+    if (any(greaterThanEqual(activeGid, extent))) return;
+    const uint cell = activeGid.y * extent.x + activeGid.x;
+    if (horizontalTent || operation == kOpReduceY) {
+      storeBuffer1(cell, reduceTent(activeGid, extent, factor, horizontalTent));
+    } else {
+      const uint slot = params.component == 0u ? kDirBaseSigma : kDirTailSigma + params.component - 1u;
+      const ivec2 direction = operation == kOpReducedX ? ivec2(1, 0) : ivec2(0, 1);
+      storeBuffer1(cell, blurReduced(activeGid, extent, factor, direction, dirFloats[slot]));
+    }
+    return;
+  }
   const uint activeWidth = params.activeWidth == 0u ? params.width : params.activeWidth;
   const uint activeHeight = params.activeHeight == 0u ? params.height : params.activeHeight;
   if (activeGid.x >= activeWidth || activeGid.y >= activeHeight) {
@@ -312,12 +350,15 @@ void main() {
     return;
   }
   if (params.operation == kOpTailBlurYAccumulate) {
-    const float tailWeight = clamp(dirFloats[kDirTailWeight], 0.0, 1.0);
-    const vec4 blurred = gaussianSampleInput0(gid, sigmaForMode());
-    storeBuffer1(index, vec4(
-      loadBuffer1(index).rgb + tailWeight * tailAmplitude(params.component) * blurred.rgb,
-      blurred.a
-    ));
+    accumulateTail(index, gaussianSampleInput0(gid, sigmaForMode()), params.component);
+    return;
+  }
+  if (operation == kOpReconstruct) {
+    storeBuffer1(index, reconstructReduced(gid, params.reduction));
+    return;
+  }
+  if (operation == kOpTailReconstruct) {
+    accumulateTail(index, reconstructReduced(gid, params.reduction), params.component - 1u);
     return;
   }
   if (params.operation == kOpRedevelop) {

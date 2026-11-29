@@ -184,6 +184,7 @@ struct RenderParams {
   float dirCouplersDiffusionUm = 20.0f;
   float dirCouplersDiffusionTailUm = 200.0f;
   float dirCouplersDiffusionTailWeight = 0.06f;
+  bool dirCouplersPhysical = false;
   float dirCouplersInhibitionSameLayer = 1.0f;
   float dirCouplersInhibitionInterlayer = 1.0f;
   float dirCouplersGammaSameLayerR = 0.336f;

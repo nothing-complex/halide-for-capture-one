@@ -182,7 +182,7 @@ def normalized_gaussian(sigma, cap=None):
     return weights / weights.sum()
 
 
-def measure_dir(exe, long_edges):
+def measure_dir(exe, long_edges, physical=False):
     """Compare the real scan's off-centre response with the finite DIR kernels."""
     cases = []
     base_um, tail_um, tail_weight = 100, 250, .75
@@ -193,14 +193,18 @@ def measure_dir(exe, long_edges):
             centre = width // 2
             colors = np.full((16, width, 4), .18, dtype="<f4")
             colors[:, :, 3] = .625
-            impulse = colors.copy()
-            impulse[:, centre, :3] += .08
             offset = np.arange(width) - centre
             side = offset != 0
             for tail in (False, True):
                 settings = f"{options} --dir-tail-size {tail_um} --dir-tail-weight {tail_weight if tail else 0}"
-                flat = render(exe, colors, film, settings)
-                result = render(exe, impulse, film, settings)
+                args = f"{settings} --dir-physical true" if physical else settings
+                wide_path = math.ceil(3 * max(base_um, tail_um * DIR_TAIL_LOBES[-1][0] if tail else 0) / pitch) > 256
+                impulse = colors.copy()
+                # Spread wide tails over a high-signal line so floating-point
+                # noise in the final scan does not dominate the second moment.
+                impulse[:, centre, :3] += .60 if physical and wide_path else .08
+                flat = render(exe, colors, film, args)
+                result = render(exe, impulse, film, args)
                 if not np.isfinite(result).all() or not np.array_equal(result[..., 3], colors[..., 3]):
                     raise ValueError(f"Invalid DIR scan for {film} mm at {width}.")
                 response = (result[8, :, :3].astype(np.float64) - flat[8, :, :3])[side]
@@ -210,24 +214,29 @@ def measure_dir(exe, long_edges):
                 if np.min(np.abs(mass)) < 1e-4:
                     raise ValueError(f"DIR impulse has too little signal: {film=}, {width=}, {tail=}, {mass=}")
                 shaped = response / mass
-                expected, uncapped = (
+                capped, uncapped = (
                     dir_profile(offset, base_um / pitch, tail_um / pitch, tail_weight if tail else 0, cap)[side]
                     for cap in (256, None)
                 )
-                expected /= expected.sum()
+                capped /= capped.sum()
                 uncapped /= uncapped.sum()
+                expected = uncapped if physical else capped
                 sigma = np.sqrt((offset[side, None] ** 2 * shaped).sum(axis=0)) * pitch
-                expected_sigma = math.sqrt(np.dot(offset[side] ** 2, expected)) * pitch
+                capped_sigma = math.sqrt(np.dot(offset[side] ** 2, capped)) * pitch
                 uncapped_sigma = math.sqrt(np.dot(offset[side] ** 2, uncapped)) * pitch
+                expected_sigma = uncapped_sigma if physical else capped_sigma
                 l1 = np.abs(shaped - expected[:, None]).sum(axis=0)
+                if physical and not wide_path and not np.array_equal(result, render(exe, impulse, film, settings)):
+                    raise ValueError(f"Wide DIR changed a kernel that fits in the original path: {film=}, {width=}, {tail=}.")
                 case = {
                     "mode": "tail_mixture" if tail else "core", "filmFormat": film, "longEdge": width,
                     "channelResponse": mass.tolist(), "measuredSigmaUm": sigma.tolist(),
-                    "cappedReferenceSigmaUm": expected_sigma, "uncappedReferenceSigmaUm": uncapped_sigma,
-                    "maxNormalizedL1": float(l1.max()),
+                    "cappedReferenceSigmaUm": capped_sigma, "uncappedReferenceSigmaUm": uncapped_sigma,
+                    "maxNormalizedL1": float(l1.max()), "widePath": physical and wide_path,
                 }
+                sigma_tolerance = .04 if physical and wide_path else .03
                 if (not np.isfinite(shaped).all() or not np.isfinite(sigma).all()
-                        or np.max(np.abs(sigma / expected_sigma - 1)) > .03
+                        or np.max(np.abs(sigma / expected_sigma - 1)) > sigma_tolerance
                         or l1.max() > .03):
                     raise ValueError(f"DIR response differs from the finite CPU reference: {case}")
                 cases.append(case)
@@ -358,6 +367,7 @@ def main():
     parser.add_argument("--wide-scanner", action="store_true", help="Measure opt-in Vulkan scanner radius and compare with the finite Gaussian.")
     parser.add_argument("--measure-optical-scales", action="store_true")
     parser.add_argument("--measure-dir", action="store_true", help="Compare real Vulkan DIR with the finite CPU reference.")
+    parser.add_argument("--wide-dir", action="store_true", help="Compare opt-in wide DIR with the uncapped CPU reference.")
     parser.add_argument("--measure-production-grain", action="store_true", help="Compare the seeded grain pattern with a CPU convolution.")
     parser.add_argument("--prototype-tent", action="store_true", help="Check an isolated CPU multiscale reference.")
     parser.add_argument("--output", required=True, type=Path)
@@ -376,12 +386,14 @@ def main():
     if args.measure_optical_scales:
         result["rendererSha256"] = sha256(exe.read_bytes()).hexdigest()
         result["opticalScales"] = measure_optical_scales(exe, edges)
-    if args.measure_dir or args.measure_production_grain:
+    if args.measure_dir or args.wide_dir or args.measure_production_grain:
         result["rendererSha256"] = sha256(exe.read_bytes()).hexdigest()
         result["shaderSha256"] = {shader.name: sha256(shader.read_bytes()).hexdigest()
                                   for shader in sorted((exe.parent / "shaders").glob("*.spv"))}
     if args.measure_dir:
         result["dirImpulse"] = measure_dir(exe, edges)
+    if args.wide_dir:
+        result["wideDirImpulse"] = measure_dir(exe, edges, physical=True)
     if args.measure_production_grain:
         result["productionGrain"] = measure_grain(exe, edges)
     if args.prototype_tent:
