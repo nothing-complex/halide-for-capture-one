@@ -28,6 +28,7 @@ internal sealed class ViewerPreview : IDisposable
     private const string ShowViewer = "Show the Viewer to see the live preview.";
     private const string UniqueViewRequired = "Waiting for the selected image to reach a unique view in the Viewer.";
     private const string RecipeProofing = "Capture One is proofing the source image. Turn off Recipe Proofing to resume Spektrafilm.";
+    private const string NamedProofing = "Capture One is showing a named proof profile. Choose Selected Recipe in View → Proof Profile to resume Spektrafilm.";
     private const string BeforeAfterUnavailable = "Switch to the Split View Slider or exit Before/After to see the live preview.";
     private static readonly FieldInfo? ComparisonView = typeof(CompareCapableVariantGridItem).GetField("CompareView", Instance);
     private static readonly PropertyInfo? ComparisonMode = typeof(CompareCapableVariantGridItem).GetProperty("CompareMode", Instance);
@@ -36,6 +37,9 @@ internal sealed class ViewerPreview : IDisposable
         ?.GetProperty("ExternalViewerWindowManager", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
     private static readonly FieldInfo? ExternalViewerWindow = typeof(VariantViewWpf).Assembly
         .GetType("P1.C1.Components.Windows.ExternalViewer.ViewerWindowManager")?.GetField("m_viewerWindow", Instance);
+    private static readonly PropertyInfo? ColorProfileManager = typeof(VariantViewWpf).Assembly.GetType("P1.C1.Program")
+        ?.GetProperty("ColorProfileManager", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+    private static readonly PropertyInfo? SelectedProofProfile = ColorProfileManager?.PropertyType.GetProperty("RealProofProfile", Instance);
     private readonly object window;
     private readonly byte[] sampleBytes = new byte[4];
     private Attachment? attachment;
@@ -50,7 +54,7 @@ internal sealed class ViewerPreview : IDisposable
 
     internal ViewerPreview(object window) => this.window = window;
     internal string? UnavailableReason { get; private set; }
-    internal bool IsPausedForRecipeProofing => UnavailableReason == RecipeProofing;
+    internal bool IsPausedForProofing => UnavailableReason is RecipeProofing or NamedProofing;
     internal bool HasPainted => UnavailableReason is null && attachment is { HasDrawn: true } current
         && ReferenceEquals(current.PaintedBitmap, current.Bitmap) && Availability(current) is null;
     internal event Action? StatusChanged;
@@ -105,7 +109,7 @@ internal sealed class ViewerPreview : IDisposable
         if (disposed) return null;
         try
         {
-            if (ApplicationSettings.Default.IsProofingRecipeSettings) return null;
+            if (ProofingReason(ApplicationSettings.Default) is not null) return null;
             var manager = HostDocumentAccess.Current();
             if (manager?.ActiveDocument() is not { } document || !ApprovedCatalog.IsApproved(manager.ActivePath(), document.Path)
                 || !IsSelected(document, variant) || ReadGrid(document) is not { IsVisible: true } grid
@@ -250,18 +254,29 @@ internal sealed class ViewerPreview : IDisposable
         }
     }
 
-    internal bool PauseForRecipeProofing()
+    internal bool PauseForProofing()
     {
-        if (!ApplicationSettings.Default.IsProofingRecipeSettings)
+        if (ProofingReason(ApplicationSettings.Default) is not { } reason)
             return false;
         ClearRegion();
         DiscardUnpaintedFrame();
-        if (!IsPausedForRecipeProofing)
+        if (UnavailableReason != reason)
         {
-            SetStatus(RecipeProofing);
+            SetStatus(reason);
             if (attachment is { } current) Invalidate(current.View);
         }
         return true;
+    }
+
+    private static string? ProofingReason(ApplicationSettings settings)
+    {
+        if (settings.IsProofingRecipeSettings) return RecipeProofing;
+        if (settings.ProofProfileDisabled || string.IsNullOrWhiteSpace(settings.ProofProfileFileName143)) return null;
+
+        // Capture One stores the selected profile name and may fail to resolve
+        // it later. Require the actual named profile before pausing the film.
+        return ColorProfileManager?.GetValue(null) is { } manager && SelectedProofProfile?.GetValue(manager) is not null
+            ? NamedProofing : null;
     }
 
     internal void Suspend(string reason = InactiveDocument)
@@ -519,8 +534,8 @@ internal sealed class ViewerPreview : IDisposable
         if (!IsSelected(current.Document, current.VariantId))
             return "The selected image changed.";
         var settings = ApplicationSettings.Default;
-        if (settings.IsProofingRecipeSettings)
-            return RecipeProofing;
+        if (ProofingReason(settings) is { } proof)
+            return proof;
         var view = current.View;
         if (settings.FocusMaskEnabled)
             return "Capture One’s focus mask is showing the source image. Turn it off to see the film preview.";

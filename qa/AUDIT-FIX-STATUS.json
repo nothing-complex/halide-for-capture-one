@@ -2124,7 +2124,8 @@
         "The exact Windows 16.4.6 host passed 201 assertions including inspection of the WPF drawing before, during and after native proofing. The opt-in fixture verifies backups and removes only its disposable recent catalog entry. The remaining two preference changes were Capture One's run counters.",
         "The support report identifies the published sRGB bitmap encoding, current native Recipe Proofing status and optional SHA-256 of the Windows ICC associated with the host window. The exact host passed 344 and 348 checks across first launch and restart. On the single available display, the report matched a separate GDI probe of the associated standard sRGB profile.",
         "An offscreen WPF DrawImage fixture compares 18 patches with no ICC tag, an attached alternate ICC and an explicit color conversion. The tag alone leaves all drawn codes unchanged with both bundled alternate profiles. The explicit ProPhoto and Linear Rec.2020 transforms change 16 patches each. Independent LittleCMS comparison agrees to one code for ProPhoto and shows two out-of-gamut red differences of 18 and 3 codes for Linear Rec.2020.",
-        "Query active Windows display paths for the monitor associated with the actual Viewer window. Report SDR, wide color gamut, HDR, undifferentiated Advanced Color, or Unknown separately from the sRGB bitmap encoding and optional associated profile hash. Mirrored targets must agree and a legacy negative answer on Windows 11 remains Unknown. Pass five focused mode checks and 51 licensed support diagnostics. The Windows 11 fixture reports SDR, the expected associated ICC hash, and a visible sRGB Viewer, with no display preference edits or exported images."
+        "Query active Windows display paths for the monitor associated with the actual Viewer window. Report SDR, wide color gamut, HDR, undifferentiated Advanced Color, or Unknown separately from the sRGB bitmap encoding and optional associated profile hash. Mirrored targets must agree and a legacy negative answer on Windows 11 remains Unknown. Pass five focused mode checks and 51 licensed support diagnostics. The Windows 11 fixture reports SDR, the expected associated ICC hash, and a visible sRGB Viewer, with no display preference edits or exported images.",
+        "Pause Spektrafilm Viewer painting and render admission when Capture One resolves an enabled named proof profile independently of the Recipe Proofing toggle. The 35-check licensed 16.4.6 fixture verifies Adobe RGB (1998) and sRGB in the real native proof settings, the native-only drawing, exact cached repaint after disabling proofing and deferred edits without redeveloping the source. The verified donor and preferences are preserved and the run makes zero exports."
       ],
       "evidence_paths": [
         "NativePanel/ViewerPreview.cs",
@@ -2141,14 +2142,16 @@
         ".test-results/host-recipe-proofing-final-20261120/proof-settings-receipt.json",
         "NativePanel/WindowsDisplayColor.cs",
         ".test-results/host-windows-display-color-20261128/display-presentation.json",
-        ".test-results/host-windows-display-color-20261128/host-smoke.log"
+        ".test-results/host-windows-display-color-20261128/host-smoke.log",
+        ".test-results/host-named-proof-profiles-20261129/host-smoke.log",
+        ".test-results/host-named-proof-profiles-20261129/native-proofing-profiles.json"
       ],
       "remaining_work": [
         "Present a calibrated chart on a real nonidentity display and measure both the native Viewer and film overlay. Measure live monitor-profile transitions separately from native source revision. Windows reported one active display in the current session. The offscreen WPF fixture establishes bitmap tag behavior before the desktop compositor.",
         "Separate host paint-context behavior from desktop Advanced Color and validate the final on-screen result with an independent color-managed file viewer.",
         "Route through verified host display transform if possible, otherwise maintain explicit monitor ICC output with per-monitor invalidation.",
         "Separate film output encoding, export destination ICC and monitor display transform in types/UI; avoid double transforms.",
-        "Verify distinct destination profiles, custom proofing, and the documented display mode result on physical HDR and wide-color targets. The known Recipe Proofing toggle is guarded, and owned presentation pixels remain sRGB."
+        "Verify distinct destination profiles and the documented display mode result on physical HDR and wide-color targets. The native Recipe Proofing toggle and resolved named profiles both suspend the film layer. Owned presentation pixels remain sRGB."
       ],
       "original_acceptance_tests": [
         "sRGB, wide-gamut, nonstandard gamma display profiles; move between monitors at 100/150/200% scaling.",

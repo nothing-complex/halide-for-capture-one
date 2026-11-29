@@ -56,6 +56,7 @@ param(
     [string] $ViewerCropProfile,
     [switch] $ViewerStress,
     [switch] $NativeViewerTools,
+    [switch] $NativeProofingProfiles,
     [switch] $ViewerCacheAllowance,
     [switch] $PanelInventory,
     [switch] $NativeEffectExport,
@@ -129,6 +130,14 @@ if ($NativeAlphaFixture) {
             $asset.Length -lt 1 -or $asset.Length -gt 1MB) { throw "Invalid native alpha fixture file: $name" }
         $asset
     })
+    $SkipRestart=$true
+    $ShowTool=$true
+}
+if ($NativeProofingProfiles) {
+    $allowed=@('NativeProofingProfiles','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'The named proof profiles fixture requires its own disposable catalog and verified preferences backup.'
+    }
     $SkipRestart=$true
     $ShowTool=$true
 }
@@ -1045,7 +1054,7 @@ try {
     $env:SPEKTRAFILM_HOST_SMOKE_COLOR_MATRIX=if($ViewerCropProfile){'profile-crop'}elseif($NativeSourceMutations){'source-mutations'}elseif($ColorMatrix){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_STRESS=if($ViewerStress){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_CALIBRATED_VIEWER_ANALYSIS=if($CalibratedViewerAnalysis){'1'}else{$null}
-    $env:SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS=if($NativeViewerTools){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS=if($NativeProofingProfiles){'profiles'}elseif($NativeViewerTools){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE=if($ViewerCacheAllowance){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_PANEL_INVENTORY=if($PanelInventory){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeRetrySourceApproval){'retry-source-approval'}elseif($NativeDeliveryProfileApproval){'delivery-approval'}elseif($NativeExportSelection){'selection'}elseif($NativeEffectExportMatrix){'matrix'}elseif($NativeEffectClone){'clone'}elseif($NativeEffectGrain){'grain'}elseif($NativeEffectCompression){'compression'}elseif($NativeEffectOutputProfiles){'profiles'}elseif($NativeEffectFolders){'folders'}elseif($NativeEffectPanelModes){'panel-modes'}elseif($NativeEffectSourceRevision){'source-revision'}elseif($NativeEffectMaskedSource){'masked-source'}elseif($NativeEffectProfileSidecars){'profile-sidecars'}elseif($NativeEffectRecipeRestart){'recipe-restart'}elseif($NativeEffectRecipeDestination){'recipe-destination'}elseif($NativeEffectInputSharpening){'input-sharpening'}elseif($NativeEffectWatermark){'watermark'}elseif($NativeEffectExport){'1'}else{$null}

@@ -142,7 +142,7 @@ py -3.13 -m pip download --only-binary=:all: --require-hashes -r requirements-lu
 | The Spektrafilm tab is missing after restart | Close every Capture One window and launch again through **Spektrafilm for Capture One**. Open the catalog selected at launch. |
 | Launcher reports a version mismatch | Select the x64 Capture One 16.4.6.2414 installation. |
 | Viewer is slow | Select a smaller Viewer and drag-preview resolution. Lower the grain synthesis sample count if you are using synthesis. |
-| The Viewer shows Capture One’s proofed source | Turn off **Recipe Proofing** to see the Spektrafilm look. Film edits still save while the preview is paused. |
+| The Viewer shows Capture One’s proofed source | Turn off **Recipe Proofing**. If you selected a named profile in **View → Proof Profile**, choose **Selected Recipe** to resume the live film preview. Film edits still save while the preview is paused. |
 | Viewer stops after a processing error | Choose **Retry Viewer** to render the current photo again with its saved look. |
 | Launcher finds an open or busy catalog | Open it in Capture One normally, close it, and retry. |
 | Launcher reports that a network catalog did not respond | Reconnect the share or mapped drive and launch Spektrafilm again. The initial connection check has an eight-second deadline. |

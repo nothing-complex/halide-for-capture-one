@@ -131,6 +131,16 @@ public static partial class StartupHook
                 await TestNativeLookParity(panel, spatial, store, parityDirectory);
                 return;
             }
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS") == "profiles")
+            {
+                var quality = (ComboBox)Field(spatial, "previewSize")!;
+                quality.SelectedItem = quality.ItemsSource.Cast<object>().Single(item => Prop(item, "Id") is "1200");
+                ((CheckBox)Field(panel, "enableSpektraFilm")!).IsChecked = true;
+                Call(spatial, "SetEnabled", true);
+                await TestProofing(panel, spatial, editWhileProofing: true, namedProfiles: true);
+                File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native proof profile assertions");
+                return;
+            }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE") == "1")
             {
                 await TestViewerCacheAllowance(panel, spatial);
@@ -1125,7 +1135,7 @@ public static partial class StartupHook
             "the actual stock pickers search their displayed names");
     }
 
-    static async Task TestProofing(object panel, object spatial, bool editWhileProofing = false)
+    static async Task TestProofing(object panel, object spatial, bool editWhileProofing = false, bool namedProfiles = false)
     {
         if (!File.Exists(Path.Combine(folder, "Capture One user.config.before-proofing")))
             throw new InvalidOperationException("A verified Capture One preferences backup is required for the proofing fixture.");
@@ -1134,6 +1144,8 @@ public static partial class StartupHook
         var settings = type.GetProperty("Default", Flags)!.GetValue(null)!;
         var proofing = type.GetProperty("IsProofingRecipeSettings", Flags)!;
         var original = (bool)proofing.GetValue(settings)!;
+        var disabled = type.GetProperty("ProofProfileDisabled", Flags)!;
+        var originalDisabled = disabled.GetValue(settings);
         var viewer = Field(spatial, "viewer")!;
 
         void CheckReport(bool expected)
@@ -1157,6 +1169,7 @@ public static partial class StartupHook
 
         try
         {
+            disabled.SetValue(settings, true);
             proofing.SetValue(settings, false);
             CheckReport(false);
             await WaitUntil(() => Prop(viewer, "HasPainted") is true && Field(spatial, "frameCurrent") is true,
@@ -1175,12 +1188,67 @@ public static partial class StartupHook
                     .Any(image => ReferenceEquals(image, bitmap)),
                 "leaving native recipe proofing without edits repaints the same cached film bitmap");
             if (editWhileProofing)
-                await CheckEditWhileProofing(bitmap);
+                await CheckEditWhileProofing(bitmap, value => proofing.SetValue(settings, value), "Recipe Proofing");
+            if (namedProfiles)
+                await CheckNamedProofs(painter);
         }
-        finally { proofing.SetValue(settings, original); }
-        Check(Equals(proofing.GetValue(settings), original), "native proofing preference restored after the disposable test");
+        finally
+        {
+            proofing.SetValue(settings, original);
+            disabled.SetValue(settings, originalDisabled);
+        }
+        Check(Equals(proofing.GetValue(settings), original) && Equals(disabled.GetValue(settings), originalDisabled),
+            "native proofing preferences restored after the disposable test");
 
-        async Task CheckEditWhileProofing(object? bitmap)
+        async Task CheckNamedProofs(Visual painter)
+        {
+            var program = app.GetType("P1.C1.Program", true)!;
+            var library = program.GetProperty("ColorProfileLibrary", Flags)!.GetValue(null)!;
+            var manager = program.GetProperty("ColorProfileManager", Flags)!.GetValue(null)!;
+            var originalProfile = Prop(manager, "RealProofProfile");
+            var filename = type.GetProperty("ProofProfileFileName143", Flags)!;
+            var originalFilename = filename.GetValue(settings);
+            var document = Field(panel, "document")!;
+            var readProof = manager.GetType().GetMethods(Flags).Single(method => method.Name == "GetProofingSettings"
+                && method.GetParameters().Length == 1);
+            var profiles = ((IEnumerable)Prop(library, "OutputProfiles")!).Cast<object>().ToArray();
+            var references = new System.Collections.Generic.List<object>();
+            await WaitUntil(() => Prop(viewer, "HasPainted") is true && Field(spatial, "frameCurrent") is true,
+                "the regular Viewer settles before named profile tests");
+            var film = Field(spatial, "viewerFrame");
+            try
+            {
+                disabled.SetValue(settings, false);
+                foreach (var name in new[] { "AdobeRGB1998ProfilePath", "SRGBProfilePath" })
+                {
+                    var path = (string)Prop(library, name)!;
+                    var profile = profiles.First(item => StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileName(Prop(item, "Path") as string),
+                        Path.GetFileName(path)));
+                    Call(manager, "SetProofProfile", profile);
+                    var nativePath = Prop(readProof.Invoke(manager, [document])!, "ProofProfile") as string;
+                    Check(Equals(proofing.GetValue(settings), false) && StringComparer.OrdinalIgnoreCase.Equals(
+                        Path.GetFileName(Prop(profile, "Path") as string), Path.GetFileName(nativePath)),
+                        "Capture One selected the requested named profile independently of Recipe Proofing");
+                    await WaitUntil(() => Prop(viewer, "IsPausedForProofing") is true
+                            && (Prop(viewer, "UnavailableReason") as string)?.Contains("named proof profile", StringComparison.Ordinal) == true
+                            && ImageLayers(painter).Any() && !ImageLayers(painter).Any(image => ReferenceEquals(image, film)),
+                        "the named proof profile shows Capture One’s native image and hides the film layer");
+                    references.Add(new { profile = Path.GetFileName(nativePath), nativeOnly = true });
+                }
+                disabled.SetValue(settings, true);
+                await WaitUntil(() => Prop(viewer, "HasPainted") is true && ImageLayers(painter).Any(image => ReferenceEquals(image, film)),
+                    "disabling the named proof restores the exact cached film frame");
+                await CheckEditWhileProofing(film, active => disabled.SetValue(settings, !active), "the named proof profile");
+                File.WriteAllText(Path.Combine(folder, "native-proofing-profiles.json"), JsonSerializer.Serialize(references));
+            }
+            finally
+            {
+                Call(manager, "SetProofProfile", [originalProfile]);
+                filename.SetValue(settings, originalFilename);
+            }
+        }
+
+        async Task CheckEditWhileProofing(object? bitmap, Action<bool> setProof, string mode)
         {
             var exposure = Field(panel, "exposure")!;
             var sliderValue = exposure.GetType().GetProperty("Value", Flags)!;
@@ -1192,9 +1260,9 @@ public static partial class StartupHook
             var receipt = Prop(renderer, "LastRender");
             try
             {
-                proofing.SetValue(settings, true);
-                await WaitUntil(() => Prop(viewer, "IsPausedForRecipeProofing") is true,
-                    "the Viewer pauses before accepting edits under Recipe Proofing");
+                setProof(true);
+                await WaitUntil(() => Prop(viewer, "IsPausedForProofing") is true,
+                    $"the Viewer pauses before accepting edits under {mode}");
                 sliderValue.SetValue(exposure, edited);
                 await Task.Delay(650);
                 Check(Field(spatial, "queued") is true && Field(spatial, "frameCurrent") is false
@@ -1202,7 +1270,7 @@ public static partial class StartupHook
                     && ReferenceEquals(bitmap, Field(spatial, "viewerFrame")) && ReferenceEquals(source, Prop(session, "Source"))
                     && ReferenceEquals(renderer, Prop(session, "Renderer")) && Equals(receipt, Prop(renderer, "LastRender")),
                     "film edits under native proofing queue without redeveloping the source or rendering a new film frame");
-                proofing.SetValue(settings, false);
+                setProof(false);
                 await WaitUntil(() => Prop(viewer, "HasPainted") is true && Field(spatial, "frameCurrent") is true
                         && !ReferenceEquals(bitmap, Field(spatial, "viewerFrame")) && !Equals(receipt, Prop(renderer, "LastRender")),
                     "leaving proofing renders and displays the deferred film edit");
@@ -1210,7 +1278,7 @@ public static partial class StartupHook
             }
             finally
             {
-                proofing.SetValue(settings, false);
+                setProof(false);
                 sliderValue.SetValue(exposure, before);
             }
         }

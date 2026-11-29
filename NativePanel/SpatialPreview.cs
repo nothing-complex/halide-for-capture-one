@@ -2084,7 +2084,7 @@ internal sealed partial class SpatialPreview : IDisposable
         }
         if (OutputRenderActive || !renderSession.PreviewWorkersExited.IsCompletedSuccessfully)
             return;
-        if ((!queued || selectionUnavailable || originalUnavailable || viewer.IsPausedForRecipeProofing
+        if ((!queued || selectionUnavailable || originalUnavailable || viewer.IsPausedForProofing
                 || renderSession.Pending is not null && !WantsDragPreview)
             && Environment.TickCount64 < nextViewerCheck)
             return;
@@ -2146,7 +2146,7 @@ internal sealed partial class SpatialPreview : IDisposable
             originalUnavailable = false;
             RequestRefresh();
         }
-        if (viewer.PauseForRecipeProofing())
+        if (viewer.PauseForProofing())
         {
             if (renderSession.Pending is { IsCancellationRequested: false } pending)
             {
