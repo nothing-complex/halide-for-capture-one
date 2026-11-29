@@ -767,7 +767,6 @@ internal static class SpektraFilmTool
                 "Spektrafilm" => "Capture One Export includes Spektrafilm for this variant.",
                 "CaptureOne" => "Capture One Export uses the native adjustments for this variant.",
                 "LookUnavailable" => "Reload or recover this look before exporting this variant.",
-                // The bridge warning already advertises the panel export for UsePanel.
                 _ => string.Empty,
             };
             if (exportRouteStatus.Text == text)
@@ -1257,7 +1256,7 @@ internal static class SpektraFilmTool
             var display = opticalPreview.ReadDisplayPresentation();
             return JsonSerializer.Serialize(new
             {
-                SchemaVersion = 5,
+                SchemaVersion = 6,
                 Build = version,
                 CaptureOne = LaunchHealth.HostVersion,
                 RendererProtocol = RendererProtocol.Version,
@@ -1297,7 +1296,12 @@ internal static class SpektraFilmTool
             if (!StocksReady || DisplayedVariant is null) return "Waiting";
             if (storage is "ReadUnavailable" or "RecoveryRequired") return "LookUnavailable";
             if (!IsSpektraFilmEnabled) return "CaptureOne";
-            return ExportBridgeStatus == ExportBridgeState.Connected ? "Spektrafilm" : "UsePanel";
+            return ExportBridgeStatus switch
+            {
+                ExportBridgeState.Connected => "Spektrafilm",
+                ExportBridgeState.Checking => "Waiting",
+                _ => "Unavailable",
+            };
         }
 
         private Task SavePresetAsync() =>

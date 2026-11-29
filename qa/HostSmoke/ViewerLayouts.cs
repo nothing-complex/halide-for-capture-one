@@ -661,7 +661,7 @@ public static partial class StartupHook
             JsonElement DisplayReport()
             {
                 using var report = JsonDocument.Parse((string)Call(panel, "BuildSupportDetails")!);
-                Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 5,
+                Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 6,
                     "support details use the Viewer display source schema");
                 return report.RootElement.GetProperty("ViewerPresentation").Clone();
             }

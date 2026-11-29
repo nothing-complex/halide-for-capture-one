@@ -26,7 +26,7 @@ internal sealed class ExportHook : IDisposable
     private readonly Func<bool> isActive;
     private readonly Func<Guid, bool> wouldLoseSavedLook;
     private readonly Func<Task<bool>> export;
-    private readonly Action<string> reportUnavailable;
+    private readonly Action<string?> reportConfirmation;
     private readonly CommandBinding normal;
     private readonly CommandBinding previous;
     private ExportDialog? dialog;
@@ -36,14 +36,14 @@ internal sealed class ExportHook : IDisposable
     private string? confirmationError;
     private bool disposed;
 
-    internal ExportHook(Forms.Form window, Func<bool> isActive, Func<Task<bool>> export, Action<string> reportUnavailable,
+    internal ExportHook(Forms.Form window, Func<bool> isActive, Func<Task<bool>> export, Action<string?> reportConfirmation,
         Func<Guid, bool> wouldLoseSavedLook)
     {
         this.window = window;
         this.isActive = isActive;
         this.wouldLoseSavedLook = wouldLoseSavedLook;
         this.export = export;
-        this.reportUnavailable = reportUnavailable;
+        this.reportConfirmation = reportConfirmation;
         manager = HostDocumentAccess.Current()
             ?? throw new InvalidOperationException("Capture One’s document manager is unavailable.");
         exportWindow = new(window.GetType());
@@ -109,7 +109,7 @@ internal sealed class ExportHook : IDisposable
                 normal.Original(command, editMultiple);
                 return;
             }
-            if (Busy || dialog is not null || !CheckConfirmationSupport() || !CheckLookReady(editMultiple))
+            if (Busy || dialog is not null || !CheckLookReady(editMultiple))
                 return;
 
             var factory = PrepareDialog(editMultiple);
@@ -201,16 +201,29 @@ internal sealed class ExportHook : IDisposable
     private IDisposable BindConfirmation(System.Windows.Input.ICommand command, bool editMultiple,
         (Guid Primary, Guid[]? Members) offered)
     {
+        IDisposable binding;
         try
         {
-            return NativeExportConfirmation.Attach(command, () => UseNativeConfirmation(editMultiple, offered), Fail);
+            binding = NativeExportConfirmation.Attach(command, () => UseNativeConfirmation(editMultiple, offered), Fail);
         }
         catch (Exception error)
         {
-            confirmationError = "Capture One’s Export confirmation could not be connected. Reopen the Export window to try again.";
-            reportUnavailable("The Export confirmation could not be connected.");
+            confirmationError = "Capture One’s Export confirmation could not be connected. Open Export again to retry the connection.";
+            reportConfirmation(confirmationError);
             StartupHook.Log($"Native Export unsupported [confirmation-adapter]: {error}");
             throw new InvalidOperationException(confirmationError, error);
+        }
+        if (confirmationError is null) return binding;
+        try
+        {
+            reportConfirmation(null);
+            confirmationError = null;
+            return binding;
+        }
+        catch
+        {
+            binding.Dispose();
+            throw;
         }
     }
 

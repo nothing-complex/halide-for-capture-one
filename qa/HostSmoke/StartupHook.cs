@@ -429,6 +429,12 @@ public static partial class StartupHook
                 await TestNativeLookSession(panel, spatial, window, store, variant, exposure, toggle);
                 return;
             }
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS") == "export-reconnect")
+            {
+                TestNativeExportReconnect(exportHook!, panel, window, toggle);
+                File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native Export reconnect assertions");
+                return;
+            }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS") == "1")
             {
                 await TestNativeSupportDiagnostics(hookField, exportHook!, hosted, panel, window, spatial, store, variant, exposure, toggle);
@@ -2177,16 +2183,16 @@ public static partial class StartupHook
                     toggle.IsChecked = true;
                     exposure.GetType().GetProperty("Value", Flags)!.SetValue(exposure, 0.4);
                     Check(warning.Visibility == Visibility.Visible && Prop(panel, "IsSpektraExportActive") is true,
-                        "attach warning survives an edit and direct Export stays available");
+                        "the attach warning survives an edit and the film look stays enabled");
                     var details = Prop(panel, "ExportBridgeStatus")!;
                     const string privateText = @"C:\Fixture User\Do not share my raw.CR3";
                     Call(panel, "SetExportBridgeStatus", details, privateText);
                     var report = (string)Call(panel, "BuildSupportDetails")!;
                     using var support = JsonDocument.Parse(report);
-                    Check(support.RootElement.GetProperty("NativeExportRoute").GetString() == "UsePanel"
+                    Check(support.RootElement.GetProperty("NativeExportRoute").GetString() == "Unavailable"
                         && support.RootElement.GetProperty("NativeExportBridge").GetString() == "Unavailable"
                         && !report.Contains("Fixture User", StringComparison.Ordinal),
-                        "redacted support details identify the alternate Export route without including native error paths");
+                        "redacted support details identify the unavailable native Export route without including native error paths");
                 }
                 finally { callbacks.SetValue(command, original); }
             }
@@ -2206,7 +2212,7 @@ public static partial class StartupHook
                 "Controls", "Viewer", "ViewerPresentation", "NativeExportBridge", "NativeExportRoute", "LookStorage", "DroppedLogEntries" })
                 && report.RootElement.GetProperty("NativeExportRoute").GetString() == "Spektrafilm",
                 "support details contain only allow-listed versions and states after native Export reconnects");
-            Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 5
+            Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 6
                 && presentation.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.Ordinal)
                     .SetEquals(new[] { "Encoding", "RecipeProofing", "WindowsDisplaySource", "WindowsDisplayColorMode", "WindowsAssociatedIccSha256",
                         "CaptureOneViewerIccSha256", "SpektrafilmAnalysisInput", "CaptureOneAnalysisInput" })
@@ -2289,8 +2295,8 @@ public static partial class StartupHook
 
             bridge = Activator.CreateInstance(original.GetType(), Flags, null,
                 new object[] { window, (Func<bool>)(() => Prop(panel, "IsSpektraExportActive") is true), (Func<Task<bool>>)Start,
-                    (Action<string>)(message => Call(panel, "SetExportBridgeStatus", Prop(panel, "ExportBridgeStatus")!.GetType()
-                        .GetField("Unavailable")!.GetValue(null), message)),
+                    (Action<string?>)(message => Call(panel, "SetExportBridgeStatus", Prop(panel, "ExportBridgeStatus")!.GetType()
+                        .GetField(message is null ? "Connected" : "Unavailable")!.GetValue(null), message)),
                     (Func<Guid, bool>)(variant => Call(hosted, "WouldLoseSavedLook", variant) is true) }, null)!;
             var destinations = ((Delegate)Field(bridge, "destinations")!).DynamicInvoke()!;
             var enabled = ((IEnumerable)Prop(destinations, "EnabledDestinations")!).Cast<object>().ToArray();

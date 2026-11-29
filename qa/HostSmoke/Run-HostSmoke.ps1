@@ -43,6 +43,7 @@ param(
     [switch] $NativeNumberedBatchCrash,
     [switch] $NativeVariantLineage,
     [switch] $NativeSupportDiagnostics,
+    [switch] $NativeExportReconnect,
     [switch] $NativeLookSession,
     [string] $NativeLookParityDirectory,
     [switch] $RecordNativeLookSources,
@@ -230,6 +231,13 @@ if ($NativeBatchExport) {
         throw 'Native batch export needs its own copied four-RAW catalog and verified preferences backup.'
     }
     if (!$NativeBatchExportCrash) { $SkipRestart=$true }
+}
+if ($NativeExportReconnect) {
+    $allowed=@('NativeExportReconnect','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'Native Export reconnect verification needs its own copied catalog and native preferences backup.'
+    }
+    $NativeSupportDiagnostics=$true
 }
 if ($NativeSupportDiagnostics) {
     if (!$NativeSettingsConfig -or $PackagedRuntime -or $UpgradeFromPackage -or $CatalogIsolation -or $ConcurrentCatalogs -or
@@ -782,7 +790,7 @@ function Get-ScopedNativeFolder([string] $name) {
     }
     return $directory
 }
-if ($ApprovedConcurrentCatalogs -or $NativeBatchExport -or $NativeExportInterruption -in @('Published','PublishedNumbered') -or $NativeExportSelection -or $NativeOriginalReplacement -or $NativeDeliveryProfileApproval -or $NativeRetrySourceApproval -or $NativeEffectCompression -or $NativeEffectOutputProfiles -or $NativeEffectFolders -or $NativeEffectSourceRevision -or $NativeEffectMaskedSource -or $NativeEffectProfileSidecars -or $NativeEffectRecipeRestart -or $NativeEffectRecipeDestination -or $NativeMultiRecipeExport -or $NativeEffectInputSharpening -or $NativeEffectWatermark) {
+if ($NativeExportReconnect -or $ApprovedConcurrentCatalogs -or $NativeBatchExport -or $NativeExportInterruption -in @('Published','PublishedNumbered') -or $NativeExportSelection -or $NativeOriginalReplacement -or $NativeDeliveryProfileApproval -or $NativeRetrySourceApproval -or $NativeEffectCompression -or $NativeEffectOutputProfiles -or $NativeEffectFolders -or $NativeEffectSourceRevision -or $NativeEffectMaskedSource -or $NativeEffectProfileSidecars -or $NativeEffectRecipeRestart -or $NativeEffectRecipeDestination -or $NativeMultiRecipeExport -or $NativeEffectInputSharpening -or $NativeEffectWatermark) {
     $recipeRoot=Get-ScopedNativeFolder $recipeFolderName
     $nativeRecipes=$recipeRoot.FullName
     $recipeBackup=Join-Path $folder 'native-recipes-before-test'
@@ -1111,7 +1119,7 @@ try {
     $env:SPEKTRAFILM_HOST_OPTICAL_AVAILABILITY=if($NativeOpticalAvailability){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_BATCH_EXPORT=if($NativeNumberedBatchCrash){'numbered-crash'}elseif($NativeBatchExportCrash){'crash'}elseif($NativeBatchRecipeSnapshot){'recipe-snapshot'}elseif($NativeBatchExport){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VARIANT_LINEAGE=if($NativeVariantLineage){'1'}else{$null}
-    $env:SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS=if($NativeSupportDiagnostics){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS=if($NativeExportReconnect){'export-reconnect'}elseif($NativeSupportDiagnostics){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_LOOK_SESSION=if($NativeLookSession){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_LOOK_PARITY=$NativeLookParityDirectory
     $env:SPEKTRAFILM_HOST_RECORD_LOOK_SOURCES=if($RecordNativeLookSources){'1'}else{$null}

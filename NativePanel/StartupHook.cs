@@ -390,7 +390,8 @@ internal static class StartupHook
         {
             exportHook = new ExportHook(form, () => hosted.IsSpektraExportActive,
                 () => hosted.ExportAsync(exportHook?.Dialog),
-                detail => hosted.SetExportBridgeStatus(ExportBridgeState.Unavailable, detail),
+                detail => hosted.SetExportBridgeStatus(
+                    detail is null ? ExportBridgeState.Connected : ExportBridgeState.Unavailable, detail),
                 hosted.WouldLoseSavedLook)
             {
                 Batch = new(hosted.ExportBatchAsync, () => hosted.BatchExportReady, hosted.NeedsBatchLook),
@@ -400,7 +401,8 @@ internal static class StartupHook
         }
         catch (Exception error)
         {
-            hosted.SetExportBridgeStatus(ExportBridgeState.Unavailable, error.GetBaseException().Message);
+            hosted.SetExportBridgeStatus(ExportBridgeState.Unavailable,
+                "Restart Capture One using the Spektrafilm shortcut to reconnect Export.");
             Log($"{BrandName} could not bind the native Export command [document-commands]: {error}");
         }
     }

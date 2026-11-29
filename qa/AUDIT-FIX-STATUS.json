@@ -2286,7 +2286,8 @@
         "The panel identifies the native Export route for the current variant, including master off, zero look strength and an unavailable saved look. Native export binding, look durability and terminal Viewer processing failures emit separate typed events with allow-listed fields.",
         "The disposable licensed host passes 47 checks covering missing native callbacks, an unavailable saved-look read, a real sharing failure during a slider save, an absent Viewer worker, separate simultaneous warnings, and recovery of the exact saved edit. The source catalog verifies. The clipboard fixture sees rich data in the interactive clipboard and leaves it intact. The updated 16.4 and 16.7 reference builds still match across all 563 compiled host references.",
         "Copy support details now retries clipboard contention asynchronously on the host UI thread. A newer clipboard sequence ends the retry and tool teardown cancels it. A licensed 16.4 fixture held the real Windows clipboard from a separate worker and exercised the native menu while Viewer and durability faults were active. It verified that the command yielded to the UI, reported the busy clipboard, and left the clipboard sequence unchanged. All 50 native diagnostics checks and 873 state checks passed.",
-        "Write the launch health receipt on a background worker with one pending snapshot. A newer state supersedes an in-flight write before its atomic rename. Retain the schema and the existing process and session validation. Verify that a held writer discards 128 intermediate updates and publishes Closed, and that an identical snapshot retries after an I/O error. Pass 1136 state checks and 11 launcher-reader checks in each PowerShell version. The licensed 16.4.6 launch reaches Ready with native Export connected and passes 235 slider checks without exporting an image."
+        "Write the launch health receipt on a background worker with one pending snapshot. A newer state supersedes an in-flight write before its atomic rename. Retain the schema and the existing process and session validation. Verify that a held writer discards 128 intermediate updates and publishes Closed, and that an identical snapshot retries after an I/O error. Pass 1136 state checks and 11 launcher-reader checks in each PowerShell version. The licensed 16.4.6 launch reaches Ready with native Export connected and passes 235 slider checks without exporting an image.",
+        "Recover a failed native Export confirmation binding on the next real Export command. Keep the film look enabled and leave Previous Settings blocked until successful confirmation reconnects the bridge. The warning identifies the retry and the schema 6 support report says the native route is unavailable. A bridge that fails while attaching directs the user to the shortcut. Pass 18 licensed Capture One 16.4.6 checks with an invalid confirmation callback, the actual reopened dialog, restored confirmation and clean cancellation. The donor and all nine recipes verify. No images are exported."
       ],
       "evidence_paths": [
         "NativePanel/SpektraFilmTool.cs",
@@ -2311,7 +2312,9 @@
         ".test-results/launch-status-queue-20261129/state.log",
         ".test-results/launch-status-queue-20261129/native-handshake.json",
         ".test-results/host-launch-status-queue-20261129/host-smoke.log",
-        ".test-results/host-launch-status-clean-20261129/host-smoke.log"
+        ".test-results/host-launch-status-clean-20261129/host-smoke.log",
+        "NativePanel/ExportHook.cs",
+        ".test-results/host-native-export-reconnect-20261129/host-smoke.log"
       ],
       "remaining_work": [
         "Shelved successful Windows clipboard verification until an empty or plain-text clipboard is available. The licensed native menu test previously protected rich data and skipped copying. The isolated Windows station probe failed. A November 28 Win32 format-only check still found rich data and made no writes. Ten-minute native interaction telemetry is tracked under VE-17.",

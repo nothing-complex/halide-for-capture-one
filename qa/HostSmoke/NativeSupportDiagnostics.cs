@@ -15,6 +15,47 @@ using System.Windows.Input;
 
 public static partial class StartupHook
 {
+    private static void TestNativeExportReconnect(object bridge, object panel, object window, CheckBox toggle)
+    {
+        var previousToggle = toggle.IsChecked;
+        var warning = (TextBlock)Field(panel, "exportBridgeStatus")!;
+        var route = (TextBlock)Field(panel, "exportRouteStatus")!;
+        try
+        {
+            toggle.IsChecked = true;
+            var invalid = new FixtureCommand(new Func<bool>(new MissingClosureField().Execute));
+            try
+            {
+                Call(bridge, "BindConfirmation", invalid, false, Call(bridge, "CaptureOffer", false));
+                throw new InvalidDataException("The confirmation adapter accepted the invalid test command.");
+            }
+            catch (TargetInvocationException error) when (error.InnerException is InvalidOperationException) { }
+            using (var report = JsonDocument.Parse((string)Call(panel, "BuildSupportDetails")!))
+                Check(warning.IsVisible && warning.Text.Contains("Open Export again", StringComparison.Ordinal)
+                    && report.RootElement.GetProperty("NativeExportRoute").GetString() == "Unavailable"
+                    && report.RootElement.GetProperty("SchemaVersion").GetInt32() == 6
+                    && toggle.IsChecked == true && Field(bridge, "confirmationError") is not null,
+                    "the native warning and support details identify the unavailable Export route while preserving the look");
+
+            var command = Field(Field(bridge, "normal")!, "command")!;
+            ShowNativeExportDialog(bridge, window, command, () =>
+            {
+                if (Prop(bridge, "Dialog") is not Window { IsVisible: true } owner
+                    || owner.DataContext is not { } model || Prop(model, "ExportCommand") is not ICommand confirm
+                    || !confirm.CanExecute(null)) return false;
+                Check(Prop(panel, "ExportBridgeStatus")?.ToString() == "Connected" && !warning.IsVisible
+                    && Field(bridge, "confirmationError") is null && route.Text.Contains("includes Spektrafilm", StringComparison.Ordinal),
+                    "reopening the real native dialog reconnects Export and clears the warning without a tool restart");
+                owner.Close();
+                return true;
+            });
+            Check(Prop(bridge, "Dialog") is null && Prop(window, "ExportDialogWindow") is null
+                && !Directory.Exists(Path.Combine(folder, "Export jobs")),
+                "canceling the reopened dialog clears the native owner and accepts no export");
+        }
+        finally { toggle.IsChecked = previousToggle; }
+    }
+
     private static async Task TestNativeSupportDiagnostics(FieldInfo hookField, object exportHook, object hosted,
         object panel, object window, object spatial, object store, Guid variant, object exposure, CheckBox toggle)
     {
@@ -23,7 +64,7 @@ public static partial class StartupHook
             var report = support.RootElement;
             var presentation = report.GetProperty("ViewerPresentation");
             var mode = presentation.GetProperty("WindowsDisplayColorMode").GetString();
-            Check(report.GetProperty("SchemaVersion").GetInt32() == 5
+            Check(report.GetProperty("SchemaVersion").GetInt32() == 6
                 && presentation.GetProperty("Encoding").GetString() == "sRGB"
                 && presentation.GetProperty("WindowsDisplaySource").GetString() is "Viewer" or "MainWindow"
                 && mode is "Unknown" or "Sdr" or "WideColor" or "Hdr" or "AdvancedColor",
