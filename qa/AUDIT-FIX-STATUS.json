@@ -2347,7 +2347,8 @@
         "The two preflash colour options and fourteen DIR inhibition and optical options are omitted when their stage is bypassed. Both stage drivers use the value admitted by the six-decimal command formatter. Separate GPU tests for preflash and DIR show exact bypass parity across packed preview, float preview and float export, and an output change with each stage enabled.",
         "Verify input spectral gamut compression on the physical Vulkan worker with 54 in-memory ProPhoto chart renders. Omitting the option or setting either boolean yields byte-identical Mallett preview and export across Print Simulation and both Scan Negative outputs. Both Hanatos methods change their pixels when the switch changes. The native UI and shared request builder follow that distinction and restore the archived choice when the user switches back.",
         "Grain Synthesis disables Samples at zero Observation width and Radius quantile at the fixed-radius cutoff. The native controls and shared Viewer and Export arguments use the same worker thresholds and restore staged settings when the stage becomes active. Pass 121 licensed control assertions and 1,151 state and recovery assertions.",
-        "Disable and omit synthesis particle settings at zero Grain Synthesis Amount while preserving the amount and independent final density blur. Disable and omit the physical scanner radius toggle when the scanner radius is zero, keeping the selected value for reactivation. Numeric optical conditions recognize values that round to zero in the worker request. Shared Viewer and Export arguments preserve staged state and restore it immediately when either driver increases. Pass 136 licensed Capture One 16.4.6 control assertions, 1,235 state and recovery assertions, and 24 in-memory Vulkan frames. Removing staged inactive parameters is byte-exact in Print Simulation and inverted Scan across both float routes. Active final blur and nonzero scanner radius change the RGB output as expected. Alpha matches between each omission and active-control comparison. The donor verifies and no image files are written."
+        "Disable and omit synthesis particle settings at zero Grain Synthesis Amount while preserving the amount and independent final density blur. Disable and omit the physical scanner radius toggle when the scanner radius is zero, keeping the selected value for reactivation. Numeric optical conditions recognize values that round to zero in the worker request. Shared Viewer and Export arguments preserve staged state and restore it immediately when either driver increases. Pass 136 licensed Capture One 16.4.6 control assertions, 1,235 state and recovery assertions, and 24 in-memory Vulkan frames. Removing staged inactive parameters is byte-exact in Print Simulation and inverted Scan across both float routes. Active final blur and nonzero scanner radius change the RGB output as expected. Alpha matches between each omission and active-control comparison. The donor verifies and no image files are written.",
+        "Check every input profile when the native chooser opens and validate an actual choice before saving it. Missing or unreadable profiles and invalid bundled profile fingerprints disable selection and expose the reason through the native menu. A loaded look retains its original encoding and the Viewer suspends its pixels while the file is unavailable. Restoring the exact ICC re-enables the menu item and automatically paints a new native RGB16 result. The focused licensed 16.4.6 test passes 25 assertions with a missing and a corrupted isolated ProPhoto ICC, an unchanged donor and no image writes."
       ],
       "evidence_paths": [
         "stocks.json",
@@ -2389,11 +2390,13 @@
         ".test-results/grain-synthesis-shortcuts-20261129/vulkan-smoke.log",
         ".test-results/host-optical-inactive-values-20261129/host-smoke.log",
         ".test-results/optical-inactive-values-20261129/state.log",
-        ".test-results/optical-inactive-values-20261129/gpu.json"
+        ".test-results/optical-inactive-values-20261129/gpu.json",
+        ".test-results/host-input-profile-picker-focused-20261129/host-smoke.log",
+        ".test-results/host-color-matrix-profile-guard-20261120"
       ],
       "remaining_work": [
         "Keep the tested backend prerequisites synchronized when adding controls or appearance versions, including the verified v1 interpretation. The shared optical rules now cover the zero-amount synthesis blend and the zero-radius scanner toggle. New host input encodings still require native colour reference evidence.",
-        "Check host colour generation against native reference probes on each supported host; a worker accepting an encoding does not prove the exact native RAW transform."
+        "The licensed 16.4.6 four-RAW reference matrix verifies the four offered encodings independently. Repeat the native colour reference probes for any newly admitted host build. The menu checks profile availability and bundled ICC fingerprints when the user chooses an encoding."
       ],
       "original_acceptance_tests": [
         "Mapping completeness and min/default/max round trip",

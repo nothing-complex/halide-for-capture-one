@@ -15,6 +15,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -77,6 +78,7 @@ internal sealed partial class SpatialPreview : IDisposable
         ItemsSource = OpticalControls.Inputs,
         SelectedIndex = 0,
     };
+    private readonly Dictionary<PreviewInputSpace, string> unavailableInputProfiles = new();
     private readonly ComboBox outputSpace = new() { DisplayMemberPath = nameof(OpticalOption.Label), ItemsSource = OpticalControls.Outputs, SelectedIndex = 0 };
     private readonly ComboBox previewSize = new() { DisplayMemberPath = nameof(Choice.Label), ItemsSource = PreviewSizes, SelectedIndex = 0 };
     private readonly ComboBox dragPreviewSize = new()
@@ -390,7 +392,18 @@ internal sealed partial class SpatialPreview : IDisposable
         });
 
         var color = new StackPanel();
-        AddPreviewChoice(color, inputSpace, "input-color", "Input color space", OpticalControls.Inputs[0].Label);
+        AddLabeledChoice(color, inputSpace, "input-color", "Input color space", OpticalControls.Inputs[0].Label);
+        inputSpace.DropDownOpened += (_, _) =>
+        {
+            foreach (var profile in OpticalControls.Inputs) ReadInputProfile(profile.Space);
+            UpdateInputProfileItems();
+        };
+        inputSpace.ItemContainerGenerator.StatusChanged += (_, _) =>
+        {
+            if (inputSpace.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated)
+                UpdateInputProfileItems();
+        };
+        inputSpace.SelectionChanged += ChangeInputProfile;
         AddPreviewChoice(color, outputSpace, "output-color", "Render output encoding", OpticalControls.Outputs[0].Label);
         body.Children.Add(Section("optics-color-management", "Color management", color));
 
@@ -2025,22 +2038,75 @@ internal sealed partial class SpatialPreview : IDisposable
             return checkedProfileHash is not null;
         checkedProfileSpace = space;
         nextProfileCheck = now + 1000;
-        try
+        var (hash, error) = ReadInputProfile(space);
+        if (hash is not null)
         {
-            var (_, hash) = HostImageSource.ResolvePreviewProfile(space);
             if (string.Equals(checkedProfileHash, hash, StringComparison.Ordinal)) return true;
             if (checkedProfileHash is not null) InvalidateSourceProfile();
             else RequestRefresh();
             checkedProfileHash = hash;
             return true;
         }
+        if (checkedProfileHash is not null) InvalidateSourceProfile();
+        checkedProfileHash = null;
+        ClearFrame(error!);
+        return false;
+    }
+
+    private (string? Hash, Exception? Error) ReadInputProfile(PreviewInputSpace space)
+    {
+        try
+        {
+            var (_, hash) = HostImageSource.ResolvePreviewProfile(space);
+            if (unavailableInputProfiles.Remove(space)) UpdateInputProfileItems();
+            return (hash, null);
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
         {
-            if (checkedProfileHash is not null) InvalidateSourceProfile();
-            checkedProfileHash = null;
-            ClearFrame(error);
-            return false;
+            var reason = error.GetBaseException().Message;
+            if (unavailableInputProfiles.GetValueOrDefault(space) != reason)
+            {
+                unavailableInputProfiles[space] = reason;
+                UpdateInputProfileItems();
+            }
+            return (null, error);
         }
+    }
+
+    private void UpdateInputProfileItems()
+    {
+        foreach (var profile in OpticalControls.Inputs)
+        {
+            if (inputSpace.ItemContainerGenerator.ContainerFromItem(profile) is not ComboBoxItem item) continue;
+            var reason = unavailableInputProfiles.GetValueOrDefault(profile.Space);
+            if (reason is null)
+            {
+                item.ClearValue(UIElement.IsEnabledProperty);
+                item.ClearValue(FrameworkElement.ToolTipProperty);
+            }
+            else
+            {
+                item.IsEnabled = false;
+                item.ToolTip = reason;
+                ToolTipService.SetShowOnDisabled(item, true);
+            }
+            AutomationProperties.SetItemStatus(item, reason ?? string.Empty);
+        }
+    }
+
+    private void ChangeInputProfile(object sender, SelectionChangedEventArgs args)
+    {
+        if (loading || disposed) return;
+        if (inputSpace.SelectedItem is OpticalInput input && ReadInputProfile(input.Space).Error is null)
+        {
+            OnSettingsChanged();
+            return;
+        }
+        // A saved look can retain its unavailable encoding, while a new
+        // choice must pass the same profile check used by native development.
+        loading = true;
+        try { inputSpace.SelectedItem = args.RemovedItems.OfType<OpticalInput>().FirstOrDefault() ?? OpticalControls.Inputs[0]; }
+        finally { loading = false; }
     }
 
     private void InvalidateSourceProfile()

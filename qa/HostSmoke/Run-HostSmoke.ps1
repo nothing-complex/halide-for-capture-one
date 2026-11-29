@@ -54,6 +54,7 @@ param(
     [ValidateSet('Normal','Minimized')][string] $LaunchWindowStyle='Normal',
     [switch] $ShowTool,
     [switch] $ColorMatrix,
+    [switch] $NativeInputProfileAvailability,
     [switch] $NativeSourceMutations,
     [string] $ViewerCropProfile,
     [switch] $ViewerStress,
@@ -404,6 +405,14 @@ if ($NativeSourceMutations) {
     if (!$NativeSettingsConfig) { throw 'The native source mutation matrix requires a verified preferences backup.' }
     $ColorMatrix=$true
     $SkipRestart=$true
+}
+if ($NativeInputProfileAvailability) {
+    $allowed=@('NativeInputProfileAvailability','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'Input-profile availability verification needs its own copied runtime and native preferences backup.'
+    }
+    $SkipRestart=$true
+    $ShowTool=$true
 }
 if ($ViewerCropProfile) {
     if (!$NativeSettingsConfig -or $NativeSourceMutations -or $ColorMatrix -or $PackagedRuntime -or $UpgradeFromPackage -or
@@ -1071,7 +1080,7 @@ try {
     $env:SPEKTRAFILM_DATA_ROOT=$folder
     $env:SPEKTRAFILM_PANEL_LOG=Join-Path $folder 'panel.log'
     $env:SPEKTRAFILM_HOST_SMOKE=$folder
-    $env:SPEKTRAFILM_HOST_SMOKE_COLOR_MATRIX=if($ViewerCropProfile){'profile-crop'}elseif($NativeSourceMutations){'source-mutations'}elseif($ColorMatrix){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_SMOKE_COLOR_MATRIX=if($NativeInputProfileAvailability){'input-availability'}elseif($ViewerCropProfile){'profile-crop'}elseif($NativeSourceMutations){'source-mutations'}elseif($ColorMatrix){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_STRESS=if($ViewerStress){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_CALIBRATED_VIEWER_ANALYSIS=if($CalibratedViewerAnalysis){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS=if($NativeProofingProfiles){'profiles'}elseif($NativeViewerTools){'1'}else{$null}

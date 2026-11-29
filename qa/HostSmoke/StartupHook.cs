@@ -297,6 +297,15 @@ public static partial class StartupHook
                 await TestNativeProfileCrop(panelAssembly!, panel, spatial, window, variant);
                 return;
             }
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_SMOKE_COLOR_MATRIX") == "input-availability")
+            {
+                var assembly = panelAssembly!;
+                var inputHost = assembly.GetType("HostImageSource", true)!;
+                var inputTarget = assembly.GetType("HostProfile", true)!.GetMethod("CaptureTarget", Flags)!.Invoke(null, new[] { window })!;
+                await TestInputProfileReplacement(inputHost, window, inputTarget, spatial, verifyPicker: true);
+                File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native input profile availability assertions");
+                return;
+            }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_VIEWER_STRESS") == "1")
             {
                 ((CheckBox)Field(panel, "enableSpektraFilm")!).IsChecked = true;

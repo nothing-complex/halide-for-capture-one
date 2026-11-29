@@ -6,11 +6,13 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 
 public static partial class StartupHook
 {
-    private static async Task TestInputProfileReplacement(Type host, object window, object target, object spatial)
+    private static async Task TestInputProfileReplacement(Type host, object window, object target, object spatial, bool verifyPicker = false)
     {
         var input = (ComboBox)Field(spatial, "inputSpace")!;
         var priorInput = input.SelectedItem;
@@ -18,6 +20,7 @@ public static partial class StartupHook
         var priorQuality = quality.SelectedItem;
         var priorEnabled = Field(spatial, "enabled") is true;
         var selected = input.ItemsSource.Cast<object>().Single(item => Prop(item, "Id") is "prophoto");
+        var fallback = input.ItemsSource.Cast<object>().Single(item => Prop(item, "Id") is "srgb");
         var encoding = Prop(selected, "Space")!;
         var viewer = Field(spatial, "viewer")!;
         var status = (TextBlock)Field(spatial, "status")!;
@@ -44,8 +47,33 @@ public static partial class StartupHook
                 await Task.Delay(60);
             }
         }
+        async Task VerifyMenu(string? unavailable)
+        {
+            input.IsDropDownOpen = true;
+            try
+            {
+                await WaitFor(() => input.ItemContainerGenerator.ContainerFromItem(selected) is ComboBoxItem,
+                    "Native Capture One did not generate the input colour-space menu.");
+                var choice = (ComboBoxItem)input.ItemContainerGenerator.ContainerFromItem(selected);
+                var other = (ComboBoxItem)input.ItemContainerGenerator.ContainerFromItem(fallback);
+                var reason = AutomationProperties.GetItemStatus(choice);
+                Check(other.IsEnabled && choice.IsEnabled == (unavailable is null)
+                    && (unavailable is null ? reason.Length == 0 : reason.Contains(unavailable, StringComparison.OrdinalIgnoreCase)),
+                    unavailable is null ? "the input menu offers the verified sRGB and ProPhoto profiles"
+                        : "the input menu disables only the unavailable profile and exposes the reason to accessibility clients");
+            }
+            finally { input.IsDropDownOpen = false; }
+        }
+        var expanders = new System.Collections.Generic.List<(Expander Section, bool Expanded)>();
         try
         {
+            if (verifyPicker)
+            {
+                for (DependencyObject? parent = input; parent is not null; parent = LogicalTreeHelper.GetParent(parent))
+                    if (parent is Expander section) expanders.Add((section, section.IsExpanded));
+                foreach (var (section, _) in expanders) section.IsExpanded = true;
+                await VerifyMenu(null);
+            }
             quality.SelectedItem = quality.ItemsSource.Cast<object>().Single(item => Prop(item, "Id") is "2048");
             input.SelectedItem = selected;
             Call(spatial, "SetEnabled", true);
@@ -54,7 +82,8 @@ public static partial class StartupHook
                 "The native source did not finish its outstanding work before replacement.");
             var first = Source()!;
             var bitmap = Field(spatial, "viewerFrame");
-            var captured = host.GetMethod("Capture", Flags)!.Invoke(null, new[] { window, target, encoding, false })!;
+            var captured = verifyPicker ? null
+                : host.GetMethod("Capture", Flags)!.Invoke(null, new[] { window, target, encoding, false });
             var corrupt = (byte[])original.Clone();
             corrupt[^1] ^= 1;
             File.WriteAllBytes(path, corrupt);
@@ -64,20 +93,36 @@ public static partial class StartupHook
             var detection = Stopwatch.GetElapsedTime(replaced).TotalMilliseconds;
             Check(ReferenceEquals(input.SelectedItem, selected) && !ReferenceEquals(bitmap, Field(spatial, "viewerFrame")),
                 "an externally changed input ICC suspends pixels while preserving the selected input encoding");
-            try
+            if (captured is not null)
             {
-                await Task.Run(() => Call(captured, "RenderScaledPreview", 720, CancellationToken.None));
-                throw new InvalidOperationException("A captured source used the replacement ICC with the old profile fingerprint.");
+                try
+                {
+                    await Task.Run(() => Call(captured, "RenderScaledPreview", 720, CancellationToken.None));
+                    throw new InvalidOperationException("A captured source used the replacement ICC with the old profile fingerprint.");
+                }
+                catch (TargetInvocationException error) when (error.GetBaseException() is IOException failure
+                    && failure.Message.Contains("profile changed", StringComparison.Ordinal))
+                {
+                    Check(true, "an already captured render refuses to develop with a replacement profile");
+                }
             }
-            catch (TargetInvocationException error) when (error.GetBaseException() is IOException failure
-                && failure.Message.Contains("profile changed", StringComparison.Ordinal))
+            if (verifyPicker)
             {
-                Check(true, "an already captured render refuses to develop with a replacement profile");
+                await VerifyMenu("invalid");
+                var saved = Call(spatial, "CaptureSettings")!;
+                input.SelectedItem = fallback;
+                input.SelectedItem = selected;
+                Check(ReferenceEquals(input.SelectedItem, fallback), "an unavailable profile cannot replace an active choice");
+                Call(spatial, "LoadSettings", saved);
+                Check(ReferenceEquals(input.SelectedItem, selected), "loading a saved look still preserves its exact missing encoding");
+                File.Delete(path);
+                await VerifyMenu("missing");
             }
             File.WriteAllBytes(path, File.ReadAllBytes(backup));
             await WaitFor(() => HasVerifiedImage(first), "Restoring the original ICC did not automatically rebuild the preview.");
             Check(!ReferenceEquals(bitmap, Field(spatial, "viewerFrame")) && File.ReadAllBytes(path).SequenceEqual(original),
                 "restoring the original profile automatically rebuilds a fresh matching 16-bit frame");
+            if (verifyPicker) await VerifyMenu(null);
             var restored = Source()!;
             var originalDescription = Prop(restored, "Description")!;
             var resampler = host.Assembly.GetType("ViewerDraftSource", true)!.GetMethod("Downsample", Flags)!;
@@ -92,7 +137,8 @@ public static partial class StartupHook
         }
         finally
         {
-            if (!File.ReadAllBytes(path).SequenceEqual(original)) File.WriteAllBytes(path, File.ReadAllBytes(backup));
+            if (!File.Exists(path) || !File.ReadAllBytes(path).SequenceEqual(original)) File.WriteAllBytes(path, File.ReadAllBytes(backup));
+            foreach (var (section, expanded) in expanders) section.IsExpanded = expanded;
             input.SelectedItem = priorInput;
             quality.SelectedItem = priorQuality;
             Call(spatial, "SetEnabled", priorEnabled);
