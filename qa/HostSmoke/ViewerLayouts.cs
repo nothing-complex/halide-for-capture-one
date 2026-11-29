@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -13,6 +14,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 public static partial class StartupHook
 {
@@ -79,6 +81,52 @@ public static partial class StartupHook
                 await Task.Delay(100);
             } while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(35));
             throw new InvalidOperationException($"Native Viewer did not settle for {count} images and primary slot {primary + 1}: {lastSeen}");
+        }
+
+        async Task TestLayoutSignals()
+        {
+            await Grid().Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            var current = Field(viewer, "attachment")!;
+            var collection = Field(current, "viewedChanges");
+            var layer = Prop(current, "Layer")!;
+            var model = Prop(current, "GridModel")!;
+            Check(collection is INotifyCollectionChanged && ReferenceEquals(collection, Prop(model, "ViewedVariants")),
+                "the active paint surface observes Capture One's live viewed-variant collection");
+            var deadline = spatial.GetType().GetField("nextViewerCheck", Flags)!;
+            var layoutChanged = viewer.GetType().GetEvent("LayoutChanged", Flags)!;
+            var notices = 0;
+            Action count = () => notices++;
+            layoutChanged.GetAddMethod(nonPublic: true)!.Invoke(viewer, new object[] { count });
+            try
+            {
+                var frame = Field(spatial, "viewerFrame");
+                var reset = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+                deadline.SetValue(spatial, long.MaxValue);
+                Call(current, "OnViewedVariantsChanged", collection, reset);
+                var first = Field(viewer, "layoutNotification") as DispatcherOperation;
+                Call(current, "OnViewedVariantsChanged", collection, reset);
+                Check(first is not null && ReferenceEquals(first, Field(viewer, "layoutNotification")) && notices == 0,
+                    "two synchronous grid events schedule one UI refresh");
+                await first!.Task;
+                Check(notices == 1 && !Equals(deadline.GetValue(spatial), long.MaxValue)
+                    && ReferenceEquals(frame, Field(spatial, "viewerFrame")),
+                    "the layout notification wakes presentation before its fallback deadline and keeps the cached film");
+                var before = notices;
+                await RenderLayout(2, 0);
+                Check(notices > before, "adding a second real Capture One view reaches the native collection subscription");
+                await RenderLayout(2, 1);
+                await Grid().Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                before = notices;
+                Call(current, "OnViewedVariantsChanged", collection, reset);
+                Check(Field(current, "viewedChanges") is null && Field(layer, "draw") is null
+                    && Field(viewer, "layoutNotification") is null && notices == before,
+                    "a retired native view owns neither the paint callback nor a layout subscription");
+            }
+            finally
+            {
+                layoutChanged.GetRemoveMethod(nonPublic: true)!.Invoke(viewer, new object[] { count });
+                deadline.SetValue(spatial, 0L);
+            }
         }
 
         async Task TestSplitComparison()
@@ -541,8 +589,7 @@ public static partial class StartupHook
             if (wasComparisonEnabled) Call(comparison, "ToggleOff");
             toggle.IsChecked = true;
             await RenderLayout(1, 0);
-            await RenderLayout(2, 0);
-            await RenderLayout(2, 1);
+            await TestLayoutSignals();
             await RenderLayout(4, 1);
             await RenderLayout(4, 3);
             await RenderLayout(1, 0);

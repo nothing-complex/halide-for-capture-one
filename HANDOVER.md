@@ -2036,6 +2036,12 @@ Two physical Vulkan runs on the same adapter passed across the packed Viewer and
 - [x] Compile the shared code against signed 16.9.1 references with the existing vendor reference warning.
 - [ ] Verify the licensed newer host and a physical second monitor with mixed scaling. Distinct simultaneous film variants still need their own bounded render state.
 
+### Native Viewer layout notifications (2026-11-29)
+
+- [x] Each active paint attachment watches Capture One's viewed-variant collection and the model and visibility changes from its own grid and view. Coalesce a burst into one scheduled presentation check. Keep the periodic fallback for native changes without a notification. Replacing or unloading a view removes the old collection and paint subscriptions. Ownership checks still protect each individual paint.
+- [x] Pass 65 native Viewer layout checks on licensed 16.4.6. A two-event burst wakes presentation once with its normal deadline held, and adding a second real native view reaches the collection listener. Changing the selected image retires the previous observer and paint callback. Existing four-image, split, separate-window, fullscreen and shared-surface tests pass. The source catalog verifies and the fixture writes no images. Repeat with `Run-HostSmoke.ps1 -ViewerLayouts -LaunchWindowStyle Minimized` and the closed Online RAW catalog and exact preferences. Evidence is in `.test-results/host-viewer-layout-events-20261129`.
+- [ ] Exercise actual mixed-DPI monitors and additional virtualization cases. Rendering distinct film variants concurrently remains open.
+
 ## Status maintenance
 
 For host startup failures, use `Run-HostSmoke.ps1 -OrdinaryLaunchOnly` with the closed donor catalog, exact native preferences path and a fresh result directory. The ordinary-only route launches without either startup hook and records the PID, launch style, whether the copied catalog window appeared and the exit or timeout. The earlier ordinary launch exited with `-1` before a ready window appeared. The native application log shows that it opened the copied catalog before a `WM_ACTIVATE` null reference in `System.Windows.Forms.Integration.ElementHost.Select`. The exception stack and first minimized receipt are in `.test-results/host-ordinary-minimized-20261121`. The first minimized launch stayed responsive at the native Recents window after crash recovery and timed out. The source catalog hash verified and the runner removed the temporary catalog from the backed-up preferences.

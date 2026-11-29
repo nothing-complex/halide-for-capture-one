@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Configuration;
 using System.Diagnostics;
@@ -56,6 +57,7 @@ internal sealed class ViewerPreview : IDisposable
     private (BitmapSource Bitmap, SourceRectangle Bounds, int Width, int Height)? region;
     private IDisposable? regionLease;
     private DispatcherOperation? statusNotification;
+    private DispatcherOperation? layoutNotification;
     private BitmapSource? clippingSource;
     private BitmapSource? clippingMask;
     private bool inspectionEnabled;
@@ -73,6 +75,7 @@ internal sealed class ViewerPreview : IDisposable
     internal bool HasPainted => UnavailableReason is null && attachment is { HasDrawn: true } current
         && ReferenceEquals(current.PaintedBitmap, current.Bitmap) && Availability(current) is null;
     internal event Action? StatusChanged;
+    internal event Action? LayoutChanged;
     internal event Action<ViewerPixel?>? PixelChanged;
 
     internal (nint Handle, string? CaptureOneProfile) ReadDisplaySurface()
@@ -269,7 +272,8 @@ internal sealed class ViewerPreview : IDisposable
 
     private static bool Owns(Attachment current, FrameworkElement grid, ICaptureOneDocument document, Guid variant) =>
         ReferenceEquals(current.Grid, grid) && ReferenceEquals(current.Document, document) && current.VariantId == variant
-        && current.View.Variant?.UUID == variant && current.OwnsView();
+        && current.View.Variant?.UUID == variant && current.OwnsView()
+        && (current.View.IsVisible || current.Item.BeforeAfterLabelsViewModel is { HasBeforeView: true });
 
     private Attachment? Attach(FrameworkElement grid, object gridModel, ICaptureOneDocument document, Guid variant,
         CompareCapableVariantGridItem item, VariantViewWpf view, BitmapSource bitmap)
@@ -284,10 +288,19 @@ internal sealed class ViewerPreview : IDisposable
         };
         attached.Layer = NativeViewerFilmLayer.Attach(view, attached.OnPaint);
         if (attached.Layer is null) return null;
-        painter.AddHandler(UIElement.MouseMoveEvent, new MouseEventHandler(OnPointerMoved), handledEventsToo: true);
-        painter.MouseLeave += OnPointerLeft;
-        view.Unloaded += OnViewUnloaded;
-        return attached;
+        try
+        {
+            painter.AddHandler(UIElement.MouseMoveEvent, new MouseEventHandler(OnPointerMoved), handledEventsToo: true);
+            painter.MouseLeave += OnPointerLeft;
+            view.Unloaded += OnViewUnloaded;
+            attached.WatchLayout();
+            return attached;
+        }
+        catch
+        {
+            ReleaseAttachment(attached);
+            throw;
+        }
     }
 
     private void RefreshMirror(FrameworkElement? grid, ICaptureOneDocument document, Guid variant, BitmapSource bitmap, bool refresh)
@@ -462,6 +475,7 @@ internal sealed class ViewerPreview : IDisposable
             return;
 
         previous.View.Unloaded -= OnViewUnloaded;
+        previous.UnwatchLayout();
         previous.Painter.RemoveHandler(UIElement.MouseMoveEvent, new MouseEventHandler(OnPointerMoved));
         previous.Painter.MouseLeave -= OnPointerLeft;
         if (inspectionEnabled) PixelChanged?.Invoke(null);
@@ -490,6 +504,33 @@ internal sealed class ViewerPreview : IDisposable
             Suspend(ShowViewer);
         else if (ReferenceEquals(mirroredAttachment?.View, sender))
             DetachMirror();
+        else
+            return;
+        if (sender is FrameworkElement view) QueueLayoutUpdate(view.Dispatcher);
+    }
+
+    private void QueueLayoutUpdate(Attachment current)
+    {
+        var dispatcher = current.View.Dispatcher;
+        if (!dispatcher.CheckAccess())
+        {
+            if (!dispatcher.HasShutdownStarted)
+                _ = dispatcher.InvokeAsync(() => QueueLayoutUpdate(current), DispatcherPriority.Loaded);
+            return;
+        }
+        if (ReferenceEquals(attachment, current) || ReferenceEquals(mirroredAttachment, current))
+            QueueLayoutUpdate(dispatcher);
+    }
+
+    private void QueueLayoutUpdate(Dispatcher dispatcher)
+    {
+        if (disposed || LayoutChanged is null || layoutNotification is not null || dispatcher.HasShutdownStarted)
+            return;
+        layoutNotification = dispatcher.InvokeAsync(() =>
+        {
+            layoutNotification = null;
+            LayoutChanged?.Invoke();
+        }, DispatcherPriority.Loaded);
     }
 
     public void Dispose()
@@ -500,7 +541,10 @@ internal sealed class ViewerPreview : IDisposable
         Detach();
         statusNotification?.Abort();
         statusNotification = null;
+        layoutNotification?.Abort();
+        layoutNotification = null;
         StatusChanged = null;
+        LayoutChanged = null;
         PixelChanged = null;
         clippingSource = clippingMask = null;
     }
@@ -691,6 +735,7 @@ internal sealed class ViewerPreview : IDisposable
             || !ReferenceEquals(current.ReadGridDocument(), current.Document))
             return "Waiting for the selected image to reach the Viewer.";
         var viewedVariants = current.ReadViewedVariants();
+        current.WatchViewedVariants(viewedVariants);
         var matchingViews = 0;
         for (var index = 0; index < viewedVariants.Count; index++)
         {
@@ -828,10 +873,48 @@ internal sealed class ViewerPreview : IDisposable
         FrameworkElement Grid, object GridModel, CompareCapableVariantGridItem Item, VariantViewWpf View,
         Func<ICaptureOneDocument?> ReadGridDocument, Func<IReadOnlyList<GridViewItemData>> ReadViewedVariants, WPFViewer Painter)
     {
+        private INotifyCollectionChanged? viewedChanges;
+
         internal bool OwnsView() => View.IsLoaded && ReferenceEquals(View.WpfViewer, Painter)
             && Grid.IsAncestorOf(Item) && Item.IsAncestorOf(View) && ReferenceEquals(GridModelField?.GetValue(Grid), GridModel);
 
         internal void OnPaint(PaintEventArgs args) => Owner.Paint(this, args);
+
+        internal void WatchLayout()
+        {
+            WatchViewedVariants(ReadViewedVariants());
+            if (GridModel is INotifyPropertyChanged changed) changed.PropertyChanged += OnModelChanged;
+            Grid.IsVisibleChanged += OnVisibilityChanged;
+            View.IsVisibleChanged += OnVisibilityChanged;
+        }
+
+        internal void UnwatchLayout()
+        {
+            if (viewedChanges is not null) viewedChanges.CollectionChanged -= OnViewedVariantsChanged;
+            viewedChanges = null;
+            if (GridModel is INotifyPropertyChanged changed) changed.PropertyChanged -= OnModelChanged;
+            Grid.IsVisibleChanged -= OnVisibilityChanged;
+            View.IsVisibleChanged -= OnVisibilityChanged;
+        }
+
+        internal void WatchViewedVariants(IReadOnlyList<GridViewItemData> viewed)
+        {
+            var current = viewed as INotifyCollectionChanged;
+            if (ReferenceEquals(current, viewedChanges)) return;
+            if (viewedChanges is not null) viewedChanges.CollectionChanged -= OnViewedVariantsChanged;
+            viewedChanges = current;
+            if (viewedChanges is not null) viewedChanges.CollectionChanged += OnViewedVariantsChanged;
+        }
+
+        private void OnModelChanged(object? sender, PropertyChangedEventArgs args)
+        {
+            if (string.IsNullOrEmpty(args.PropertyName) || args.PropertyName is "ViewedVariants" or "Document")
+                Owner.QueueLayoutUpdate(this);
+        }
+
+        private void OnViewedVariantsChanged(object? sender, NotifyCollectionChangedEventArgs args) => Owner.QueueLayoutUpdate(this);
+        private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => Owner.QueueLayoutUpdate(this);
+
         internal NativeViewerFilmLayer? Layer { get; set; }
         internal required BitmapSource Bitmap { get; set; }
         internal string? PaintUnavailable { get; set; }

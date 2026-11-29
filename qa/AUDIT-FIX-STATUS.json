@@ -2726,7 +2726,8 @@
         "Pass 85 Capture One 16.4 checks including its actual WinForms Window > Workspace > Default command. The native workspace event fires, one Spektrafilm tab stays attached, the same variant and 1.37 EV look are available, and both native export commands deliver 16-bit output with stacked film and optics. Both original workspace files and the donor catalog verify.",
         "Run the exact extracted audit.35 launcher in Windows PowerShell 5.1 against a unique nonexistent loopback UNC share with an explicit installed host path. It returns the missing-catalog error in 699 ms, with no Capture One process or user-data directory created.",
         "Bound the launcher's initial UNC and mapped-drive catalog resolution and first read in a dedicated read-only child process. Recognize remembered disconnected mappings and use the existing local and remote backup flow after a successful check. Pass 138 joint and probe checks in each supported PowerShell shell. A simulated 20-second lookup stops at its three-second test deadline and retries against the exact unchanged Unicode path. The full Windows PowerShell 5.1 launcher reports the nonexistent loopback share in 911 ms without starting Capture One or creating its backup root.",
-        "Bound mandatory network backup to two minutes and post-probe duplicate-file and final idle checks to eight seconds in a dedicated worker. A missing catalog or a transaction sidecar at the final check stops launch. Both Windows PowerShell 5.1 and PowerShell 7 pass 180 assertions. The stalled-copy fixture reaches the stage, stops the launch plan after roughly 3.3 seconds at its test deadline, preserves the previous verified triplet and retries with the source unchanged."
+        "Bound mandatory network backup to two minutes and post-probe duplicate-file and final idle checks to eight seconds in a dedicated worker. A missing catalog or a transaction sidecar at the final check stops launch. Both Windows PowerShell 5.1 and PowerShell 7 pass 180 assertions. The stalled-copy fixture reaches the stage, stops the launch plan after roughly 3.3 seconds at its test deadline, preserves the previous verified triplet and retries with the source unchanged.",
+        "Use the active Viewer grid's native collection and visibility events to wake the existing presentation check immediately. Coalesce a synchronous burst into one dispatcher notification and retain the fallback cadence for other native state. The 65-check licensed 16.4.6 fixture verifies event ownership, cached frame reuse and retirement of previous handlers."
       ],
       "evidence_paths": [
         "NativePanel/HostDocumentAccess.cs",
@@ -2752,7 +2753,8 @@
         "../network-backup-1129-winps/backup.log",
         "../network-backup-1129-pwsh/backup.log",
         "../network-backup-1129-winps/backup-8f95713f09b447b98d412d14ae01ba7e/network-catalog-backup.json",
-        "../network-backup-1129-pwsh/backup-31177b25e02049998f574293314bb32f/network-catalog-backup.json"
+        "../network-backup-1129-pwsh/backup-31177b25e02049998f574293314bb32f/network-catalog-backup.json",
+        ".test-results/host-viewer-layout-events-20261129/host-smoke.log"
       ],
       "remaining_work": [
         "Measure launcher behavior against an actual SMB transfer when a share drops after lookup, including reconnect from a remembered mapping. Measure native behavior when Capture One already owns the catalog. Saved-look restore retains its approval and existing resume flow, so its own network I/O still needs coverage."
@@ -3588,7 +3590,8 @@
         "A film adjustment to the active selected variant now ends Capture One Full View Before/After through its native controller. Full View still shows the native Before during passive comparison. Split View remains active and paints the live edit only in After. The targeted 16.4.6 fixture passes 35 assertions, restores the native preferences and verifies the donor catalog without exporting images.",
         "Move the single selected film preview to Capture One’s separate Viewer window when it has one visible grid for the active document. Track the live grid model, item, view and painter together. A 42-check licensed 16.4.6 fixture verifies cached bitmap reuse when opening and closing the window, correct selection change from DNG to NEF inside the window, and cleared native callbacks. The donor verifies and the run exports zero images. Shared discovery accommodates the different WPF container in signed 16.9.1 metadata and compiles against those references. Licensed 16.9 and a physical second monitor remain unverified.",
         "Pass 46 licensed 16.4.6 layout assertions including actual external Viewer resizing, native fullscreen, switching tool tabs, changing RAWs while the tool tab is hidden, leaving fullscreen and returning to the main Viewer. Inspect the real painted clip and private native fullscreen state. The resized and fullscreen DNG retain the exact same bitmap and developed source. Switch to NEF and keep its frame through closing. The old callback is cleared, the donor verifies and the run creates zero exports.",
-        "Paint the selected film frame in the main Viewer and separate Viewer at the same time when each grid independently exposes one eligible view of the selected variant. Share one developed source, one worker and one frozen bitmap. The two native surfaces retain separate geometry and pixel sampling. The separate Viewer remains the Auto and regional preview target. Licensed Capture One 16.4.6 passes 60 layout checks including independently painted clips, change of RAW, fullscreen, hidden tool tabs, exact callback teardown and no image exports. The panel also compiles against signed 16.9.1 references."
+        "Paint the selected film frame in the main Viewer and separate Viewer at the same time when each grid independently exposes one eligible view of the selected variant. Share one developed source, one worker and one frozen bitmap. The two native surfaces retain separate geometry and pixel sampling. The separate Viewer remains the Auto and regional preview target. Licensed Capture One 16.4.6 passes 60 layout checks including independently painted clips, change of RAW, fullscreen, hidden tool tabs, exact callback teardown and no image exports. The panel also compiles against signed 16.9.1 references.",
+        "Each active native paint surface owns the live ViewedVariants collection subscription, model replacement and visibility handlers. Coalesce grid events into a presentation wakeup. Retired attachments remove the collection subscription and paint callback. A licensed 16.4.6 fixture verifies both the real one-to-two-view membership change and a two-event burst that schedules one refresh with the normal deadline held. Pass 65 native layout checks, including multi-image selection safety, separate Viewer fullscreen, cached mirror and zero photo exports."
       ],
       "evidence_paths": [
         "NativePanel/ViewerPreview.cs",
@@ -3610,11 +3613,12 @@
         ".test-results/host-viewer-fullscreen-state-20261129/host-smoke.log",
         ".test-results/host-mirrored-viewer-verified-20261129/host-smoke.log",
         ".test-results/host-mirrored-viewer-verified-20261129/viewer-external-window.json",
-        ".test-results/mirrored-viewer-169-reference-20261129/compile.log"
+        ".test-results/mirrored-viewer-169-reference-20261129/compile.log",
+        ".test-results/host-viewer-layout-events-20261129/host-smoke.log"
       ],
       "remaining_work": [
         "The two native windows can already show the same selected film frame under a shared surface allowance. Independently rendering different film-bearing variants at once still requires a bounded source and GPU render registry keyed by native view and variant.",
-        "Verify additional virtualization and replacement under Viewer layout churn, main-window fullscreen, physical secondary display and mixed DPI. Confirm layout change event ownership. Separate-window resize, fullscreen and tool-tab switching are verified on the licensed workstation.",
+        "Verify additional virtualization and replacement under Viewer layout churn, main-window fullscreen, physical secondary display and mixed DPI. Layout event ownership and retirement are verified on licensed 16.4.6. Separate-window resize, fullscreen and tool-tab switching are verified on the licensed workstation.",
         "Keep unverified comparison modes suspended. Test additional split layouts and simultaneous film-bearing views against original alignment and resource-budget requirements."
       ],
       "original_acceptance_tests": [

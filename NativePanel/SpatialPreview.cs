@@ -154,6 +154,7 @@ internal sealed partial class SpatialPreview : IDisposable
         exportActivity = ExportActivities.GetValue(document, static _ => new ExportActivity());
         viewer = new ViewerPreview(window);
         viewer.StatusChanged += UpdateViewerStatus;
+        viewer.LayoutChanged += OnViewerLayoutChanged;
         viewer.PixelChanged += histogram.SetSample;
         histogram.InspectionChanged += viewer.InspectPixels;
         histogram.ClippingChanged += viewer.ShowClipping;
@@ -2674,6 +2675,13 @@ internal sealed partial class SpatialPreview : IDisposable
         nextViewerCheck = Environment.TickCount64 + 350;
         viewer.Show(variant, frame, refreshPresentation);
         UpdateViewerStatus();
+    }
+
+    private void OnViewerLayoutChanged()
+    {
+        if (disposed || !enabled) return;
+        nextViewerCheck = 0;
+        refresh.Start();
     }
 
     internal DisplayProfileDiagnostic.Presentation ReadDisplayPresentation() =>
