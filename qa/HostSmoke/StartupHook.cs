@@ -329,9 +329,9 @@ public static partial class StartupHook
                     exportFixture == "recipe-preparation-stop");
                 return;
             }
-            if (exportFixture == "wide-optics")
+            if (exportFixture is "wide-optics" or "wide-optics-large")
             {
-                await TestNativeWideOpticsExport(exportHook!, panel, spatial, window);
+                await TestNativeWideOpticsExport(exportHook!, panel, spatial, window, large: exportFixture == "wide-optics-large");
                 return;
             }
             if (exportFixture is "recipe-destination" or "cross-recipe-tokens")

@@ -18,9 +18,11 @@ using System.Windows.Media.Imaging;
 
 public static partial class StartupHook
 {
-    private static async Task TestNativeWideOpticsExport(object bridge, object panel, object spatial, object window)
+    private static async Task TestNativeWideOpticsExport(object bridge, object panel, object spatial, object window, bool large)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(75));
+        var requestedEdge = large ? 4352 : 1024;
+        var enlargement = large ? 1 : 6;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(large ? 150 : 75));
         var token = deadline.Token;
         var recipe = ReadSelectedRecipeForTest(bridge, out var suppress);
         var document = Field(panel, "document")!;
@@ -64,7 +66,7 @@ public static partial class StartupHook
             Choose("FileOverwriteAction", "Rename");
             Choose("ScaleType", "LongEdge");
             Choose("ScaleUnit", "Pixel");
-            Set("ScaleLongEdge", Convert.ChangeType(1024, fields["ScaleLongEdge"].Property.PropertyType));
+            Set("ScaleLongEdge", Convert.ChangeType(requestedEdge, fields["ScaleLongEdge"].Property.PropertyType));
             Choose("CropExportMethod", "Default");
             Choose("WatermarkType", "None");
             Choose("SharpeningOutputControl", "LensAndSharpening");
@@ -84,11 +86,11 @@ public static partial class StartupHook
             Pick((ComboBox)choices["camera-diffusion-family"]!, "off");
             Value(Field(panel, "strength")!, 100);
             Value(DevelopmentSlider(panel, "dir_amount"), 1);
-            SetValue("halation-amount", 0);
-            SetValue("scatter-amount", 0);
-            SetValue("enlarger-scale", 6);
+            SetValue("halation-amount", large ? .8 : 0);
+            SetValue("scatter-amount", large ? .35 : 0);
+            SetValue("enlarger-scale", enlargement);
             SetValue("dir-diffusion", 100);
-            SetValue("dir-tail-size", 250);
+            SetValue("dir-tail-size", large ? 80 : 250);
             SetValue("dir-tail-weight", .75);
             Toggle("dir-physical");
             Toggle("scanner-enabled");
@@ -103,7 +105,8 @@ public static partial class StartupHook
                 return index >= 0 ? args[index + 1] : null;
             }
             Check(Argument("dir-physical") == "true" && Argument("scanner-unsharp-physical") == "true"
-                && Argument("film-format") == "8" && Argument("enlarger-scale") == "6", "saved look carries both wide optics and the enlarged film geometry");
+                && Argument("film-format") == "8" && Argument("enlarger-scale") == enlargement.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "saved look carries both wide optics and the requested film geometry");
             Check(Call(bridge, "RequiresSpektrafilm", false) is true, "native Export takes the Spektrafilm route");
 
             var assembly = panel.GetType().Assembly;
@@ -118,8 +121,14 @@ public static partial class StartupHook
             var width = (int)Prop(raw, "Width")!;
             var height = (int)Prop(raw, "Height")!;
             var rgba = (byte[])Prop(raw, "FloatBytes")!;
-            Check(Prop(raw, "BitDepth") is 16 && Math.Max(crop.Width, crop.Height) == 1024,
+            Check(Prop(raw, "BitDepth") is 16 && Math.Max(crop.Width, crop.Height) == requestedEdge,
                 "the independent reference develops the same original with the native RGB16 recipe dimensions");
+            var worker = Path.Combine(Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT")!, "renderer", "SpektraStillRenderer.exe");
+            if (large)
+            {
+                await VerifyWideOpticsAdapters(worker, args, rgba, width, height, token);
+                return;
+            }
 
             var command = Field(Field(bridge, "normal")!, "command")!;
             var status = (TextBlock)Field(spatial, "exportStatus")!;
@@ -146,7 +155,6 @@ public static partial class StartupHook
                 delivered = new byte[crop.Width * crop.Height * 6];
                 frame.CopyPixels(delivered, crop.Width * 6, 0);
             }
-            var worker = Path.Combine(Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT")!, "renderer", "SpektraStillRenderer.exe");
             var (wide, wideStats) = await DirectWideOpticsRender(worker, args, rgba, width, height, token);
             var (legacyDir, dirStats) = await DirectWideOpticsRender(worker, WithoutWide("dir-physical"), rgba, width, height, token);
             var (legacyScanner, scannerStats) = await DirectWideOpticsRender(worker, WithoutWide("scanner-unsharp-physical"), rgba, width, height, token);
@@ -187,7 +195,8 @@ public static partial class StartupHook
     }
 
     private static async Task<(byte[] Pixels, JsonElement Metrics)> DirectWideOpticsRender(
-        string exe, string[] args, byte[] rgba, int width, int height, CancellationToken stop)
+        string exe, string[] args, byte[] rgba, int width, int height, CancellationToken stop,
+        int? adapter = null, string? tileMode = null)
     {
         var start = new ProcessStartInfo(exe, "--export-stream")
         {
@@ -197,6 +206,9 @@ public static partial class StartupHook
         foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("SPEKTRAFILM_", StringComparison.OrdinalIgnoreCase)).ToArray())
             start.Environment.Remove(key);
         start.Environment.Remove("DOTNET_STARTUP_HOOKS");
+        if (adapter is { } device)
+            start.Environment["SPEKTRAFILM_VULKAN_DEVICE_INDEX"] = device.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (tileMode is not null) start.Environment["SPEKTRAFILM_VULKAN_TILE_MODE"] = tileMode;
         using var process = Process.Start(start) ?? throw new IOException("The independent film renderer did not start.");
         var stderr = process.StandardError.ReadToEndAsync(stop);
         var input = process.StandardInput.BaseStream;
@@ -228,6 +240,72 @@ public static partial class StartupHook
             if (status != 0) throw new IOException(Encoding.UTF8.GetString(payload));
             return payload;
         }
+    }
+
+    private static async Task VerifyWideOpticsAdapters(string worker, string[] args, byte[] source,
+        int width, int height, CancellationToken stop)
+    {
+        Check((long)width * height >= 12_000_000, "the real Nikon RAW supplies at least 12 MP of native RGB16 input");
+        var (reference, stats) = await DirectWideOpticsRender(worker, args, source, width, height, stop, 0, "legacy");
+        VerifyRoute(stats, tiled: false);
+        var rows = new System.Collections.Generic.List<object>
+        {
+            new { adapter = 0, route = "full", difference = new WideOpticsFloatDifference(0, 0), stats },
+        };
+        foreach (var (adapter, route, tolerance) in new[]
+        {
+            (0, "tiled", 2e-6),
+            (1, "legacy", 1d / ushort.MaxValue),
+            (1, "tiled", 1d / ushort.MaxValue),
+        })
+        {
+            var (pixels, metrics) = await DirectWideOpticsRender(worker, args, source, width, height, stop, adapter, route);
+            VerifyRoute(metrics, route == "tiled");
+            var difference = CompareFloatWideOptics(reference, pixels, source);
+            rows.Add(new { adapter, route, difference, stats = metrics });
+            SaveReport(); // Preserve completed routes if a later adapter refuses the workload.
+            Check(difference.Maximum <= tolerance,
+                $"adapter {adapter} {route} preserves the large wide-optics RGB and original alpha (max {difference.Maximum:G4})");
+        }
+        File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} large native RAW wide optics assertions");
+
+        void SaveReport() => File.WriteAllText(Path.Combine(folder, "wide-optics-adapters.json"), JsonSerializer.Serialize(new
+        {
+            width, height, sourceDepth = 16, sourceSha256 = Convert.ToHexString(SHA256.HashData(source)),
+            workerSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(worker))), rows
+        }));
+
+        static void VerifyRoute(JsonElement metrics, bool tiled)
+        {
+            Check(metrics.GetProperty("tiled").GetBoolean() == tiled
+                && (!tiled || metrics.GetProperty("tileCount").GetInt32() > 1)
+                && metrics.GetProperty("scannerUnsharpReduction").GetInt32() > 1,
+                "the worker confirms the requested layout and the reduced scanner kernel");
+        }
+    }
+
+    private sealed record WideOpticsFloatDifference(double Mean, double Maximum);
+
+    private static WideOpticsFloatDifference CompareFloatWideOptics(byte[] reference, byte[] candidate, byte[] source)
+    {
+        var expected = MemoryMarshal.Cast<byte, float>(reference.AsSpan());
+        var observed = MemoryMarshal.Cast<byte, float>(candidate.AsSpan());
+        var original = MemoryMarshal.Cast<byte, float>(source.AsSpan());
+        var total = 0d;
+        var maximum = 0d;
+        for (var index = 0; index < expected.Length; index += 4)
+        {
+            if (expected[index + 3] != original[index + 3] || observed[index + 3] != original[index + 3])
+                throw new InvalidDataException("A wide-optics render changed source alpha.");
+            for (var channel = index; channel < index + 3; channel++)
+            {
+                var delta = Math.Abs((double)observed[channel] - expected[channel]);
+                if (!double.IsFinite(delta)) throw new InvalidDataException("Non-finite wide-optics comparison.");
+                total += delta;
+                maximum = Math.Max(maximum, delta);
+            }
+        }
+        return new(total / (expected.Length / 4 * 3), maximum);
     }
 
     private sealed record WideOpticsPixelDifference(double MeanCode, int MaximumCode);
