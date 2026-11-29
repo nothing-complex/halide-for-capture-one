@@ -80,6 +80,11 @@ internal static partial class Program
             HoldVerifiedExport(publicationDirectory, point);
             return;
         }
+        if (args is ["--hold-released-export-stage", var releaseDirectory])
+        {
+            HoldReleasedExportStage(releaseDirectory);
+            return;
+        }
         if (args is ["--hold-batch-approval", var batchDirectory, var batchPoint])
         {
             HoldBatchApproval(batchDirectory, batchPoint);

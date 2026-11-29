@@ -226,7 +226,7 @@ internal static class OutputPathGuard
             return publication.Matches(file, stop);
         }
 
-        internal void Write(Action<Stream> write, CancellationToken stop = default)
+        internal void Write(Action<Stream> write, CancellationToken stop = default, Action<FileStream, string>? readyToPublish = null)
         {
             stop.ThrowIfCancellationRequested();
             // Keep the original readable and deny writers and renames until publication.
@@ -239,7 +239,7 @@ internal static class OutputPathGuard
             {
                 stop.ThrowIfCancellationRequested();
                 Verify();
-            }, overwrite: existing is not null, discardOnProcessExit: true);
+            }, overwrite: existing is not null, discardOnProcessExit: true, readyToPublish: readyToPublish);
         }
 
         private void Verify()
@@ -311,6 +311,17 @@ internal static class OutputPathGuard
     }
 
     internal static FileIdentity ReadIdentity(FileStream stream) => ReadIdentity(stream.SafeFileHandle);
+
+    internal static bool DiscardVerifiedStage(string path, ExportPublication publication, CancellationToken stop) =>
+        PanelFiles.DeleteIfVerified(path, file =>
+        {
+            // Verify and delete the same handle. A link at the recorded name
+            // must never redirect cleanup to another name or an actual output.
+            if (!GetFileInformationByHandle(file.SafeFileHandle, out var info))
+                throw new IOException("Could not verify the interrupted export stage.", new Win32Exception(Marshal.GetLastWin32Error()));
+            return info.LinkCount == 1 && (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0
+                && publication.Matches(file, stop);
+        }, openReparsePoint: true);
 
     private static FileIdentity ReadIdentity(SafeFileHandle handle, FileInfoByHandle? info = null)
     {

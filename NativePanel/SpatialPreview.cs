@@ -1687,7 +1687,8 @@ internal sealed partial class SpatialPreview : IDisposable
                     var guides = layeredFormat && recipe?.Guides is { Length: > 0 } availableGuides
                         ? PsdGuide.InOutput(availableGuides, source.Width, source.Height, rendered.Crop) : null;
                     var writeStarted = Stopwatch.GetTimestamp();
-                    SpektraExport.SaveApproved(approved, output, work.Token, recipe?.Metadata, deliveryProfile,
+                    ExportJobJournal.WithPublicationLease(jobId, () => SpektraExport.SaveApproved(
+                        approved, output, work.Token, recipe?.Metadata, deliveryProfile,
                         recipe?.TiffCompression ?? TiffCompressOption.Zip, work.ReportEncoderWrite,
                         publication => receipt = exportJobs.RecordPublication(receipt!, publication with
                         {
@@ -1695,7 +1696,7 @@ internal sealed partial class SpatialPreview : IDisposable
                             Counter = numbered?.RecoveryCounter,
                         }),
                         cropPath: recipe?.CropPath, guides: guides, layers: layers is { Count: > 1 } ? layers : null,
-                        identifyPublication: batch?.Plan?.Version == 6);
+                        identifyPublication: batch?.Plan?.Version == 6));
                     outputPublished = true;
                     StartupHook.Log("export.performance.v2", new
                     {

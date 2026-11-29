@@ -140,8 +140,9 @@ public static partial class StartupHook
                                         .GetMethod("ReadIdentity", Flags, null, new[] { typeof(FileStream) }, null)!
                                         .Invoke(null, new object[] { imageFile });
                                     Check(identity is not null && Equals(Prop(proof, "OutputIdentity"), identity)
+                                        && Prop(proof, "StagingName") is string stage && !File.Exists(Path.Combine(folder, stage))
                                         && Equals(Prop(proof, "Length"), length) && Equals(Prop(proof, "Sha256"), hash),
-                                        "the atomically published TIFF has the identity and bytes recorded before publication");
+                                        "the published TIFF has the recorded stage identity and bytes, and the temporary name is gone");
                                 }
                                 var film = ReadTiff(path);
                                 var reference = ReadTiff(control);

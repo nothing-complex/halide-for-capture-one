@@ -13,6 +13,7 @@ internal static class PanelFiles
     private const uint CreateNew = 1;
     private const uint OpenExisting = 3;
     private const uint NormalFile = 0x80;
+    private const uint OpenReparsePoint = 0x00200000;
     private const uint ReadDelete = 0x80010000;
     private const uint ReadWriteDelete = 0xC0010000;
     private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
@@ -73,7 +74,8 @@ internal static class PanelFiles
     }
 
     internal static void WriteAtomically(string path, Action<Stream> write, Action? beforeCommit = null,
-        bool overwrite = true, bool discardOnProcessExit = false, bool flushToDisk = true)
+        bool overwrite = true, bool discardOnProcessExit = false, bool flushToDisk = true,
+        Action<FileStream, string>? readyToPublish = null)
     {
         var destination = Path.GetFullPath(path);
         var temp = Path.Combine(Path.GetDirectoryName(destination)!, $".spektra-{Guid.NewGuid():N}.tmp");
@@ -84,6 +86,7 @@ internal static class PanelFiles
             {
                 write(staging);
                 staging.Flush(flushToDisk);
+                readyToPublish?.Invoke(staging, temp);
                 // Keep the temporary file owned by the open handle until all
                 // writes and the final destination validation have succeeded.
                 if (deletePending)
@@ -110,16 +113,18 @@ internal static class PanelFiles
         }
     }
 
-    internal static bool DeleteIfExact(string path, string receipt, long maximumBytes = MaxPresetBytes)
-    {
-        bool Matches(FileStream stream) => stream.Length <= maximumBytes
-            && Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)) == receipt;
+    internal static bool DeleteIfExact(string path, string receipt, long maximumBytes = MaxPresetBytes) =>
+        DeleteIfVerified(path, stream => stream.Length <= maximumBytes
+            && Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)) == receipt);
 
+    internal static bool DeleteIfVerified(string path, Func<FileStream, bool> matches, bool openReparsePoint = false)
+    {
         if (OperatingSystem.IsWindows())
         {
             // Read and retire the same open file, with replacement and writes
             // excluded until the handle closes.
-            using var handle = CreateFileW(WindowsStagingPath(path), ReadDelete, 0, IntPtr.Zero, OpenExisting, NormalFile, IntPtr.Zero);
+            var flags = openReparsePoint ? NormalFile | OpenReparsePoint : NormalFile;
+            using var handle = CreateFileW(WindowsStagingPath(path), ReadDelete, 0, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
             if (handle.IsInvalid)
             {
                 var error = Marshal.GetLastWin32Error();
@@ -127,7 +132,7 @@ internal static class PanelFiles
                 throw new IOException("Could not open the saved recovery checkpoint for retirement.", new Win32Exception(error));
             }
             using var file = new FileStream(handle, FileAccess.Read);
-            if (!Matches(file))
+            if (!matches(file))
                 return false;
             byte remove = 1;
             if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref remove, 1))
@@ -138,7 +143,7 @@ internal static class PanelFiles
         try
         {
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
-            if (!Matches(file))
+            if (!matches(file))
                 return false;
             File.Delete(path);
             return true;

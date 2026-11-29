@@ -89,7 +89,8 @@ internal static partial class Program
                 receipt = journal.ReadLatest();
                 Check(receipt is { Stage: ExportStage.Encoding, Width: 32, Height: 24, Publication.Valid: true,
                         Publication.OutputIdentity: { } identity } && identity != formerIdentity
-                    && receipt.Publication.DeliveryNote == PublicationNote, "the encoding receipt identifies the staged file and its verified bytes");
+                    && receipt.Publication.StagingName is not null && receipt.Publication.DeliveryNote == PublicationNote,
+                    "the encoding receipt identifies the staged file, temporary name and verified bytes");
             }
             finally
             {
@@ -128,13 +129,90 @@ internal static partial class Program
 
             var completed = journal.CompletePublished(receipt, CancellationToken.None);
             Check(completed is { Stage: ExportStage.Completed, Width: 32, Height: 24, Retry: null }
-                && completed.Publication == receipt.Publication
+                && completed.Publication == (receipt.Publication! with { StagingName = null })
                 && completed.JobId == receipt.JobId && completed.DeliveryNote == PublicationNote && completed == journal.ReadLatest()
                 && completed.BatchId == receipt.BatchId && completed.BatchId is not null && journal.ReadPendingBatch() is null
                 && File.ReadAllBytes(destination).SequenceEqual(published),
                 "recovery closes the one-item batch under its original job ID and leaves the TIFF byte-exact");
         }
         TestNumberedPublication(folder);
+        TestReleasedStageRecovery(folder);
+    }
+
+    private static void TestReleasedStageRecovery(string folder)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(folder, "released-export-stage")).FullName;
+        var destination = Path.Combine(directory, "existing.tif");
+        var unrelated = Path.Combine(directory, $".spektra-{Guid.NewGuid():N}.tmp");
+        File.WriteAllText(destination, "previous");
+        File.WriteAllText(unrelated, "unrelated");
+        var journal = new ExportJobJournal(Path.Combine(directory, "journal"), _ => { });
+        using var child = StartStorageFixture("--hold-released-export-stage", directory);
+        ExportReceipt? receipt = null;
+        string? stage = null;
+        try
+        {
+            var ready = Path.Combine(directory, "released.ready");
+            Check(SpinWait.SpinUntil(() => child.HasExited || File.Exists(ready), TimeSpan.FromSeconds(15))
+                && !child.HasExited && File.Exists(ready), "the child models a stage with its delete disposition already released");
+            receipt = journal.ReadLatest();
+            stage = Path.Combine(directory, receipt!.Publication!.StagingName!);
+            var busy = false;
+            try { journal.CompletePublished(receipt, CancellationToken.None); }
+            catch (IOException error) { busy = error.Message.Contains("still publishing", StringComparison.Ordinal); }
+            Check(busy && File.Exists(stage), "recovery leaves the verified stage alone while its publisher still owns the job");
+        }
+        finally
+        {
+            if (!child.HasExited) child.Kill();
+            Check(child.WaitForExit(10000), "the stopped job relinquishes its publication lease");
+        }
+        var before = File.ReadAllBytes(stage!);
+        var savedObject = stage + ".held";
+        File.Move(stage!, savedObject);
+        File.WriteAllBytes(stage!, before);
+        Check(journal.CompletePublished(receipt!, CancellationToken.None) is null && File.Exists(stage),
+            "a byte-identical replacement at the recorded temporary name remains intact");
+        File.Move(savedObject, stage!, overwrite: true);
+        var linked = Path.Combine(directory, "stage-alias.tif");
+        Check(CreateHardLink(linked, stage!, IntPtr.Zero), "the disposable volume provides an independent hardlink");
+        Check(journal.CompletePublished(receipt!, CancellationToken.None) is null && File.Exists(stage) && File.Exists(linked),
+            "recovery preserves staged files with an additional name");
+        File.Delete(linked);
+        var modified = (byte[])before.Clone();
+        modified[^1] ^= 1;
+        File.WriteAllBytes(stage!, modified);
+        Check(journal.CompletePublished(receipt!, CancellationToken.None) is null && File.Exists(stage),
+            "a changed stage with the expected identity is preserved");
+        File.WriteAllBytes(stage!, before);
+        Check(journal.CompletePublished(receipt!, CancellationToken.None) is null && !File.Exists(stage)
+            && journal.ReadLatest() == receipt && File.ReadAllText(destination) == "previous" && File.ReadAllText(unrelated) == "unrelated",
+            "recovery retires only the exact abandoned stage and keeps the destination and unfinished receipt");
+        Check(!(receipt!.Publication! with { StagingName = "../existing.tif" }).Valid,
+            "a stored stage locator cannot name a path outside the destination folder");
+    }
+
+    private static void HoldReleasedExportStage(string directory)
+    {
+        var destination = Path.Combine(directory, "existing.tif");
+        var journal = new ExportJobJournal(Path.Combine(directory, "journal"), _ => { });
+        var receipt = journal.Report(journal.Accept(Guid.NewGuid(), destination), ExportStage.Encoding, width: 32, height: 24);
+        ExportJobJournal.WithPublicationLease(receipt.JobId, () =>
+        {
+            var name = $".spektra-{Guid.NewGuid():N}.tmp";
+            var stage = Path.Combine(directory, name);
+            // The production stop window begins after the file closes without
+            // delete-on-close. Model exactly those on-disk files under its lease.
+            using (var file = new FileStream(stage, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                file.Write("verified stage bytes"u8);
+                file.Flush(flushToDisk: true);
+                journal.RecordPublication(receipt, ExportPublication.Read(file, CancellationToken.None, identifyFile: true) with { StagingName = name });
+            }
+            File.WriteAllText(Path.Combine(directory, "released.ready"), name);
+            Thread.Sleep(TimeSpan.FromSeconds(25));
+            throw new TimeoutException("The test did not stop the stage fixture.");
+        });
     }
 
     private static void TestNumberedPublication(string folder)

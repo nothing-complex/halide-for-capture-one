@@ -28,10 +28,14 @@ internal sealed record ExportSingleCounter(Guid Document, int First, int Increme
 
 internal sealed record ExportPublication(long Length, string Sha256, string? DeliveryNote = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExportSingleCounter? Counter = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OutputPathGuard.FileIdentity? OutputIdentity = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OutputPathGuard.FileIdentity? OutputIdentity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StagingName = null)
 {
     internal bool Valid => Length > 0 && ExportRetryDescriptor.IsDigest(Sha256) && DeliveryNote is not { Length: > 2048 }
-        && Counter is not { Valid: false };
+        && Counter is not { Valid: false } && (StagingName is null || OutputIdentity is not null
+            && StagingName.Length == 45 && StagingName.StartsWith(".spektra-", StringComparison.Ordinal)
+            && StagingName.EndsWith(".tmp", StringComparison.Ordinal)
+            && Guid.TryParseExact(StagingName.AsSpan(9, 32), "N", out _));
 
     internal bool Matches(FileStream stream, CancellationToken stop) => stream.Length == Length
         && (OutputIdentity is null || OutputPathGuard.ReadIdentity(stream) == OutputIdentity)
@@ -405,6 +409,23 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         if (receipt is not { Stage: ExportStage.Encoding, Publication: { Valid: true } publication })
             return null;
         stop.ThrowIfCancellationRequested();
+        if (OperatingSystem.IsWindows() && publication.StagingName is { } stage)
+        {
+            WithPublicationLease(receipt.JobId, () =>
+            {
+                lock (FileGate) VerifyCurrentReceipt();
+                var path = Path.Combine(Path.GetDirectoryName(receipt.Destination)!, stage);
+                try
+                {
+                    if (!OutputPathGuard.DiscardVerifiedStage(path, publication, stop))
+                        log("Preserved an interrupted export's temporary path because the file no longer matches the saved stage.");
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    log("Could not remove the verified interrupted export stage: " + error.GetBaseException().Message);
+                }
+            });
+        }
         FileStream file;
         try
         {
@@ -446,6 +467,22 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         }
     }
 
+    internal static void WithPublicationLease(Guid jobId, Action action)
+    {
+        using var lease = new Mutex(false, @"Local\Spektrafilm.Export." + jobId.ToString("N"));
+        try
+        {
+            if (!lease.WaitOne(0)) throw new IOException("This export job is still publishing.");
+        }
+        catch (AbandonedMutexException)
+        {
+            // A stopped publisher relinquished the job. Verify its files
+            // against the receipt before doing anything with them.
+        }
+        try { action(); }
+        finally { lease.ReleaseMutex(); }
+    }
+
     internal ExportReceipt Report(ExportReceipt current, ExportStage stage, int width = 0, int height = 0,
         string? error = null, string? deliveryNote = null)
     {
@@ -469,7 +506,7 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
             DeliveryNote = stage == ExportStage.Completed ? deliveryNote : null,
             Retry = stage is ExportStage.Completed or ExportStage.Canceled or ExportStage.Failed or ExportStage.Skipped ? null : current.Retry,
             Publication = stage == ExportStage.Completed && current.BatchId is not null && current.Publication?.OutputIdentity is not null
-                ? current.Publication : null };
+                ? current.Publication with { StagingName = null } : null };
     }
 
     private void Save(ExportReceipt receipt)

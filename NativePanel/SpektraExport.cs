@@ -235,9 +235,13 @@ internal static class SpektraExport
                 PsdExport.WriteVerified(monitored, image, outputProfile, xmp, stop, cropPath, guides, layers, largeDocument: output == Format.Psb);
             else
                 EncodeWic(stream, monitored);
-            if (verified is not null)
-                verified(ExportPublication.Read(stream, stop, identifyPublication || OperatingSystem.IsWindows(),
-                    allowMissingIdentity: !identifyPublication));
+        }
+
+        void RecordVerifiedStage(FileStream stream, string path)
+        {
+            var proof = ExportPublication.Read(stream, stop, identifyPublication || OperatingSystem.IsWindows(),
+                allowMissingIdentity: !identifyPublication);
+            verified!(proof with { StagingName = proof.OutputIdentity is null ? null : Path.GetFileName(path) });
         }
 
         void EncodeWic(Stream stream, Stream monitored)
@@ -287,7 +291,7 @@ internal static class SpektraExport
         if (destination is null)
             PanelFiles.WriteAtomically(path, Encode, beforeCommit: stop.ThrowIfCancellationRequested);
         else
-            destination.Write(Encode, stop);
+            destination.Write(Encode, stop, verified is null ? null : RecordVerifiedStage);
     }
 
     private static bool TiffCompressionMatches(object? tag, TiffCompressOption expected) =>
