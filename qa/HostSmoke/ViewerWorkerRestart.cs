@@ -60,12 +60,17 @@ public static partial class StartupHook
             }, "Did not catch the running film render with a verified executable path before completion.");
             return terminated;
         }
-        void CheckReady(string description, params string[] viewerStates)
+        async Task CheckReady(string description, params string[] viewerStates)
         {
             Call(hosted, "ReportLaunchHealth");
-            var report = ReadLaunchHealth();
-            Check(report.GetProperty("Phase").GetString() == "Ready" && report.GetProperty("Export").GetString() == "Connected"
-                && viewerStates.Contains(report.GetProperty("Viewer").GetString()), description);
+            bool ReadyPublished()
+            {
+                var report = ReadLaunchHealth();
+                return report.GetProperty("Phase").GetString() == "Ready" && report.GetProperty("Export").GetString() == "Connected"
+                    && viewerStates.Contains(report.GetProperty("Viewer").GetString());
+            }
+            await WaitFor(ReadyPublished, "The queued launch status did not arrive. " + description);
+            Check(true, description);
         }
         try
         {
@@ -173,7 +178,7 @@ public static partial class StartupHook
             var lostAt = Stopwatch.GetTimestamp();
             await WaitFor(() => status.Text.Contains("Restarting", StringComparison.Ordinal) && Field(spatial, "viewerFrame") is null,
                 "The Viewer did not report a suspended transport retry.");
-            CheckReady("a disconnected renderer suspends preview without losing native Export or panel readiness",
+            await CheckReady("a disconnected renderer suspends preview without losing native Export or panel readiness",
                 "Rendering", "WaitingForImage");
             await WaitFor(() => Settled() && Worker()!.Id != firstWorker && !ReferenceEquals(priorFrame, Field(spatial, "viewerFrame")),
                 "The renderer did not restart and display the outstanding look.");
@@ -196,7 +201,7 @@ public static partial class StartupHook
             await WaitFor(() => Prop(spatial, "Health")?.ToString() == "ProcessingError" && Field(spatial, "pending") is null,
                 "The Viewer did not stop after its one retry also failed.");
             await Task.Delay(600);
-            CheckReady("a second transport failure stops retrying and reports a Viewer error while Export stays connected", "ProcessingError");
+            await CheckReady("a second transport failure stops retrying and reports a Viewer error while Export stays connected", "ProcessingError");
             Check(Field(spatial, "viewerFrame") is null && Field(spatial, "queued") is false && Worker() is null,
                 "an exhausted retry publishes no obsolete frame and starts no additional worker");
             var retry = (Button)Field(spatial, "retryViewer")!;
@@ -208,7 +213,7 @@ public static partial class StartupHook
             Check(retry.Visibility == Visibility.Collapsed && ReferenceEquals(before, Field(spatial, "source"))
                 && File.ReadAllBytes(editPath).SequenceEqual(latestSaved),
                 "the retry action restores the current picture from the same high-depth source and durable look");
-            CheckReady("manual Viewer retry restores Ready with native Export connected", "Visible");
+            await CheckReady("manual Viewer retry restores Ready with native Export connected", "Visible");
 
             var beforeDisable = Worker()!.Id;
             using var activeWorker = Process.GetProcessById(beforeDisable);
@@ -222,7 +227,7 @@ public static partial class StartupHook
             Check(Field(spatial, "viewerFrame") is null && Prop(viewer, "HasPainted") is false
                 && retry.Visibility == Visibility.Collapsed && Worker() is null,
                 "disabling during an active final render discards the result and exits its worker");
-            CheckReady("disabled Viewer keeps the native Export bridge connected", "Disabled");
+            await CheckReady("disabled Viewer keeps the native Export bridge connected", "Disabled");
             Call(spatial, "SetEnabled", true);
             await WaitFor(Settled, "Enabling the Viewer did not recover the saved look.");
             Check(Worker()!.Id != beforeDisable && File.ReadAllBytes(editPath).SequenceEqual(duringDisable),

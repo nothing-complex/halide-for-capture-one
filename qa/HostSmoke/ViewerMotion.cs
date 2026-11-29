@@ -265,7 +265,7 @@ public static partial class StartupHook
                 Prop(Prop(Prop(source, "Description")!, "Source")!, "AdjustmentKey"),
                 readRevision.Invoke(null, new[] { window, (object)variant }));
 
-        async Task RenderCase(string name, bool allowOneCode = false)
+        async Task RenderCase(string name, bool allowOneCode = false, bool limitRegionalMemory = false)
         {
             await WaitFor(Settled, name + " baseline");
             var input = Field(spatial, "source")!;
@@ -280,12 +280,30 @@ public static partial class StartupHook
             BitmapSource? sharp = null;
             var started = Stopwatch.GetTimestamp();
             var startExposure = (double)exposureValue.GetValue(exposure)!;
-            exposureValue.SetValue(exposure, startExposure + (startExposure > 0 ? -.15 : .15));
-            await WaitFor(() =>
+            var memoryType = spatial.GetType().Assembly.GetType("RenderMemoryBudget", throwOnError: true)!;
+            var memory = memoryType.GetProperty("SystemMemory", Flags)!.GetValue(null)!;
+            var available = memoryType.GetFields(Flags).Single(field => field.FieldType == typeof(Func<long?>));
+            var priorMemory = available.GetValue(memory);
+            var sourcePixels = (long)width * height;
+            // After the OS reserve this is 80 bytes per source pixel plus
+            // 128 MiB. A full reply needs 96 bytes per pixel at the same base.
+            var testAvailable = (128L * 1024 * 1024 + sourcePixels * 80) * 8 / 7;
+            try
             {
-                sharp = Prop(Field(viewer, "attachment")!, "PaintedRegion") as BitmapSource;
-                return sharp is not null;
-            }, name + " regional paint");
+                if (limitRegionalMemory)
+                    available.SetValue(memory, (Func<long?>)(() => testAvailable));
+                exposureValue.SetValue(exposure, startExposure + (startExposure > 0 ? -.15 : .15));
+                await WaitFor(() =>
+                {
+                    sharp = Prop(Field(viewer, "attachment")!, "PaintedRegion") as BitmapSource;
+                    return sharp is not null;
+                }, name + " regional paint");
+            }
+            finally
+            {
+                if (limitRegionalMemory)
+                    available.SetValue(memory, priorMemory);
+            }
             var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             Check(sharp is not null && (long)sharp.PixelWidth * sharp.PixelHeight < (long)width * height / 2
                 && ReferenceEquals(Field(spatial, "viewerFrame"), bitmap) && ReferenceEquals(Field(spatial, "source"), input)
@@ -341,6 +359,7 @@ public static partial class StartupHook
             {
                 name, Width = width, Height = height, Region = new { bounds.X, bounds.Y, bounds.Width, bounds.Height },
                 SourceBitDepth = 16, WorkerProcessId = processId, FirstObservedRegionalPaintMs = elapsed, placement.CornerError,
+                SimulatedAvailableBytes = limitRegionalMemory ? testAvailable : (long?)null,
                 Strength = (double)strengthValue.GetValue(strength)! / 100,
                 InputEncoding = Prop(inputSpace.SelectedItem!, "Id"), OutputEncoding = Prop(outputSpace.SelectedItem!, "Id"),
                 DifferentRgbCodes = different, PeakRgbCodeError = peak, AlphaExact = alphaExact,
@@ -355,7 +374,7 @@ public static partial class StartupHook
             strengthValue.SetValue(strength, 100d);
             SelectQuality(quality.Items.Cast<object>().Single(option => Prop(option, "LongEdge") is 1600));
             Call(spatial, "RequestRefresh");
-            await RenderCase("original");
+            await RenderCase("original", limitRegionalMemory: true);
             var worker = Field(spatial, "renderer")!;
             if (worker.GetType().GetProperty("SupportsPackedSrgbStrength", Flags)?.GetValue(worker) is true)
             {

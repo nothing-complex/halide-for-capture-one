@@ -1259,11 +1259,12 @@ internal static partial class Program
         var available = 4 * gib;
         var budget = new RenderMemoryBudget(() => available);
         var stage = RenderAllocation.WorkerTransport;
-        bool Refused(long pixels)
+        bool Refused(long pixels) => RejectsMemory(() => budget.Reserve(stage, pixels, alternatives));
+        bool RejectsMemory(Func<IDisposable> reserve)
         {
             try
             {
-                using var lease = budget.Reserve(stage, pixels, alternatives);
+                using var lease = reserve();
                 return false;
             }
             catch (InsufficientMemoryException error) { return error.Message.Contains(alternatives, StringComparison.Ordinal); }
@@ -1284,6 +1285,21 @@ internal static partial class Program
         using var codec = budget.Reserve(RenderAllocation.ImageEncoding, 24_000_000, alternatives);
         available = 512 * 1024L * 1024L;
         Check(Refused(960_000), "headroom drop during active work did not prevent further admission");
+
+        var regionalBudget = new RenderMemoryBudget(() => 2 * gib);
+        const long nativePixels = 24_000_000;
+        const long patchPixels = 1_000_000;
+        var originalHeadroom = regionalBudget.AvailableForNewAllocation;
+        Check(RejectsMemory(() => regionalBudget.Reserve(stage, nativePixels, alternatives)),
+            "the same headroom refuses a full 24-megapixel reply");
+        using (regionalBudget.ReserveRegionalWorker(nativePixels, patchPixels, alternatives))
+        {
+            Check(regionalBudget.AvailableForNewAllocation < originalHeadroom - nativePixels * 64,
+                "a resident patch fits when the full reply does not, with room still charged for the input and both replies");
+            Check(RejectsMemory(() => regionalBudget.ReserveRegionalWorker(nativePixels, patchPixels, alternatives)),
+                "concurrent regional work shares the same system allowance");
+        }
+        Check(regionalBudget.AvailableForNewAllocation == originalHeadroom, "completed regional work returns its allowance");
 
         available = 3 * gib;
         var competing = 0;

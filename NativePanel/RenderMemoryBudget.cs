@@ -12,9 +12,23 @@ internal sealed class RenderMemoryBudget(Func<long?> availableBytes)
     internal static RenderMemoryBudget SystemMemory { get; } = new(ReadAvailableMemory);
     internal long? AvailableForNewAllocation { get { lock (sync) return RemainingBudget(); } }
 
-    internal IDisposable Reserve(RenderAllocation stage, long pixels, string resolutionAction)
+    internal IDisposable Reserve(RenderAllocation stage, long pixels, string resolutionAction) =>
+        ReserveBytes(EstimateBytes(stage, pixels), resolutionAction);
+
+    internal IDisposable ReserveRegionalWorker(long sourcePixels, long replyPixels, string resolutionAction)
     {
-        var estimate = EstimateBytes(stage, pixels);
+        if (sourcePixels is <= 0 or > 100_000_000)
+            throw new ArgumentOutOfRangeException(nameof(sourcePixels));
+        if (replyPixels <= 0 || replyPixels > sourcePixels)
+            throw new ArgumentOutOfRangeException(nameof(replyPixels));
+        // REGION8 starts with a resident input. Leave a full-canvas allowance
+        // for source staging, enlargement and driver work. The worker and
+        // client each need a packed reply for just the requested region.
+        return ReserveBytes(128 * MiB + sourcePixels * 64 + replyPixels * 8, resolutionAction);
+    }
+
+    private IDisposable ReserveBytes(long estimate, string resolutionAction)
+    {
         lock (sync)
         {
             if (RemainingBudget() is long available && estimate > available)

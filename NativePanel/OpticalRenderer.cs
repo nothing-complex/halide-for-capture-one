@@ -244,8 +244,11 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
                 }
                 admittedPlan = plan;
             }
-            using var memory = RenderMemoryBudget.SystemMemory.Reserve(RenderAllocation.WorkerTransport, (long)width * height,
-                export ? "Free memory or choose a smaller output." : "Free memory or choose a smaller Viewer resolution.");
+            var sourcePixels = (long)width * height;
+            var memoryAction = export ? "Free memory or choose a smaller output." : "Free memory or choose a smaller Viewer resolution.";
+            using var memory = region is { } patch
+                ? RenderMemoryBudget.SystemMemory.ReserveRegionalWorker(sourcePixels, (long)patch.Width * patch.Height, memoryAction)
+                : RenderMemoryBudget.SystemMemory.Reserve(RenderAllocation.WorkerTransport, sourcePixels, memoryAction);
             var request = checked(++requestSequence);
             var verb = newSource ? (displayPixels ? "FRAME8" : "FRAME") : (displayPixels ? "REUSE8" : "REUSE");
             var command = region is { } roi
