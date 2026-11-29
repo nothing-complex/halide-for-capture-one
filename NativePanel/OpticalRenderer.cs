@@ -73,13 +73,14 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
             GpuWorkPriority.Warmup).ConfigureAwait(false)).Pixels;
 
     internal Task<OpticalViewerFrame> RenderViewerAsync(int width, int height, byte[] rgba, string[] arguments,
-        CancellationToken stop, ViewerPacking packing, double strength)
+        CancellationToken stop, ViewerPacking packing, double strength, bool background = false)
     {
         if (!nativePreview)
             throw new InvalidOperationException("Viewer packing requires the native Viewer renderer.");
         if (!double.IsFinite(strength) || strength <= 0 || strength > 1)
             throw new ArgumentOutOfRangeException(nameof(strength));
-        return RenderWithPriorityAsync(width, height, rgba, arguments, stop, false, GpuWorkPriority.Interactive, (packing, strength));
+        return RenderWithPriorityAsync(width, height, rgba, arguments, stop, false,
+            background ? GpuWorkPriority.Warmup : GpuWorkPriority.Interactive, (packing, strength));
     }
 
     internal async Task<byte[]?> RenderRegionAsync(int width, int height, byte[] rgba, string[] arguments,

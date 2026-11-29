@@ -2578,7 +2578,8 @@
         "Coalesce Viewer histogram scans into the running scan and the latest pending frame. Earlier requests no longer retain bitmaps through a linked queue of tasks. The licensed 16.4.6 regression replaces 12 frozen 1024 by 768 images while the dispatcher is busy. After forced collection, only the one in-flight image remains. The latest actual film bitmap publishes matching histogram bins. Pass 57 native Viewer checks including clipping, Show source and compare, without photo exports or donor catalog changes.",
         "A regional drag on a resident source can fit under a system memory budget below the full-frame transport allowance. The licensed 16.4.6 run paints a 1144 by 765 patch from the existing 2048 by 1365 RGB16 source with 408,982,089 bytes of simulated OS headroom. The previous and new modeled allowances for that request are 402,587,648 and 320,132,288 bytes before the test, respectively. Eight patch cases match settled pixels exactly and preserve alpha. The donor catalog verifies.",
         "Treat a second native display surface as optional and charge its packed footprint to the shared Viewer cache allowance. A scoped full allowance leaves the external Viewer using the exact cached bitmap. Releasing that allowance lets the main Viewer paint the same frame without a new source or worker. Closing the separate window releases the allowance and callback. The licensed 60-check fixture verifies the donor with zero exports.",
-        "Account for comparison frames and their presentation surfaces in the same 512 MiB allowance. Retain only settled, frozen display bitmaps for two- to four-image layouts. Returning to one image frees the optional leases and callbacks. Comparison retention develops no extra RAW sources and creates no extra rendering workers."
+        "Account for comparison frames and their presentation surfaces in the same 512 MiB allowance. Retain only settled, frozen display bitmaps for two- to four-image layouts. Returning to one image frees the optional leases and callbacks. Reusing a retained frame develops no extra RAW source and creates no extra rendering worker.",
+        "Create missing or invalidated companion frames in one lower-priority RAW development and GPU job at a time. Preserve the active photo's resident source and worker. Use a maximum 1600 px long edge with a lower native development size when the shared Viewer retention allowance is tight. The licensed fixture shows the second unvisited companion completing at 1581 px and all automatically developed comparison frames using RGB16."
       ],
       "evidence_paths": [
         "NativePanel/RenderMemoryBudget.cs",
@@ -2626,7 +2627,8 @@
         ".test-results/host-mirrored-viewer-verified-20261129/host-smoke.log",
         ".test-results/host-mirrored-viewer-verified-20261129/viewer-external-window.json",
         ".test-results/mirrored-viewer-169-reference-20261129/compile.log",
-        ".test-results/host-compared-film-final-20261129/host-smoke.log"
+        ".test-results/host-compared-film-final-20261129/host-smoke.log",
+        ".test-results/host-automatic-companions-budget-20261129/panel.log"
       ],
       "remaining_work": [
         "Measure simultaneous active licensed Viewer contexts, including separate processes and export overlap. The inactive-window fixture proves parked source, display and worker release, while the existing 100-visit native-resolution workload proves single-Viewer collection.",
@@ -3594,7 +3596,8 @@
         "Pass 46 licensed 16.4.6 layout assertions including actual external Viewer resizing, native fullscreen, switching tool tabs, changing RAWs while the tool tab is hidden, leaving fullscreen and returning to the main Viewer. Inspect the real painted clip and private native fullscreen state. The resized and fullscreen DNG retain the exact same bitmap and developed source. Switch to NEF and keep its frame through closing. The old callback is cleared, the donor verifies and the run creates zero exports.",
         "Paint the selected film frame in the main Viewer and separate Viewer at the same time when each grid independently exposes one eligible view of the selected variant. Share one developed source, one worker and one frozen bitmap. The two native surfaces retain separate geometry and pixel sampling. The separate Viewer remains the Auto and regional preview target. Licensed Capture One 16.4.6 passes 60 layout checks including independently painted clips, change of RAW, fullscreen, hidden tool tabs, exact callback teardown and no image exports. The panel also compiles against signed 16.9.1 references.",
         "Each active native paint surface owns the live ViewedVariants collection subscription, model replacement and visibility handlers. Coalesce grid events into a presentation wakeup. Retired attachments remove the collection subscription and paint callback. A licensed 16.4.6 fixture verifies both the real one-to-two-view membership change and a two-event burst that schedules one refresh with the normal deadline held. Pass 65 native layout checks, including multi-image selection safety, separate Viewer fullscreen, cached mirror and zero photo exports.",
-        "Retain the settled film frames of already-rendered photos as the primary photo changes in a native two- to four-image layout. Verify the exact active document, original, variant, look revision, native processing counters and unique visible painter before drawing. Pass 67 licensed Capture One 16.4.6 checks, including two simultaneous distinct frames in a two-image layout, three distinct frames in a four-image layout, selective invalidation after a nonprimary native adjustment revision and clearing all comparison frames when returning to a single image. The original catalog verifies and the fixture creates no photo exports."
+        "Retain the settled film frames of already-rendered photos as the primary photo changes in a native two- to four-image layout. Verify the exact active document, original, variant, look revision, native processing counters and unique visible painter before drawing. Pass 67 licensed Capture One 16.4.6 checks, including two simultaneous distinct frames in a two-image layout, three distinct frames in a four-image layout, selective invalidation after a nonprimary native adjustment revision and clearing all comparison frames when returning to a single image. The original catalog verifies and the fixture creates no photo exports.",
+        "Automatically render missing film frames using each eligible visible variant's native source and own saved look, at up to 1600 px. Pass 68 licensed 16.4.6 checks, including all four photos receiving their own film frames in a four-image layout, two with no prior primary selection. A nonprimary native revision replaces only that photo's film surface and the primary keeps its selected variant and exact bitmap. All accepted automatic frames use RGB16 native input. Zero images are exported and the original catalog verifies."
       ],
       "evidence_paths": [
         "NativePanel/ViewerPreview.cs",
@@ -3618,10 +3621,13 @@
         ".test-results/host-mirrored-viewer-verified-20261129/viewer-external-window.json",
         ".test-results/mirrored-viewer-169-reference-20261129/compile.log",
         ".test-results/host-viewer-layout-events-20261129/host-smoke.log",
-        ".test-results/host-compared-film-final-20261129/host-smoke.log"
+        ".test-results/host-compared-film-final-20261129/host-smoke.log",
+        "NativePanel/SpatialPreview.Comparison.cs",
+        ".test-results/host-automatic-companions-budget-20261129/host-smoke.log",
+        ".test-results/host-automatic-companions-budget-20261129/panel.log"
       ],
       "remaining_work": [
-        "Render unvisited or changed companion photos without changing the active selection. Already-rendered companions reuse verified frames in the current two- to four-image grid, and both native windows can show the same selected frame. Independently rendering companions still needs bounded native source capture and worker scheduling keyed by the exact view and variant.",
+        "Extend distinct companion previews to two independently populated native window grids where the host supports them. The primary two- to four-photo grid develops and renders its companions automatically. The additional window can mirror the active photo.",
         "Verify additional virtualization and replacement under Viewer layout churn, main-window fullscreen, physical secondary display and mixed DPI. Layout event ownership and retirement are verified on licensed 16.4.6. Separate-window resize, fullscreen and tool-tab switching are verified on the licensed workstation.",
         "Keep unverified comparison modes suspended. Test additional split layouts and simultaneous film-bearing views against original alignment and resource-budget requirements."
       ],

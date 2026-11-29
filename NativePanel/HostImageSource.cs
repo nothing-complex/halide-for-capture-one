@@ -180,6 +180,16 @@ internal static class HostImageSource
         PreviewInputSpace inputSpace, bool captureRecipe) =>
         CaptureSnapshot(window, target, inputSpace, captureRecipe, forExport: true);
 
+    internal static Snapshot CaptureViewedVariant(object window, ICaptureOneDocument document, ICoreVariant variant,
+        HostProfile.Target target, PreviewInputSpace inputSpace)
+    {
+        var selected = HostProfile.ReadSelection(window);
+        if (!ReferenceEquals(selected.Document, document) || selected.Variant.UUID == target.VariantId
+            || HostProfile.TargetFor(variant) != target)
+            throw new InvalidOperationException("The companion image changed before Capture One could develop it.");
+        return CaptureSnapshot(selected with { Variant = variant }, target, inputSpace, captureRecipe: false, forExport: false);
+    }
+
     internal static Snapshot CaptureBatchExport(HostProfile.Selection selection, HostProfile.Target target,
         PreviewInputSpace inputSpace, IDestinationProcessingSettings? recipe = null)
     {

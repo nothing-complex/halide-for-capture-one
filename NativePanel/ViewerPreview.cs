@@ -288,10 +288,59 @@ internal sealed class ViewerPreview : IDisposable
         if (comparisonFrames.TryGetValue(variant, out var cached) && ReferenceEquals(cached.Bitmap, bitmap)
             && cached.Matches(current.Document, native, look))
             return;
+        RememberComparisonFrame(variant, new(current.Document, image.UUID, revision, look), bitmap);
+    }
+
+    internal ComparisonTarget[] ReadComparisonTargets(bool missingFramesOnly = false)
+    {
+        if (attachment is not { } primary || !HasPainted || primary.Item.BeforeAfterLabelsViewModel is { HasBeforeView: true })
+            return [];
+        var viewed = primary.ReadViewedVariants();
+        if (viewed.Count is < 2 or > 4) return [];
+        var targets = new List<ComparisonTarget>(viewed.Count - 1);
+        foreach (var item in viewed)
+        {
+            if (!ReferenceEquals(item.Document, primary.Document) || item.Variant is not ICoreVariant native
+                || native.UUID == primary.VariantId || native.CoreImage is not { IsFileAvailable: true, IsICProcessable: true, IsMovie: false, IsCorrupt: false }
+                || missingFramesOnly && comparisonFrames.TryGetValue(native.UUID, out var cached)
+                    && cached.Matches(primary.Document, native, readPreviewLookRevision(native.UUID))
+                || FindVisibleItems(primary.Grid, primary.Document, native.UUID) is not [{ Item: var surface, View: var view }]
+                || surface.BeforeAfterLabelsViewModel is { HasBeforeView: true } || view.WpfViewer is not { } painter
+                || !view.IsEnabled || view.IsMovie || view.BlackWhiteMode || painter.InSlideShowMode
+                || (int)view.ShowLocalAdjustmentsMask != 0 || applicationSettings.ExposureWarning && painter.MayShowWarnings)
+                continue;
+            var target = new ComparisonTarget(primary.Document, native, primary.Grid, surface, view, painter,
+                HostProfile.TargetFor(native), HostImageSource.ReadRevision(native));
+            if (!targets.Exists(other => other.Source.VariantId == native.UUID))
+                targets.Add(target);
+        }
+        return targets.ToArray();
+    }
+
+    internal string? ComparisonLookRevision(ComparisonTarget target) => readPreviewLookRevision(target.Source.VariantId);
+
+    internal bool IsCurrentComparisonTarget(ComparisonTarget target) =>
+        Array.Exists(ReadComparisonTargets(), candidate => candidate == target);
+
+    internal bool PublishComparisonFrame(ComparisonTarget target, string look, BitmapSource bitmap)
+    {
+        if (!bitmap.IsFrozen || bitmap.Format != PixelFormats.Bgra32 || !IsCurrentComparisonTarget(target)
+            || !StringComparer.Ordinal.Equals(ComparisonLookRevision(target), look) || attachment is not { } primary)
+            return false;
+        if (!RememberComparisonFrame(target.Source.VariantId, new(target.Document, target.Source.ImageId, target.Revision, look), bitmap))
+            return false;
+        RefreshComparisonSurfaces(primary);
+        return true;
+    }
+
+    private bool RememberComparisonFrame(Guid variant, ComparisonIdentity identity, BitmapSource bitmap)
+    {
         ForgetComparisonFrame(variant);
         // Allow for the retained packed bitmap and the native window's presentation surface.
-        if (ViewerCacheBudget.Shared.TryRetain((long)bitmap.PixelWidth * bitmap.PixelHeight * 8) is { } lease)
-            comparisonFrames.Add(variant, new(current.Document, image.UUID, revision, look, bitmap, lease));
+        if (ViewerCacheBudget.Shared.TryRetain((long)bitmap.PixelWidth * bitmap.PixelHeight * 8) is not { } lease)
+            return false;
+        comparisonFrames.Add(variant, new(identity, bitmap, lease));
+        return true;
     }
 
     private void RefreshComparisonSurfaces(Attachment primary)
@@ -969,13 +1018,17 @@ internal sealed class ViewerPreview : IDisposable
         throw new MissingMemberException(type.FullName, name);
     }
 
-    private sealed record ComparisonFrame(ICaptureOneDocument Document, Guid ImageId, NativeImageRevision Revision,
-        string Look, BitmapSource Bitmap, IDisposable Lease)
+    internal sealed record ComparisonTarget(ICaptureOneDocument Document, ICoreVariant Variant, FrameworkElement Grid,
+        CompareCapableVariantGridItem Item, VariantViewWpf View, WPFViewer Painter, HostProfile.Target Source, NativeImageRevision Revision);
+
+    private sealed record ComparisonIdentity(ICaptureOneDocument Document, Guid ImageId, NativeImageRevision Revision, string Look);
+
+    private sealed record ComparisonFrame(ComparisonIdentity Identity, BitmapSource Bitmap, IDisposable Lease)
     {
         internal bool Matches(ICaptureOneDocument document, ICoreVariant native, string? look) =>
-            ReferenceEquals(Document, document) && StringComparer.Ordinal.Equals(Look, look)
-            && native.CoreImage is { IsFileAvailable: true } image && image.UUID == ImageId
-            && HostImageSource.ReadRevision(native) == Revision;
+            ReferenceEquals(Identity.Document, document) && StringComparer.Ordinal.Equals(Identity.Look, look)
+            && native.CoreImage is { IsFileAvailable: true } image && image.UUID == Identity.ImageId
+            && HostImageSource.ReadRevision(native) == Identity.Revision;
     }
 
     private sealed record Attachment(

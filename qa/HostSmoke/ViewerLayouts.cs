@@ -47,6 +47,10 @@ public static partial class StartupHook
         var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
         var originalToggle = toggle.IsChecked;
         FrameworkElement Grid() => (FrameworkElement)Prop(Prop(window, "Viewer")!, "VariantGridView")!;
+        IDictionary ComparisonFrames() => (IDictionary)Field(viewer, "comparisonFrames")!;
+        IDictionary ComparisonSurfaces() => (IDictionary)Field(viewer, "comparisonSurfaces")!;
+        BitmapSource? ComparisonBitmap(Guid variant) => ComparisonFrames()[variant] is { } frame
+            ? (BitmapSource)Prop(frame, "Bitmap")! : null;
 
         async Task RenderLayout(int count, int primary, params int[] companionSlots)
         {
@@ -68,6 +72,8 @@ public static partial class StartupHook
                     && Prop(viewer, "HasPainted") is true && Field(spatial, "viewerFrame") is BitmapSource bitmap)
                 {
                     allFilmFrames.Add(bitmap);
+                    foreach (var entry in ComparisonFrames().Values)
+                        allFilmFrames.Add((BitmapSource)Prop(entry!, "Bitmap")!);
                     var painter = (Visual)Prop(attachment, "Painter")!;
                     var expectedPaint = inspected.Single(view => view.Id == expected);
                     var layers = inspected.Select(view => (view.Id, Film: ImageLayers(view.Painter)
@@ -77,7 +83,8 @@ public static partial class StartupHook
                             .Film is [var film] && ReferenceEquals(film, bitmap) &&
                         layers.Where(layer => layer.Id != expected).All(layer => companions.TryGetValue(layer.Id, out var prior)
                             ? layer.Film is [var companion] && ReferenceEquals(companion, prior) && !ReferenceEquals(companion, bitmap)
-                            : layer.Film.Length == 0))
+                            : layer.Film.Length == 0 || layer.Film is [var automatic]
+                                && ReferenceEquals(automatic, ComparisonBitmap(layer.Id)) && !ReferenceEquals(automatic, bitmap)))
                     {
                         comparedFrames[expected] = bitmap;
                         Check(true, $"{count}-image native layout routes the active film frame and {companions.Count} retained frame(s) to their own photos");
@@ -137,20 +144,61 @@ public static partial class StartupHook
 
         async Task TestComparisonRevision()
         {
-            var surfaces = (IDictionary)Field(viewer, "comparisonSurfaces")!;
+            var surfaces = ComparisonSurfaces();
             var compared = surfaces[candidates[0]]!;
             var unchanged = surfaces[candidates[1]]!;
             var layer = Prop(compared, "Layer")!;
             var view = Prop(compared, "View")!;
             var native = Prop(view, "Variant")!;
             var painter = (Visual)Prop(compared, "Painter")!;
+            var original = ComparisonBitmap(candidates[0])!;
+            var primary = Field(spatial, "viewerFrame");
             Call(Prop(native, "Settings")!, "IncrementHighResCounter");
             var started = Stopwatch.GetTimestamp();
-            while ((surfaces.Contains(candidates[0]) || ImageLayers(painter).Contains(comparedFrames[candidates[0]]))
-                && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(5)) await Task.Delay(100);
-            Check(!surfaces.Contains(candidates[0]) && ReferenceEquals(surfaces[candidates[1]], unchanged)
-                && Field(layer, "draw") is null && !ImageLayers(painter).Contains(comparedFrames[candidates[0]]),
-                "an inactive photo's native adjustment revision retires only its own cached film surface and callback");
+            BitmapSource? replacement;
+            do
+            {
+                replacement = ComparisonBitmap(candidates[0]);
+                if (replacement is not null && !ReferenceEquals(replacement, original) && ImageLayers(painter).Contains(replacement))
+                    break;
+                await Task.Delay(100);
+            } while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(15));
+            Check(replacement is not null && !ReferenceEquals(replacement, original) && ImageLayers(painter).Contains(replacement)
+                && ReferenceEquals(surfaces[candidates[1]], unchanged) && ReferenceEquals(Field(spatial, "viewerFrame"), primary)
+                && Equals(Prop(panel, "DisplayedVariant"), candidates[3]) && Field(layer, "draw") is null
+                && !ImageLayers(painter).Contains(original),
+                "an inactive photo's native revision replaces its own frame without rerendering or reselecting the primary");
+        }
+
+        async Task TestAutomaticComparison()
+        {
+            var primary = Field(spatial, "viewerFrame");
+            var session = Field(spatial, "renderSession")!;
+            var source = Prop(session, "Source");
+            var worker = Prop(session, "Renderer");
+            var started = Stopwatch.GetTimestamp();
+            var ids = candidates[2..];
+            do
+            {
+                var views = NativeViewerNodes(Grid(), selection).ToDictionary(view => view.Id, view => view.Painter);
+                var frames = ids.Select(ComparisonBitmap).ToArray();
+                if (frames.All(frame => frame is not null && frame.IsFrozen && Math.Max(frame.PixelWidth, frame.PixelHeight) <= 1600)
+                    && frames.Distinct(ReferenceEqualityComparer.Instance).Count() == ids.Length
+                    && ids.Select((id, index) => views.TryGetValue(id, out var pane)
+                        && ImageLayers(pane).Contains(frames[index]!)).All(painted => painted))
+                {
+                    Check(Equals(Prop(panel, "DisplayedVariant"), candidates[1]) && ReferenceEquals(primary, Field(spatial, "viewerFrame"))
+                        && ReferenceEquals(source, Prop(session, "Source")) && ReferenceEquals(worker, Prop(session, "Renderer")),
+                        "two unvisited RAWs paint their own automatic companion frames while the primary keeps its source and worker");
+                    return;
+                }
+                await Task.Delay(100);
+            } while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20));
+            var cache = viewer.GetType().Assembly.GetType("ViewerCacheBudget", true)!;
+            var shared = cache.GetProperty("Shared", Flags)!.GetValue(null)!;
+            var sizes = ids.Select(id => ComparisonBitmap(id) is { } frame ? $"{frame.PixelWidth}x{frame.PixelHeight}" : "missing");
+            throw new InvalidOperationException("The two unvisited companion RAWs did not paint independently. "
+                + $"Companion frames {string.Join(", ", sizes)}, shared bytes {Prop(shared, "RetainedBytes")}.");
         }
 
         async Task TestSplitComparison()
@@ -615,6 +663,7 @@ public static partial class StartupHook
             await RenderLayout(1, 0);
             await TestLayoutSignals();
             await RenderLayout(4, 1, 0);
+            await TestAutomaticComparison();
             await RenderLayout(4, 3, 0, 1);
             await TestComparisonRevision();
             await RenderLayout(1, 0);

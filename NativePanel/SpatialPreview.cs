@@ -620,6 +620,7 @@ internal sealed partial class SpatialPreview : IDisposable
         if (dragging)
             lastDragChange = Environment.TickCount64;
         queued = true;
+        CancelComparisonPreview();
         InvalidateSettledFrame();
         if (CompareSource)
             viewer.ClearRegion();
@@ -1966,6 +1967,8 @@ internal sealed partial class SpatialPreview : IDisposable
     private void ClearPreview()
     {
         refresh.Stop();
+        CancelComparisonPreview();
+        comparisonAttempts.Clear();
         queued = false;
         inputRevision++;
         renderSession.Pending?.Cancel();
@@ -2051,6 +2054,7 @@ internal sealed partial class SpatialPreview : IDisposable
         var now = Environment.TickCount64;
         if (releaseUnavailablePreviewAt is null)
         {
+            CancelComparisonPreview();
             // Keep a settled frame warm for a quick catalog switch. In-flight
             // work belongs to the old selection and may finish only to retire.
             releaseUnavailablePreviewAt = now + UnavailablePreviewRetentionMs;
@@ -2114,6 +2118,7 @@ internal sealed partial class SpatialPreview : IDisposable
         var newSelection = activeVariant != selectedVariant;
         if (newSelection)
         {
+            CancelComparisonPreview();
             viewer.Clear(keepComparisonFrames: true);
             if (renderSession.Pending is not null)
             {
@@ -2133,6 +2138,7 @@ internal sealed partial class SpatialPreview : IDisposable
         {
             if (!originalUnavailable || newSelection)
             {
+                CancelComparisonPreview();
                 originalUnavailable = true;
                 inputRevision++;
                 renderSession.Pending?.Cancel();
@@ -2153,6 +2159,7 @@ internal sealed partial class SpatialPreview : IDisposable
         }
         if (viewer.PauseForProofing())
         {
+            CancelComparisonPreview();
             if (renderSession.Pending is { IsCancellationRequested: false } pending)
             {
                 // Preserve the queued revision and reject even a late completion.
@@ -2204,6 +2211,12 @@ internal sealed partial class SpatialPreview : IDisposable
             needsSourceRefresh: needsSource && (failedRevision != revision || failedSpace != space || failedSize != size),
             queued: queued);
         queued = admission.Queued;
+        if (admission.Work is PreviewWork.Drag or PreviewWork.Settled && comparisonWork is { IsCompleted: false })
+        {
+            CancelComparisonPreview();
+            queued |= admission.Work == PreviewWork.Settled;
+            return;
+        }
         if (admission.Work == PreviewWork.Drag)
         {
             if (renderSession.Source is { } liveSource && getSettings() is { } draftLook)
@@ -2233,6 +2246,8 @@ internal sealed partial class SpatialPreview : IDisposable
                 && getSettings() is { } warmLook)
                 await RefreshDraftAsync(selectedVariant, revision, fullSource, selectedSpace, encoding,
                     CaptureDraftSettings(warmLook, selectedSpace, encoding), size, dragEdge, warmup: true);
+            if (!needsSource)
+                TryStartComparisonPreview(longEdge);
             return;
         }
         queued = false;
@@ -2322,10 +2337,7 @@ internal sealed partial class SpatialPreview : IDisposable
                     {
                         var renderWorker = renderSession.GetRenderer();
                         job.Rendering = true;
-                        var packing = strength == 1 && encoding.Id == "srgb" ? ViewerPacking.Srgb
-                            : optics!.Numbers.GetValueOrDefault("enlarger-scale", 1) != 1 ? ViewerPacking.Unpacked
-                            : space == PreviewInputSpace.Srgb && encoding.Id == "srgb"
-                                ? ViewerPacking.SrgbStrength : ViewerPacking.ColorStrength;
+                        var packing = PreviewPacking(strength, space, encoding.Id, optics!);
                         OpticalViewerFrame reply;
                         var renderStarted = Stopwatch.GetTimestamp();
                         try
@@ -2640,6 +2652,9 @@ internal sealed partial class SpatialPreview : IDisposable
     private async Task DrainPreviewWorkersAsync(CancellationToken token)
     {
         var started = Stopwatch.GetTimestamp();
+        CancelComparisonPreview();
+        if (comparisonWork is { IsCompleted: false } companion)
+            await companion.WaitAsync(token);
         if (await renderSession.DrainWorkersAsync(token))
             StartupHook.Log($"Spektrafilm Viewer renderer processes exited before export in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms.");
     }
