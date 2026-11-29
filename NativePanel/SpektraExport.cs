@@ -236,7 +236,8 @@ internal static class SpektraExport
             else
                 EncodeWic(stream, monitored);
             if (verified is not null)
-                verified(ExportPublication.Read(stream, stop, identifyPublication));
+                verified(ExportPublication.Read(stream, stop, identifyPublication || OperatingSystem.IsWindows(),
+                    allowMissingIdentity: !identifyPublication));
         }
 
         void EncodeWic(Stream stream, Stream monitored)

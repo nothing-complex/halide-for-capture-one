@@ -61,7 +61,8 @@ public static partial class StartupHook
             var recipe = ReadSelectedRecipeForTest(bridge, out var notifications);
             var saved = new[] { "FileType", "TiffBits", "DestinationRootFolder", "DestinationCustomRootFolder",
                 "DestinationSubFolder", "DestinationFilename", "FileOverwriteAction", "CropExportMethod",
-                "WatermarkType", "SharpeningOutputControl", "IncludeAnnotations", "IncludeOverlay", "IncludeGuides" }
+                "WatermarkType", "SharpeningOutputControl", "IncludeAnnotations", "IncludeOverlay", "IncludeGuides",
+                "ScaleType", "ScaleUnit", "ScaleLongEdge" }
                 .Select(name => recipe.GetType().GetProperty(name, Flags)!)
                 .ToDictionary(property => property.Name, property => (Property: property, Value: property.GetValue(recipe)));
             void Set(string name, object value) => saved[name].Property.SetValue(recipe, value);
@@ -74,6 +75,9 @@ public static partial class StartupHook
             {
                 Choose("FileType", "Tiff");
                 Set("TiffBits", 16);
+                Choose("ScaleType", "LongEdge");
+                Choose("ScaleUnit", "Pixel");
+                Set("ScaleLongEdge", Convert.ChangeType(1536, saved["ScaleLongEdge"].Property.PropertyType));
                 Choose("DestinationRootFolder", "CustomPath");
                 Set("DestinationCustomRootFolder", folder);
                 Set("DestinationSubFolder", "");
@@ -130,8 +134,15 @@ public static partial class StartupHook
                             {
                                 var hash = Digest(path);
                                 var length = new FileInfo(path).Length;
-                                Check(Equals(Prop(proof, "Length"), length) && Equals(Prop(proof, "Sha256"), hash),
-                                    "the atomically published TIFF matches the durable Encoding proof");
+                                using (var imageFile = File.OpenRead(path))
+                                {
+                                    var identity = panel.GetType().Assembly.GetType("OutputPathGuard", true)!
+                                        .GetMethod("ReadIdentity", Flags, null, new[] { typeof(FileStream) }, null)!
+                                        .Invoke(null, new object[] { imageFile });
+                                    Check(identity is not null && Equals(Prop(proof, "OutputIdentity"), identity)
+                                        && Equals(Prop(proof, "Length"), length) && Equals(Prop(proof, "Sha256"), hash),
+                                        "the atomically published TIFF has the identity and bytes recorded before publication");
+                                }
                                 var film = ReadTiff(path);
                                 var reference = ReadTiff(control);
                                 Check(film.Format == PixelFormats.Rgb48 && reference.Format == PixelFormats.Rgb48
@@ -216,6 +227,17 @@ public static partial class StartupHook
             published[^1] ^= 1;
             File.WriteAllBytes(path, published);
         }
+        var heldOutput = path + ".held";
+        File.Move(path, heldOutput);
+        try
+        {
+            File.WriteAllBytes(path, published);
+            var counterBefore = Counter();
+            await CheckOutput();
+            Check(Digest(path) == expected.Sha256 && Equals(Latest(), pending) && Counter() == counterBefore,
+                "a byte-identical replacement is preserved and cannot complete the original job or advance its counter");
+        }
+        finally { File.Move(heldOutput, path, overwrite: true); }
         var modified = File.GetLastWriteTimeUtc(path);
         object? counterEvidence = null;
         if (numbered) counterEvidence = await VerifyNumberedRecovery();

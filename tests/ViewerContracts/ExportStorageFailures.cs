@@ -73,7 +73,10 @@ internal static partial class Program
             var destination = Path.Combine(directory, "existing.tif");
             var unrelated = Path.Combine(directory, ".spektra-unrelated.tmp");
             File.WriteAllText(original, "source");
-            File.WriteAllText(destination, "previous");
+            SpektraExport.Save(destination, PublicationImage(), CancellationToken.None);
+            var formerBytes = File.ReadAllBytes(destination);
+            OutputPathGuard.FileIdentity formerIdentity;
+            using (var old = File.OpenRead(destination)) formerIdentity = OutputPathGuard.ReadIdentity(old);
             File.WriteAllText(unrelated, "unrelated");
             var journal = new ExportJobJournal(Path.Combine(directory, "journal"), _ => { });
             using var child = StartStorageFixture("--hold-verified-export", directory, point);
@@ -84,8 +87,9 @@ internal static partial class Program
                 Check(SpinWait.SpinUntil(() => child.HasExited || File.Exists(ready), TimeSpan.FromSeconds(15))
                     && !child.HasExited && File.Exists(ready), $"a separate process reached the boundary {point} atomic publication");
                 receipt = journal.ReadLatest();
-                Check(receipt is { Stage: ExportStage.Encoding, Width: 32, Height: 24, Publication.Valid: true }
-                    && receipt.Publication.DeliveryNote == PublicationNote, "the encoding receipt already contains the verified bytes and delivery details");
+                Check(receipt is { Stage: ExportStage.Encoding, Width: 32, Height: 24, Publication.Valid: true,
+                        Publication.OutputIdentity: { } identity } && identity != formerIdentity
+                    && receipt.Publication.DeliveryNote == PublicationNote, "the encoding receipt identifies the staged file and its verified bytes");
             }
             finally
             {
@@ -97,8 +101,11 @@ internal static partial class Program
                 "the hard stop leaves the original and unrelated file intact and clears owned staging");
             if (point == "before")
             {
-                Check(File.ReadAllText(destination) == "previous" && journal.CompletePublished(receipt!, CancellationToken.None) is null
-                    && journal.ReadLatest() == receipt, "a persisted proof alone cannot complete an export before atomic publication");
+                using var old = File.OpenRead(destination);
+                Check(OutputPathGuard.ReadIdentity(old) == formerIdentity && File.ReadAllBytes(destination).SequenceEqual(formerBytes)
+                    && receipt!.Publication!.Sha256 == Convert.ToHexString(SHA256.HashData(formerBytes))
+                    && journal.CompletePublished(receipt, CancellationToken.None) is null && journal.ReadLatest() == receipt,
+                    "a previously occupied file with the exact expected bytes cannot complete an unpublished single export");
                 continue;
             }
 
@@ -120,7 +127,8 @@ internal static partial class Program
             Check(canceled && journal.ReadLatest() == receipt, "canceling verification keeps the Encoding receipt");
 
             var completed = journal.CompletePublished(receipt, CancellationToken.None);
-            Check(completed is { Stage: ExportStage.Completed, Width: 32, Height: 24, Publication: null, Retry: null }
+            Check(completed is { Stage: ExportStage.Completed, Width: 32, Height: 24, Retry: null }
+                && completed.Publication == receipt.Publication
                 && completed.JobId == receipt.JobId && completed.DeliveryNote == PublicationNote && completed == journal.ReadLatest()
                 && completed.BatchId == receipt.BatchId && completed.BatchId is not null && journal.ReadPendingBatch() is null
                 && File.ReadAllBytes(destination).SequenceEqual(published),
@@ -139,7 +147,8 @@ internal static partial class Program
         var journal = new ExportJobJournal(journalPath, _ => { });
         var receipt = journal.Report(journal.Accept(Guid.NewGuid(), path), ExportStage.Encoding, width: 32, height: 24);
         var counter = new ExportSingleCounter(Guid.NewGuid(), 41, 3, "User recipe", "Film [3 Digit Counter]");
-        var proof = new ExportPublication(original.Length, Convert.ToHexString(SHA256.HashData(original)), Counter: counter);
+        ExportPublication proof;
+        using (var file = File.OpenRead(path)) proof = ExportPublication.Read(file, CancellationToken.None, identifyFile: true) with { Counter = counter };
         Check(counter.Valid && counter.Next == 44 && !(counter with { First = int.MaxValue }).Valid
             && !(counter with { Document = Guid.Empty }).Valid, "numbered publication bounds its document and forward range");
 
@@ -154,6 +163,15 @@ internal static partial class Program
         var saved = journal.RecordPublication(receipt, proof);
         var reopened = new ExportJobJournal(journalPath, _ => { });
         Check(reopened.ReadLatest() == saved, "the exact numbered publication intent survives a new journal instance");
+        var moved = Path.Combine(directory, "published-original.tif");
+        File.Move(path, moved);
+        File.WriteAllBytes(path, original);
+        Check(reopened.CompletePublished(saved, CancellationToken.None, _ => throw new InvalidOperationException(
+            "A byte-identical replacement must never advance the native counter.")) is null && reopened.ReadLatest() == saved
+            && File.ReadAllBytes(path).SequenceEqual(original),
+            "a different file with identical TIFF bytes cannot finish a numbered export or change its native counter");
+        File.Delete(path);
+        File.Move(moved, path);
         var canCompleteWithoutOwner = true;
         try { reopened.CompletePublished(saved, CancellationToken.None); }
         catch (InvalidOperationException) { canCompleteWithoutOwner = false; }
@@ -198,9 +216,7 @@ internal static partial class Program
         else
             accepted = journal.Accept(Guid.NewGuid(), destination);
         var receipt = journal.Report(accepted, ExportStage.Encoding, width: 32, height: 24);
-        var pixels = Enumerable.Range(0, 32 * 24 * 3).Select(i => (ushort)(i * 61)).ToArray();
-        var image = BitmapSource.Create(32, 24, 96, 96, PixelFormats.Rgb48, null, pixels, 32 * 6);
-        SpektraExport.SaveApproved(approved, image, CancellationToken.None, verified: proof =>
+        SpektraExport.SaveApproved(approved, PublicationImage(), CancellationToken.None, verified: proof =>
         {
             journal.RecordPublication(receipt, proof with { DeliveryNote = PublicationNote });
             if (point == "before") SignalWait();
@@ -213,6 +229,12 @@ internal static partial class Program
             Thread.Sleep(TimeSpan.FromSeconds(25));
             throw new TimeoutException("The test did not stop the publication process.");
         }
+    }
+
+    private static BitmapSource PublicationImage()
+    {
+        var pixels = Enumerable.Range(0, 32 * 24 * 3).Select(i => (ushort)(i * 61)).ToArray();
+        return BitmapSource.Create(32, 24, 96, 96, PixelFormats.Rgb48, null, pixels, 32 * 6);
     }
 
     private static Process StartStorageFixture(params string[] arguments)

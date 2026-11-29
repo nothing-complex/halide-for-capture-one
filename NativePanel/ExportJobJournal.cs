@@ -37,7 +37,7 @@ internal sealed record ExportPublication(long Length, string Sha256, string? Del
         && (OutputIdentity is null || OutputPathGuard.ReadIdentity(stream) == OutputIdentity)
         && StringComparer.OrdinalIgnoreCase.Equals(Read(stream, stop).Sha256, Sha256);
 
-    internal static ExportPublication Read(Stream stream, CancellationToken stop, bool identifyFile = false)
+    internal static ExportPublication Read(Stream stream, CancellationToken stop, bool identifyFile = false, bool allowMissingIdentity = false)
     {
         var length = stream.Length;
         stream.Position = 0;
@@ -55,8 +55,19 @@ internal sealed record ExportPublication(long Length, string Sha256, string? Del
                 remaining -= count;
             }
             stop.ThrowIfCancellationRequested();
-            return new ExportPublication(length, Convert.ToHexString(hash.GetHashAndReset()),
-                OutputIdentity: identifyFile ? OutputPathGuard.ReadIdentity((FileStream)stream) : null);
+            OutputPathGuard.FileIdentity? identity = null;
+            if (identifyFile)
+            {
+                try
+                {
+                    var file = OutputPathGuard.ReadIdentity((FileStream)stream);
+                    if (file.Low == 0 && file.High == 0)
+                        throw new IOException("The output filesystem did not return a usable file identity.");
+                    identity = file;
+                }
+                catch (IOException) when (allowMissingIdentity) { }
+            }
+            return new ExportPublication(length, Convert.ToHexString(hash.GetHashAndReset()), OutputIdentity: identity);
         }
         finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
@@ -319,9 +330,9 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         && receipt.AcceptedUtc <= receipt.UpdatedUtc && Path.GetFileName(path) == Name(receipt)
         && (receipt.Retry is null || receipt.Retry.Valid)
         && (receipt.Publication is null || receipt is { Width: > 0, Height: > 0, Publication.Valid: true }
-            && (receipt.Stage == ExportStage.Encoding || receipt is { Stage: ExportStage.Completed, Publication.OutputIdentity: not null }))
+            && (receipt.Stage == ExportStage.Encoding
+                || receipt is { Stage: ExportStage.Completed, BatchId: not null, Publication.OutputIdentity: not null }))
         && (receipt.Publication?.Counter is null || receipt.BatchId is null)
-        && (receipt.Publication?.OutputIdentity is null || receipt.BatchId is not null)
         && (receipt.RetryOf is null || receipt.RetryOf != Guid.Empty && receipt.RetryOf != receipt.JobId)
         && receipt.BatchId != Guid.Empty;
 
@@ -376,14 +387,13 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
     internal ExportReceipt RecordPublication(ExportReceipt receipt, ExportPublication publication)
     {
         if (receipt is not { Stage: ExportStage.Encoding, Width: > 0, Height: > 0, Publication: null } || !publication.Valid
-            || receipt.BatchId is not null && publication.Counter is not null
-            || receipt.BatchId is null && publication.OutputIdentity is not null)
+            || receipt.BatchId is not null && publication.Counter is not null)
             throw new InvalidOperationException("A verified publication belongs to an export that is encoding.");
         var next = receipt with { Publication = publication };
         if (publication.Counter is null && publication.OutputIdentity is null) Save(next);
         else
         {
-            // If saving the counter intent fails, leave the previous file in place.
+            // Persist a counter intent or file identity before replacing the destination.
             lock (FileGate) WriteReceipt(next);
         }
         return next;
@@ -458,7 +468,8 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
             Height = height == 0 ? current.Height : height, Error = error is { Length: > 1000 } ? error[..1000] : error,
             DeliveryNote = stage == ExportStage.Completed ? deliveryNote : null,
             Retry = stage is ExportStage.Completed or ExportStage.Canceled or ExportStage.Failed or ExportStage.Skipped ? null : current.Retry,
-            Publication = stage == ExportStage.Completed && current.Publication?.OutputIdentity is not null ? current.Publication : null };
+            Publication = stage == ExportStage.Completed && current.BatchId is not null && current.Publication?.OutputIdentity is not null
+                ? current.Publication : null };
     }
 
     private void Save(ExportReceipt receipt)
