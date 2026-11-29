@@ -75,6 +75,7 @@ param(
     [switch] $NativeWideOpticsLarge,
     [switch] $NativeMultiRecipeExport,
     [switch] $NativeMultiRecipeSmoke,
+    [switch] $NativeMultiRecipeSharedTokens,
     [switch] $NativeRecipePreparationStop,
     [switch] $NativeMultiRecipeCrash,
     [switch] $NativeBatchOverwriteCrash,
@@ -259,8 +260,9 @@ if ($SavedLooksBackup -and (!$NativeSettingsConfig -or $UpgradeFromPackage -or $
 }
 if ($NativeEffectClone) { $NativeEffectGrain=$true; $SkipRestart=$true }
 if ($NativeBatchOverwriteCrash) { $NativeMultiRecipeCrash=$true }
-if ($NativeMultiRecipeSmoke -or $NativeRecipePreparationStop) {
-    if ($NativeMultiRecipeExport -or $NativeMultiRecipeCrash -or $NativeMixedRecipeCollisions -or ($NativeMultiRecipeSmoke -and $NativeRecipePreparationStop)) {
+$focusedMultiRecipe=@($NativeMultiRecipeSmoke,$NativeMultiRecipeSharedTokens,$NativeRecipePreparationStop) | Where-Object { $_ }
+if ($focusedMultiRecipe) {
+    if ($NativeMultiRecipeExport -or $NativeMultiRecipeCrash -or $NativeMixedRecipeCollisions -or @($focusedMultiRecipe).Count -gt 1) {
         throw 'Run focused, full, recovery and collision multi-recipe fixtures separately.'
     }
     $NativeMultiRecipeExport=$true
@@ -1077,7 +1079,7 @@ try {
     $env:SPEKTRAFILM_HOST_PANEL_INVENTORY=if($PanelInventory){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeRetrySourceApproval){'retry-source-approval'}elseif($NativeDeliveryProfileApproval){'delivery-approval'}elseif($NativeExportSelection){'selection'}elseif($NativeEffectExportMatrix){'matrix'}elseif($NativeEffectClone){'clone'}elseif($NativeEffectGrain){'grain'}elseif($NativeEffectCompression){'compression'}elseif($NativeEffectOutputProfiles){'profiles'}elseif($NativeEffectFolders){'folders'}elseif($NativeEffectPanelModes){'panel-modes'}elseif($NativeEffectSourceRevision){'source-revision'}elseif($NativeEffectMaskedSource){'masked-source'}elseif($NativeEffectProfileSidecars){'profile-sidecars'}elseif($NativeEffectRecipeRestart){'recipe-restart'}elseif($NativeWideOpticsLarge){'wide-optics-large'}elseif($NativeWideOpticsExport){'wide-optics'}elseif($NativeCrossRecipeTokens){'cross-recipe-tokens'}elseif($NativeEffectRecipeDestination){'recipe-destination'}elseif($NativeEffectInputSharpening){'input-sharpening'}elseif($NativeEffectWatermark){'watermark'}elseif($NativeEffectExport){'1'}else{$null}
     if ($NativeMultiRecipeExport) {
-        $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeBatchOverwriteCrash){'batch-overwrite-crash'}elseif($NativeMultiRecipeCrash){'multi-recipe-crash'}elseif($NativeMixedRecipeCollisions){'mixed-recipe-collisions'}elseif($NativeRecipePreparationStop){'recipe-preparation-stop'}elseif($NativeMultiRecipeSmoke){'multi-recipe-smoke'}else{'multi-recipe'}
+        $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeBatchOverwriteCrash){'batch-overwrite-crash'}elseif($NativeMultiRecipeCrash){'multi-recipe-crash'}elseif($NativeMixedRecipeCollisions){'mixed-recipe-collisions'}elseif($NativeRecipePreparationStop){'recipe-preparation-stop'}elseif($NativeMultiRecipeSharedTokens){'multi-recipe-shared-tokens'}elseif($NativeMultiRecipeSmoke){'multi-recipe-smoke'}else{'multi-recipe'}
     }
     $env:SPEKTRAFILM_HOST_MOVED_LOOK_BACKUP=$SavedLooksBackup
     $env:SPEKTRAFILM_EXPECTED_CONTROL_INVENTORY=Join-Path $root 'qa\panel-controls.json'

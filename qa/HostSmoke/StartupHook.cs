@@ -321,12 +321,13 @@ public static partial class StartupHook
                 return;
             }
             var exportFixture = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT");
-            if (exportFixture is "multi-recipe" or "multi-recipe-crash" or "batch-overwrite-crash" or "mixed-recipe-collisions" or "multi-recipe-smoke" or "recipe-preparation-stop")
+            if (exportFixture is "multi-recipe" or "multi-recipe-crash" or "batch-overwrite-crash" or "mixed-recipe-collisions"
+                or "multi-recipe-smoke" or "multi-recipe-shared-tokens" or "recipe-preparation-stop")
             {
                 await TestNativeMultiRecipeExport(exportHook!, panel, spatial, window,
                     exportFixture is "multi-recipe-crash" or "batch-overwrite-crash",
                     exportFixture == "batch-overwrite-crash", exportFixture == "mixed-recipe-collisions", exportFixture == "multi-recipe-smoke",
-                    exportFixture == "recipe-preparation-stop");
+                    exportFixture == "recipe-preparation-stop", exportFixture == "multi-recipe-shared-tokens");
                 return;
             }
             if (exportFixture is "wide-optics" or "wide-optics-large")

@@ -21,14 +21,14 @@ public static partial class StartupHook
     private const int SmokeExportLongEdge = 1024;
 
     private static async Task TestNativeMultiRecipeExport(object bridge, object panel, object spatial, object window, bool recover,
-        bool overwriteRecovery, bool mixedCollisions, bool smoke, bool stopPreparation)
+        bool overwriteRecovery, bool mixedCollisions, bool smoke, bool stopPreparation, bool sharedTokens)
     {
         var first = ReadSelectedRecipeForTest(bridge, out var suppress);
         var firstName = (string)Prop(first, "Name")!;
         var program = window.GetType().Assembly.GetType("P1.C1.Program", true)!;
         var library = program.GetProperty("DestinationManager", Flags)!.GetValue(null)!;
         var additional = ((IEnumerable)Prop(library, "Destinations")!).Cast<object>()
-            .Where(item => !Equals(Prop(item, "Name"), firstName)).Take(recover || mixedCollisions || smoke || stopPreparation ? 1 : 3).ToArray();
+            .Where(item => !Equals(Prop(item, "Name"), firstName)).Take(recover || mixedCollisions || smoke || stopPreparation || sharedTokens ? 1 : 3).ToArray();
         var second = additional[0];
         var secondName = (string)Prop(second, "Name")!;
         var document = Field(panel, "document")!;
@@ -56,6 +56,7 @@ public static partial class StartupHook
         var deliveryProfiles = new[] { (string)Prop(profiles, "SRGBProfilePath")!, (string)Prop(profiles, "AdobeRGB1998ProfilePath")! };
         var stem = NativeNameToken("OriginalName");
         var numberedStem = stem + " " + NativeNameToken("Counter");
+        string? sharedSubfolder = null;
         try
         {
             foreach (var (item, _) in originalValues)
@@ -84,6 +85,11 @@ public static partial class StartupHook
             if (smoke)
             {
                 await RunSmoke(enabled);
+                return;
+            }
+            if (sharedTokens)
+            {
+                await RunSharedTokens();
                 return;
             }
             foreach (var id in variants)
@@ -385,6 +391,79 @@ public static partial class StartupHook
             }
         }
 
+        async Task RunSharedTokens()
+        {
+            var assembly = panel.GetType().Assembly;
+            var native = assembly.GetType("HostProfile", true)!.GetMethod("ReadSelection", Flags)!.Invoke(null, new[] { window })!;
+            var source = assembly.GetType("HostImageSource", true)!;
+            object Editor(string accessor)
+            {
+                var getter = (MethodInfo)source.GetField(accessor, Flags)!.GetValue(null)!;
+                return Prop(getter.Invoke(Prop(native, "Manager"), new[] { document })!, "SubNamingManager")!;
+            }
+            var job = Editor("GetExportNamingManager");
+            var subfolder = Editor("GetRecipeSubfolderNamingManager");
+            var jobFormat = job.GetType().GetProperty("TokenNameRepresentation", Flags)!;
+            var folderFormat = subfolder.GetType().GetProperty("TokenNameRepresentation", Flags)!;
+            var oldJob = jobFormat.GetValue(job);
+            var oldFolder = folderFormat.GetValue(subfolder);
+            string Token(object editor) => NativeNameToken(Prop(editor, "TokenRepresentingMyContents")!.ToString()!);
+            var counterToken = NativeNameToken("Counter");
+            var naming = Token(job) + " - " + stem + " - " + counterToken;
+            var referenceLabel = "native-shared-tokens";
+            var confirmedLabel = "film-shared-confirmed";
+            var previousLabel = "film-shared-previous";
+            try
+            {
+                jobFormat.SetValue(job, "Film roll " + counterToken);
+                folderFormat.SetValue(subfolder, "Proof " + stem);
+                sharedSubfolder = Token(subfolder);
+                foreach (var id in variants)
+                {
+                    selection.Select(id, id);
+                    toggle.IsChecked = false;
+                }
+                selection.Select(variants[0], variants);
+                Check(Call(bridge, "RequiresSpektrafilm", true) is false, "the two-recipe reference runs through ordinary native Export");
+                var reference = await NativeReference(referenceLabel, naming, naming);
+                Check(reference.Counter == 47 && reference.Files.All(file => Path.GetFileNameWithoutExtension(file.Path) is { } filename
+                    && (filename.StartsWith("Film roll 041 - ", StringComparison.Ordinal) && filename.EndsWith(" - 041", StringComparison.Ordinal)
+                        || filename.StartsWith("Film roll 044 - ", StringComparison.Ordinal) && filename.EndsWith(" - 044", StringComparison.Ordinal)))
+                    && reference.Files.Select(file => Path.GetFileNameWithoutExtension(file.Path)).Distinct(StringComparer.Ordinal).Count() == 2
+                    && reference.Files.All(file => file.Path.Split(Path.DirectorySeparatorChar) is [_, "Delivery", var proof, _]
+                        && proof.StartsWith("Proof ", StringComparison.Ordinal)),
+                    "two shared-token recipes use two counter slots and resolve each photo's proof subfolder");
+
+                selection.Select(variants[0], variants[0]);
+                toggle.IsChecked = true;
+                selection.Select(variants[0], variants);
+                var confirmed = await FilmRecipes(confirmedLabel, reference, naming, naming, useDialog: true);
+                var previousSettings = await FilmRecipes(previousLabel, reference, naming, naming, useDialog: false);
+                var lookChanges = reference.Files
+                    .Where(file => Path.GetFileNameWithoutExtension(file.Path).StartsWith("Film roll 041 - ", StringComparison.Ordinal))
+                    .Select(file =>
+                    {
+                        var original = ReadSamples(Path.Combine(folder, referenceLabel, file.Path));
+                        return new { file.Path, confirmed = MeasureChangedSamples(confirmedLabel, file, original),
+                            previous = MeasureChangedSamples(previousLabel, file, original) };
+                    }).ToArray();
+                Check(lookChanges.Length == 2, "the first numbered image is checked against both reference recipe files");
+                var writtenPaths = new[] { referenceLabel, confirmedLabel, previousLabel }
+                    .SelectMany(label => reference.Files.Select(file => Path.Combine(folder, label, file.Path))).ToArray();
+                var outputBytes = writtenPaths.Sum(path => new FileInfo(path).Length);
+                File.WriteAllText(Path.Combine(folder, "native-multi-recipe-shared-tokens.json"),
+                    JsonSerializer.Serialize(new { reference, confirmed, previousSettings, lookChanges, outputBytes },
+                        new JsonSerializerOptions { WriteIndented = true }));
+                foreach (var path in writtenPaths) File.Delete(path);
+                File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native multi-recipe shared-token assertions");
+            }
+            finally
+            {
+                jobFormat.SetValue(job, oldJob);
+                folderFormat.SetValue(subfolder, oldFolder);
+            }
+        }
+
         double MeasureChangedSamples(string label, RecipeFile file, ushort[] baseline)
         {
             var samples = ReadSamples(Path.Combine(folder, label, file.Path));
@@ -411,14 +490,14 @@ public static partial class StartupHook
             Set("TiffBits", 16);
             Choose("DestinationRootFolder", "CustomPath");
             Set("DestinationCustomRootFolder", output);
-            Set("DestinationSubFolder", "");
-            if (smoke)
+            Set("DestinationSubFolder", sharedSubfolder is null ? "" : Path.Combine("Delivery", sharedSubfolder));
+            if (smoke || sharedTokens)
             {
                 Choose("ScaleType", "LongEdge");
                 Choose("ScaleUnit", "Pixel");
                 Set("MetadataIncludeCameraData", index == 0);
                 Set("MetadataIncludeAllOther", index == 0);
-                var edge = index == 0 ? SmokeExportLongEdge : 896;
+                var edge = sharedTokens ? (index == 0 ? 512 : 384) : (index == 0 ? SmokeExportLongEdge : 896);
                 Set("ScaleLongEdge", Convert.ChangeType(edge, set["ScaleLongEdge"].Property.PropertyType));
             }
             Set("DestinationFilename", template);
@@ -628,7 +707,7 @@ public static partial class StartupHook
                 if (files.Length == photos * 2) break;
                 await Task.Delay(60);
             } while (wait.Elapsed < TimeSpan.FromSeconds(25));
-            Check(files.Length == photos * 2 && files.Count(path => Path.GetDirectoryName(path) == "first") == photos,
+            Check(files.Length == photos * 2 && files.Count(path => path.StartsWith("first" + Path.DirectorySeparatorChar, StringComparison.Ordinal)) == photos,
                 "the export delivers every selected image to both recipe roots");
             var rows = files.Select(relative =>
             {
