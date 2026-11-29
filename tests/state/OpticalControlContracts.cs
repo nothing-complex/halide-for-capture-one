@@ -116,7 +116,7 @@ internal static class OpticalControlContracts
                 && !level.ShouldSend(true, key => key == "scanner-enabled", Filter, Raised)
                 && !level.ShouldSend(true, key => key == $"scanner-{name}", Filter, Raised));
         }
-        foreach (var (parent, count) in new[] { ("auto-exposure", 1), ("scanner-enabled", 10), ("color-adaptation", 4) })
+        foreach (var (parent, count) in new[] { ("auto-exposure", 1), ("scanner-enabled", 11), ("color-adaptation", 4) })
             check($"disabling {parent} omits its {count} settings and preserves the switch",
                 OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter, Raised)
                     && !option.ShouldSend(true, key => key != parent, Filter, Raised)) == count
@@ -167,6 +167,12 @@ internal static class OpticalControlContracts
         check("variable observation and radius restore staged values in export arguments",
             GrainOptions(true).Contains("--grain-synthesis-samples") && GrainOptions(true).Contains("64")
             && GrainOptions(true).Contains("--grain-synthesis-radius-quantile") && GrainOptions(true).Contains("0.96"));
+        synthesisNumbers["grain-synthesis-amount"] = .0000004;
+        var blurOnly = GrainOptions(false).Where(token => token.StartsWith("--grain-", StringComparison.Ordinal)).ToArray();
+        check("zero wire amount keeps only the synthesis model, amount and final density blur in Viewer and Export",
+            blurOnly.ToHashSet(StringComparer.Ordinal).SetEquals(["--grain-model", "--grain-synthesis-amount", "--grain-final-blur"])
+            && GrainOptions(false).SequenceEqual(GrainOptions(true))
+            && synthesisSettings.Numbers["grain-synthesis-samples"] == 64);
 
         VerifyNumericStages(check);
         VerifyFilmStages(check);
@@ -297,6 +303,14 @@ internal static class OpticalControlContracts
         check("settled and export arguments ignore staged controls in bypassed numeric stages without changing saved state",
             staged.All(key => !off.ContainsKey(key)) && !off.ContainsKey("halation-boost") && off.SequenceEqual(Wire(true))
             && bytes.SequenceEqual(PanelFiles.EncodeCompactPreset(optics)));
+        optics.Numbers["scanner-unsharp-amount"] = 1.2;
+        optics.Numbers["scanner-unsharp-radius"] = 0;
+        optics.Switches["scanner-unsharp-physical"] = true;
+        check("a zero scanner radius keeps both drivers but defers the saved physical-radius toggle in Viewer and Export",
+            Wire(false)["scanner-unsharp-amount"] == "1.2" && Wire(false)["scanner-unsharp-radius"] == "0"
+            && !Wire(false).ContainsKey("scanner-unsharp-physical") && Wire(false).SequenceEqual(Wire(true)));
+        optics.Numbers["scanner-unsharp-amount"] = 0;
+        optics.Numbers["scanner-unsharp-radius"] = 8;
         check("the off values and stage drivers remain explicit",
             new[] { "halation-amount", "scatter-amount", "scanner-glare", "scanner-unsharp-amount", "camera-diffusion-strength",
                 "print-diffusion-scale", "dir-diffusion" }.All(key => off[key] == "0") && off["enlarger-scale"] == "1");

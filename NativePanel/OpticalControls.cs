@@ -24,7 +24,7 @@ internal sealed record OpticalCondition(string Key, string? Choice = null, bool 
 {
     // The worker evaluates these bounds on parsed float values.
     internal bool IsMet(Func<string, bool> isOn, Func<string, string> selected, Func<string, double> number) =>
-        (Above is { } threshold ? (float)number(Key) > threshold
+        (Above is { } threshold ? (float)FilmStage.WireNumber(number(Key)) > threshold
             : Choice is { } choice ? selected(Key) == choice
             : isOn(Key)) == Expected;
 }
@@ -61,6 +61,9 @@ internal static class OpticalControls
             new("grain-model", "synthesis", false), new("grain-sublayers"));
     private static readonly OpticalRequirement GrainMicrostructure =
         new("Enable emulsion sublayers to adjust this setting.", new("grain-sublayers"));
+    private const string SynthesisAmountHint = "Increase the Grain synthesis Amount to adjust the synthesized grain.";
+    private static readonly OpticalCondition SynthesisAmount = new("grain-synthesis-amount", Above: 0);
+    private static readonly OpticalRequirement Synthesizing = new(SynthesisAmountHint, SynthesisAmount);
 
     internal static IReadOnlyList<OpticalSection> Sections { get; } = Array.AsReadOnly<OpticalSection>([
         new("optics-metering", "Exposure metering", [
@@ -115,60 +118,66 @@ internal static class OpticalControls
                 new("35", "35 mm"), new("super35", "Super 35"), new("65", "65 mm"), new("70", "IMAX 70"),
             ], "35"),
             new OpticalSection(null, "", [
-                new OpticalSlider("grain-seed", "Seed", 0, 32767, 1, 1, Integer: true),
-                new OpticalSection("optics-particle-grain", "Particle grain", [
-                    new OpticalToggle("grain-sublayers", "Use emulsion sublayers", true),
-                    new OpticalSection(null, "", [
+                new OpticalSection(null, "", [
+                    new OpticalSlider("grain-seed", "Seed", 0, 32767, 1, 1, Integer: true),
+                    new OpticalSection("optics-particle-grain", "Particle grain", [
+                        new OpticalToggle("grain-sublayers", "Use emulsion sublayers", true),
                         new OpticalSection(null, "", [
-                            new OpticalSlider("grain-sublayer-count", "Sublayers", 1, 8, 1, 1, Integer: true),
-                        ], Requires: new("Turn off Use emulsion sublayers to set the fallback count.", new("grain-sublayers", Expected: false))),
-                    ], Requires: ParticleModel),
-                    new OpticalSection(null, "", [
-                        new OpticalSlider("grain-particle-area", "Particle area (µm²)", .01, 5, .1, .01),
-                    ], Requires: EmulsionBlur),
-                    new OpticalSection(null, "", [
-                        new OpticalSlider("grain-dye-cloud-blur", "Dye cloud blur (µm)", 0, 10, 1, .1),
-                    ], Requires: new("Enable emulsion sublayers to adjust dye cloud blur in this model.",
-                        new("grain-model", "preview"), new("grain-sublayers"))),
-                    new OpticalSection(null, "", [
+                            new OpticalSection(null, "", [
+                                new OpticalSlider("grain-sublayer-count", "Sublayers", 1, 8, 1, 1, Integer: true),
+                            ], Requires: new("Turn off Use emulsion sublayers to set the fallback count.", new("grain-sublayers", Expected: false))),
+                        ], Requires: ParticleModel),
                         new OpticalSection(null, "", [
-                            new OpticalSlider("grain-microstructure", "Microstructure scale", 0, 4, .2, .05),
-                            new OpticalSlider("grain-microstructure-sigma", "Microstructure width (nm)", 0, 500, 30, 1),
-                        ], Requires: GrainMicrostructure),
-                    ], Requires: new("Choose Production or Grain synthesis to tune microstructure.", new("grain-model", "preview", false))),
-                    new OpticalSection(null, "", [
-                        .. Channels("grain-particle-scale", "Particle scale", .01, 20, (1.2, 1, 2.5), .01),
-                        .. Channels("grain-density-min", "Minimum density", 0, 1, (.04, .05, .06), .01),
-                    ], Requires: EmulsionBlur),
-                    new OpticalSection(null, "", [
-                        .. Channels("grain-uniformity", "Uniformity", 0, 1, (.99, .97, .98), .01),
-                    ], Requires: ParticleModel),
-                    new OpticalSection(null, "", [
-                        new OpticalSection(null, "", [.. GrainLayers("grain-layer-scale")], Requires: GrainMicrostructure),
-                    ], Requires: new("Choose Production or Grain synthesis to adjust layer scales.", new("grain-model", "preview", false))),
-                ]),
+                            new OpticalSlider("grain-particle-area", "Particle area (µm²)", .01, 5, .1, .01),
+                        ], Requires: EmulsionBlur),
+                        new OpticalSection(null, "", [
+                            new OpticalSlider("grain-dye-cloud-blur", "Dye cloud blur (µm)", 0, 10, 1, .1),
+                        ], Requires: new("Enable emulsion sublayers to adjust dye cloud blur in this model.",
+                            new("grain-model", "preview"), new("grain-sublayers"))),
+                        new OpticalSection(null, "", [
+                            new OpticalSection(null, "", [
+                                new OpticalSlider("grain-microstructure", "Microstructure scale", 0, 4, .2, .05),
+                                new OpticalSlider("grain-microstructure-sigma", "Microstructure width (nm)", 0, 500, 30, 1),
+                            ], Requires: GrainMicrostructure),
+                        ], Requires: new("Choose Production or Grain synthesis to tune microstructure.", new("grain-model", "preview", false))),
+                        new OpticalSection(null, "", [
+                            .. Channels("grain-particle-scale", "Particle scale", .01, 20, (1.2, 1, 2.5), .01),
+                            .. Channels("grain-density-min", "Minimum density", 0, 1, (.04, .05, .06), .01),
+                        ], Requires: EmulsionBlur),
+                        new OpticalSection(null, "", [
+                            .. Channels("grain-uniformity", "Uniformity", 0, 1, (.99, .97, .98), .01),
+                        ], Requires: ParticleModel),
+                        new OpticalSection(null, "", [
+                            new OpticalSection(null, "", [.. GrainLayers("grain-layer-scale")], Requires: GrainMicrostructure),
+                        ], Requires: new("Choose Production or Grain synthesis to adjust layer scales.", new("grain-model", "preview", false))),
+                    ]),
+                ], Requires: new(SynthesisAmountHint, new("grain-model", "synthesis", false), SynthesisAmount)),
             ], Requires: GrainOn),
             new OpticalSection("optics-grain-synthesis", "Grain synthesis", [
-                new OpticalToggle("grain-synthesis-layered", "Layered grain", true),
-                new OpticalSlider("grain-synthesis-size", "Size", .25, 4, 1, .05),
+                new OpticalSection(null, "", [
+                    new OpticalToggle("grain-synthesis-layered", "Layered grain", true),
+                    new OpticalSlider("grain-synthesis-size", "Size", .25, 4, 1, .05),
+                ], Requires: Synthesizing),
                 new OpticalSlider("grain-synthesis-amount", "Amount", 0, 3, 1, .05),
-                new OpticalSlider("grain-synthesis-sharpness", "Sharpness", .25, 4, 1, .05),
-                new OpticalSlider("grain-synthesis-quality", "Quality", .25, 4, 1, .05),
                 new OpticalSection(null, "", [
-                    new OpticalSlider("grain-synthesis-samples", "Samples", 1, 2048, 128, 1, Integer: true),
-                ], Requires: new("Increase Observation width to adjust the sample count.", new("grain-synthesis-observation", Above: 0))),
-                new OpticalSlider("grain-synthesis-radius", "Mean radius (µm)", .05, 10, .25, .01),
-                new OpticalSlider("grain-synthesis-radius-sd", "Radius variation", 0, 1, 0, .01),
-                new OpticalSlider("grain-synthesis-observation", "Observation width (µm)", 0, 20, 1, .1),
-                new OpticalSlider("grain-synthesis-cell", "Cell size ratio", .25, 2, 1, .05),
-                new OpticalSection(null, "", [
-                    new OpticalSlider("grain-synthesis-radius-quantile", "Radius quantile", .95, .9999, .999, .0001),
-                ], Requires: new("Increase Radius variation to adjust its upper quantile.", new("grain-synthesis-radius-sd", Above: 1e-6f))),
-                new OpticalSlider("grain-synthesis-epsilon", "Coverage tolerance", .000001, .01, .0001, .000001),
-                new OpticalSlider("grain-synthesis-cell-cap", "Max grains per cell", 1, 128, 32, 1, Integer: true),
-                .. Channels("grain-synthesis-radius-scale", "Radius scale", .01, 20, (1.2, 1, 2.5), .01),
-                new OpticalSection(null, "", [.. GrainLayers("grain-synthesis-layer-scale")],
-                    Requires: new("Enable layered grain to adjust individual layer scales.", new("grain-synthesis-layered"))),
+                    new OpticalSlider("grain-synthesis-sharpness", "Sharpness", .25, 4, 1, .05),
+                    new OpticalSlider("grain-synthesis-quality", "Quality", .25, 4, 1, .05),
+                    new OpticalSection(null, "", [
+                        new OpticalSlider("grain-synthesis-samples", "Samples", 1, 2048, 128, 1, Integer: true),
+                    ], Requires: new("Increase Observation width to adjust the sample count.", new("grain-synthesis-observation", Above: 0))),
+                    new OpticalSlider("grain-synthesis-radius", "Mean radius (µm)", .05, 10, .25, .01),
+                    new OpticalSlider("grain-synthesis-radius-sd", "Radius variation", 0, 1, 0, .01),
+                    new OpticalSlider("grain-synthesis-observation", "Observation width (µm)", 0, 20, 1, .1),
+                    new OpticalSlider("grain-synthesis-cell", "Cell size ratio", .25, 2, 1, .05),
+                    new OpticalSection(null, "", [
+                        new OpticalSlider("grain-synthesis-radius-quantile", "Radius quantile", .95, .9999, .999, .0001),
+                    ], Requires: new("Increase Radius variation to adjust its upper quantile.", new("grain-synthesis-radius-sd", Above: 1e-6f))),
+                    new OpticalSlider("grain-synthesis-epsilon", "Coverage tolerance", .000001, .01, .0001, .000001),
+                    new OpticalSlider("grain-synthesis-cell-cap", "Max grains per cell", 1, 128, 32, 1, Integer: true),
+                    .. Channels("grain-synthesis-radius-scale", "Radius scale", .01, 20, (1.2, 1, 2.5), .01),
+                    new OpticalSection(null, "", [.. GrainLayers("grain-synthesis-layer-scale")],
+                        Requires: new("Enable layered grain to adjust individual layer scales.", new("grain-synthesis-layered"))),
+                ], Requires: Synthesizing),
             ], Requires: new("Choose the Grain synthesis model to adjust this setting.", new("grain-model", "synthesis"))),
         ]),
         new("optics-scanning", "Scanning", [
@@ -192,7 +201,9 @@ internal static class OpticalControls
                 new OpticalSlider("scanner-mtf", "Scanner MTF50 (lp/mm)", 0, 300, 60, 1),
                 new OpticalSection(null, "", [
                     new OpticalSlider("scanner-unsharp-radius", "Unsharp radius (µm)", 0, 100, 5, .5),
-                    new OpticalToggle("scanner-unsharp-physical", "Preserve radius at high resolution"),
+                    new OpticalSection(null, "", [
+                        new OpticalToggle("scanner-unsharp-physical", "Preserve radius at high resolution"),
+                    ], Requires: new("Increase Unsharp radius to preserve it at high resolution.", new("scanner-unsharp-radius", Above: 0))),
                 ], Requires: new("Increase Unsharp amount to adjust its radius.", new("scanner-unsharp-amount", Above: 0))),
                 new OpticalSlider("scanner-unsharp-amount", "Unsharp amount", 0, 4, .7, .05),
             ], Requires: new("Enable scanner controls to adjust this setting.", new("scanner-enabled"))),

@@ -425,6 +425,12 @@ public static partial class StartupHook
                 "a saved wider scanner radius is also used by the frozen export settings");
             Call(spatial, "LoadSettings", physicalLook);
             Expect(preserveRadius, physical, "true");
+            Value("scanner-unsharp-radius", 0);
+            Expect(preserveRadius, physical, null);
+            Check(physical.IsChecked == true && !OpticalWire(panel, spatial, Call(spatial, "CaptureSettings")!).ContainsKey(preserveRadius),
+                "zero scanner radius disables and omits the physical-radius preference while keeping its staged value");
+            Value("scanner-unsharp-radius", 8);
+            Expect(preserveRadius, physical, "true");
             Value("scanner-unsharp-amount", 0);
             Expect(preserveRadius, physical, null);
             var white = (FrameworkElement)numbers["scanner-white-level"]!;
@@ -614,6 +620,20 @@ public static partial class StartupHook
                 && Matches(variable, "grain-synthesis-radius-quantile", true)
                 && variable["grain-synthesis-samples"] == "64" && variable["grain-synthesis-radius-quantile"] == "0.96",
                 "re-enabling observation and radius variation restores the staged grain values");
+            Adjust("grain-synthesis-amount", 0);
+            var blurOnly = OpticalWire(panel, spatial);
+            var blurEnabled = Matches(blurOnly, "grain-final-blur", true);
+            var amountEnabled = Matches(blurOnly, "grain-synthesis-amount", true);
+            Check(blurEnabled && amountEnabled && blurOnly["grain-synthesis-amount"] == "0"
+                && Matches(blurOnly, "grain-seed", false) && Matches(blurOnly, "grain-synthesis-samples", false)
+                && Matches(blurOnly, "grain-particle-area", false) && !layered.IsEnabled && layered.IsChecked == true
+                && !OpticalWire(panel, spatial, Call(spatial, "CaptureSettings")!).ContainsKey("grain-synthesis-layered"),
+                "zero synthesis amount stages grain settings while retaining the final density blur and the amount control");
+            Adjust("grain-synthesis-amount", 1);
+            var restored = OpticalWire(panel, spatial);
+            Check(Matches(restored, "grain-synthesis-samples", true) && restored["grain-synthesis-samples"] == "64"
+                && layered.IsEnabled && layered.IsChecked == true,
+                "restoring synthesis amount immediately reactivates the staged grain settings");
 
             var scale = knobs["grain-synthesis-layer-scale-0"]!;
             scale.GetType().GetProperty("Value", Flags)!.SetValue(scale, 4.5d);
