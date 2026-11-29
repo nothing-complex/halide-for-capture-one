@@ -972,7 +972,7 @@ void writeCapabilities(const FrameLimit &limit, int protocol, bool cancelAvailab
     if (protocol == kProtocolVersion)
         json << ",\"requestHeaderBytes\":16,\"floatLayout\":\"rgba32f\",\"packedLayout\":\"bgra8\",\"requestCancellation\":"
              << (cancelAvailable ? "true" : "false")
-             << ",\"frameProgress\":" << (progressAvailable ? "true" : "false") << ",\"gpuPlanSchema\":1"
+             << ",\"frameProgress\":" << (progressAvailable ? "true" : "false") << ",\"gpuPlanSchema\":1,\"gpuPlanLayouts\":true"
              << ",\"packedRegion\":" << (&limit == &kNativePreviewLimit ? "true" : "false")
              << ",\"packedSrgbStrength\":" << (&limit == &kNativePreviewLimit ? "true" : "false")
              << ",\"packedColorStrength\":" << (&limit == &kNativePreviewLimit ? "true" : "false");
@@ -1046,11 +1046,16 @@ void configureLargeFrame(RenderParams &params, FrameSize size, bool nativePrevie
     params.gpuRenderTiling = GpuRenderTilingMode::Tiled;
 }
 
-void writeGpuPlan(const Renderer &renderer, FrameSize size, const RenderParams &params, uint64_t request) {
+void writeGpuPlan(const Renderer &renderer, FrameSize size, const RenderParams &params, bool mayUsePackedDisplay,
+                  bool regional, uint64_t request) {
     const auto *vulkan = dynamic_cast<const VulkanRenderer *>(&renderer);
     const auto id = vulkan ? vulkan->deviceIdentifier() : std::string{};
     const auto memory = vulkan ? vulkan->availableDeviceLocalMemory() : VulkanMemoryBudget{};
     const auto estimate = estimateFullFrameGpuBytes(size, params);
+    const auto tile = VulkanRenderer::tiledMemoryPlan(size.width, size.height, params, mayUsePackedDisplay, regional);
+    // An earlier tiled graph may leave allocations that the next graph doesn't
+    // reuse. Keep those bytes charged until the worker actually releases them.
+    const auto admission = tile.scratchBytes ? tile.sourceBytes + tile.scratchBytes + memory.retainedBytes : estimate;
     const auto budget = std::min(memory.heapBudgetBytes, memory.heapCapacityBytes);
     const auto resident = memory.heapUsageBytes - memory.reclaimableBytes;
     const auto shared = memory.dynamic ? budget - std::min(budget, resident) : memory.bytes;
@@ -1066,7 +1071,10 @@ void writeGpuPlan(const Renderer &renderer, FrameSize size, const RenderParams &
          << ",\"reclaimableBytes\":" << memory.reclaimableBytes
          << ",\"planningBytes\":" << (memory.bytes - memory.bytes / 8)
          << ",\"sharedPlanningBytes\":" << (shared - shared / 8)
-         << ",\"estimatedFullFrameBytes\":" << estimate << '}';
+         << ",\"estimatedFullFrameBytes\":" << estimate
+         << ",\"estimatedTiledFixedAndSourceBytes\":" << tile.sourceBytes
+         << ",\"estimatedTiledScratchBytes\":" << tile.scratchBytes
+         << ",\"estimatedAdmissionBytes\":" << admission << '}';
     const auto text = json.str();
     writeReply(0, text.data(), static_cast<uint32_t>(text.size()), request);
 }
@@ -1134,11 +1142,20 @@ void processStream(const FrameLimit &limit) {
                     const auto size = readFrameSize(width, height, limit);
                     std::vector<std::string> args;
                     for (std::string option; command >> option;) args.push_back(std::move(option));
+                    bool regional = false;
+                    bool mayUsePackedDisplay = nativePreview;
+                    if (!args.empty() && (args.front() == "FLOAT" || args.front() == "PACKED" || args.front() == "REGION")) {
+                        regional = args.front() == "REGION";
+                        mayUsePackedDisplay = args.front() != "FLOAT";
+                        if (mayUsePackedDisplay && !nativePreview)
+                            throw std::invalid_argument("Packed GPU plans require the native Viewer worker.");
+                        args.erase(args.begin());
+                    }
                     auto params = readParameters(args);
                     if (nativePreview || &limit == &kExportLimit)
                         configureLargeFrame(params, size, nativePreview);
                     if (!renderer) renderer = startRenderer();
-                    writeGpuPlan(*renderer, size, params, *request);
+                    writeGpuPlan(*renderer, size, params, mayUsePackedDisplay, regional, *request);
                 } catch (const std::exception &error) {
                     writeError(error.what(), request);
                 }

@@ -582,6 +582,15 @@ internal static partial class Program
         var trace = File.ReadLines(Path.Combine(firstRoot, "renderer", "trace.txt")).First();
         using var activeProcess = Process.GetProcessById(int.Parse(trace.Split(':')[0], CultureInfo.InvariantCulture));
 
+        var tiledRoot = Setup(scratch, "gpu-plan-tiled");
+        await using (var tiled = new OpticalRenderer(nativePreview: true))
+        {
+            var rendered = await tiled.RenderAsync(1, 1, Pixels(1), [], default, displayPixels: true).WaitAsync(TimeSpan.FromSeconds(5));
+            Check(rendered.Length == 4 && !first.IsCompleted && File.ReadLines(Path.Combine(tiledRoot, "renderer", "trace.txt"))
+                .Any(line => line.EndsWith("PLAN 1 1 PACKED", StringComparison.Ordinal)),
+                "a negotiated tiled estimate fits beside the active job and uses the actual packed layout");
+        }
+
         var waitingRoot = Setup(scratch, "gpu-plan");
         var waitingFolder = Path.Combine(waitingRoot, "renderer");
         await using var waiting = new OpticalRenderer(nativePreview: true);
@@ -1167,6 +1176,7 @@ internal static partial class Program
                         packedColorStrength = scenario == "packed-region-color-strength",
                         requestCancellation = scenario.StartsWith("cooperative", StringComparison.Ordinal),
                         gpuPlanSchema = scenario.StartsWith("gpu-plan", StringComparison.Ordinal) ? 1 : 0,
+                        gpuPlanLayouts = scenario == "gpu-plan-tiled",
                         frameProgress = scenario.StartsWith("cooperative-progress", StringComparison.Ordinal)
                             && Environment.GetEnvironmentVariable("SPEKTRAFILM_REQUEST_PROGRESS") == "1",
                         parameterContract = scenario == "bad-contract" ? new string('z', 64) : Contract }),
@@ -1189,7 +1199,10 @@ internal static partial class Program
                     estimatedFullFrameBytes = estimate,
                     reclaimableBytes = scenario == "gpu-plan-resident" && pixels.Length != 0 ? 50 : 0,
                 };
-                Reply(output, 0, JsonSerializer.SerializeToUtf8Bytes(gpuPlan), request: request);
+                var plan = JsonSerializer.SerializeToNode(gpuPlan)!.AsObject();
+                if (scenario == "gpu-plan-tiled")
+                    plan["estimatedAdmissionBytes"] = 20;
+                Reply(output, 0, JsonSerializer.SerializeToUtf8Bytes(plan), request: request);
                 File.WriteAllText("plan-received", "");
                 continue;
             }

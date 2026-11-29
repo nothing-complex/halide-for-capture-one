@@ -21,6 +21,11 @@ struct VulkanMemoryBudget {
   uint64_t retainedBytes = 0;
 };
 
+struct VulkanTileMemoryPlan {
+  uint64_t sourceBytes = 0;
+  uint64_t scratchBytes = 0;
+};
+
 class VulkanRenderer final : public Renderer {
 public:
   VulkanRenderer();
@@ -34,6 +39,8 @@ public:
   const std::string &lastError() const override;
   void releaseTransientResources() override;
   VulkanMemoryBudget availableDeviceLocalMemory() const;
+  static VulkanTileMemoryPlan tiledMemoryPlan(uint32_t width, uint32_t height, const RenderParams &params,
+                                              bool mayUsePackedDisplay, bool regional);
   std::string deviceIdentifier() const;
   using CancellationProbe = bool (*)(const void *) noexcept;
   void setCancellationProbe(CancellationProbe probe, const void *context);

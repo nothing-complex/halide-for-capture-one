@@ -49,6 +49,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
     private bool negotiatedCancellation;
     private bool negotiatedProgress;
     private bool negotiatedGpuPlan;
+    private bool negotiatedGpuPlanLayouts;
     private IDisposable? gpuAdmission;
     private static readonly TimeSpan CancellationGrace = TimeSpan.FromMilliseconds(600);
     private int sourceWidth, sourceHeight;
@@ -224,10 +225,11 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
             if (displayPixels && !negotiatedPackedDisplay)
                 throw new InvalidOperationException("This renderer build does not support packed Viewer pixels.");
             double? gpuWaitMs = null;
-            if (negotiatedGpuPlan && await ReadGpuPlanAsync(renderer, width, height, options, token).ConfigureAwait(false) is { } plan)
+            var gpuLayout = region is not null ? "REGION" : displayPixels ? "PACKED" : "FLOAT";
+            if (negotiatedGpuPlan && await ReadGpuPlanAsync(renderer, width, height, options, token, gpuLayout).ConfigureAwait(false) is { } plan)
             {
                 if (priority != GpuWorkPriority.Warmup && !OperatingSystem.IsWindows())
-                    plan = await ReclaimIdleViewerMemoryAsync(renderer, width, height, options, plan, token).ConfigureAwait(false);
+                    plan = await ReclaimIdleViewerMemoryAsync(renderer, width, height, options, plan, token, gpuLayout).ConfigureAwait(false);
                 var queuedAt = Stopwatch.GetTimestamp();
                 bool queued;
                 try { queued = await ReserveGpuAsync(renderer, plan, priority, token).ConfigureAwait(false); }
@@ -239,9 +241,9 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
                 gpuWaitMs = Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds;
                 if (queued && priority != GpuWorkPriority.Warmup)
                 {
-                    plan = await ReadGpuPlanAsync(renderer, width, height, options, token).ConfigureAwait(false) ?? plan;
+                    plan = await ReadGpuPlanAsync(renderer, width, height, options, token, gpuLayout).ConfigureAwait(false) ?? plan;
                     if (!OperatingSystem.IsWindows())
-                        plan = await ReclaimIdleViewerMemoryAsync(renderer, width, height, options, plan, token).ConfigureAwait(false);
+                        plan = await ReclaimIdleViewerMemoryAsync(renderer, width, height, options, plan, token, gpuLayout).ConfigureAwait(false);
                 }
                 admittedPlan = plan;
             }
@@ -370,10 +372,12 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         }
     }
 
-    private async Task<GpuRenderPlan?> ReadGpuPlanAsync(Process child, int width, int height, string options, CancellationToken token)
+    private async Task<GpuRenderPlan?> ReadGpuPlanAsync(Process child, int width, int height, string options, CancellationToken token,
+        string? layout = null)
     {
         var request = checked(++requestSequence);
-        var command = FormattableString.Invariant($"REQUEST {request} PLAN {width} {height} {options}\n");
+        var prefix = negotiatedGpuPlanLayouts && layout is not null ? layout + " " : "";
+        var command = FormattableString.Invariant($"REQUEST {request} PLAN {width} {height} {prefix}{options}\n");
         var input = child.StandardInput.BaseStream;
         var output = child.StandardOutput.BaseStream;
         await input.WriteAsync(Encoding.ASCII.GetBytes(command), token).ConfigureAwait(false);
@@ -397,13 +401,16 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
             || !value.TryGetProperty("estimatedFullFrameBytes", out var estimate) || estimate.ValueKind != JsonValueKind.Number
             || !estimate.TryGetInt64(out var bytesNeeded) || bytesNeeded is <= 0 or > 128L * 1024 * 1024 * 1024)
             throw new InvalidDataException("The renderer returned an invalid GPU adapter or memory estimate.");
+        if (negotiatedGpuPlanLayouts && value.TryGetProperty("estimatedAdmissionBytes", out var admission) &&
+            (admission.ValueKind != JsonValueKind.Number || !admission.TryGetInt64(out bytesNeeded) || bytesNeeded is <= 0 or > 128L * 1024 * 1024 * 1024))
+            throw new InvalidDataException("The renderer returned an invalid tiled memory estimate.");
         var reclaimable = value.TryGetProperty("reclaimableBytes", out var retained) && retained.ValueKind == JsonValueKind.Number
             && retained.TryGetInt64(out var retainedBytes) && retainedBytes is > 0 and <= 128L * 1024 * 1024 * 1024 ? retainedBytes : 0;
         return new(new(id, index), budget, bytesNeeded, reclaimable);
     }
 
     private async Task<GpuRenderPlan> ReclaimIdleViewerMemoryAsync(Process child, int width, int height, string options,
-        GpuRenderPlan plan, CancellationToken token)
+        GpuRenderPlan plan, CancellationToken token, string layout)
     {
         // Driver headroom alone cannot attribute another worker's residency.
         // Use prior plans to avoid probing any idle pipe when there is room.
@@ -432,7 +439,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
                 continue;
             residentBytes -= entry.Bytes;
             StartupHook.Log($"Released an idle Spektrafilm Viewer worker with {entry.Bytes} reclaimable GPU bytes.");
-            plan = await ReadGpuPlanAsync(child, width, height, options, token).ConfigureAwait(false) ?? plan;
+            plan = await ReadGpuPlanAsync(child, width, height, options, token, layout).ConfigureAwait(false) ?? plan;
         }
         return plan;
 
@@ -681,6 +688,8 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
             && value.TryGetProperty("frameProgress", out var progress) && progress.ValueKind == JsonValueKind.True;
         negotiatedGpuPlan = value.TryGetProperty("gpuPlanSchema", out var gpuPlan)
             && gpuPlan.ValueKind == JsonValueKind.Number && gpuPlan.TryGetInt32(out var planVersion) && planVersion == 1;
+        negotiatedGpuPlanLayouts = negotiatedGpuPlan && value.TryGetProperty("gpuPlanLayouts", out var layouts)
+            && layouts.ValueKind == JsonValueKind.True;
         negotiated = true;
     }
 
@@ -872,6 +881,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
         negotiatedCancellation = false;
         negotiatedProgress = false;
         negotiatedGpuPlan = false;
+        negotiatedGpuPlanLayouts = false;
         ParameterContract = null;
         AssetContract = null;
         if (!keepRenderReceipt) LastRender = null;

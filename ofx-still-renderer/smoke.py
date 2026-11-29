@@ -164,6 +164,46 @@ def run_numbered_preview(exe, commands, exit_code=0, env=None, timeout=20):
     return capabilities, replies
 
 
+def check_gpu_memory_plans(exe, base):
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("SPEKTRAFILM_")}
+    opts = f"{base} --halation-amount 0 --scatter-amount 0 --grain-model off"
+    commands = (
+        f"REQUEST 1 PLAN 1280 960 FLOAT {opts}\n"
+        f"REQUEST 2 PLAN 8192 6144 FLOAT {opts}\n"
+        f"REQUEST 3 PLAN 8192 6144 PACKED {opts}\n"
+        f"REQUEST 4 PLAN 1280 960 REGION {opts}\n"
+        "REQUEST 5 QUIT\n"
+    )
+    caps, replies = run_numbered_preview(exe, commands.encode("ascii"), env=env)
+    assert caps["gpuPlanLayouts"] is True and all(reply[1] == 0 for reply in replies), replies
+    full, floating, packed, regional = (json.loads(reply[2]) for reply in replies[:-1])
+    assert full["estimatedTiledScratchBytes"] == 0 and full["estimatedAdmissionBytes"] == full["estimatedFullFrameBytes"]
+    assert floating["estimatedAdmissionBytes"] < packed["estimatedAdmissionBytes"] < packed["estimatedFullFrameBytes"]
+    assert regional["estimatedTiledScratchBytes"] > 0
+    stacked = f"{opts} --film-format super8 --halation-amount .7 --scanner-enabled true --scanner-mtf 60"
+    chart = np.full((1537, 2049, 4), (.22, .3, .44, 1), dtype="<f4")
+    chart[:, ::37, :3] *= 1.4
+    packet = (f"REQUEST 1 PLAN 2049 1537 PACKED {stacked}\n".encode("ascii")
+              + b"REQUEST 2 " + frame_request(chart, stacked, "FRAME8") + b"REQUEST 3 METRICS\n"
+              + f"REQUEST 4 PLAN 2049 1537 PACKED {opts}\n".encode("ascii")
+              + f"REQUEST 5 REUSE8 2049 1537 {opts}\nREQUEST 6 METRICS\nREQUEST 7 QUIT\n".encode("ascii"))
+    tiled = {**env, "SPEKTRAFILM_VULKAN_TILE_MODE": "tiled",
+             "SPEKTRAFILM_VULKAN_TRANSIENT_BUDGET_MB": "1536"}
+    _, replies = run_numbered_preview(exe, packet, env=tiled, timeout=60)
+    assert [reply[1] for reply in replies] == [0] * 7, [(row[0], row[1], row[2][:500]) for row in replies if row[1]]
+    for plan, metrics in ((replies[0], replies[2]), (replies[3], replies[5])):
+        estimate = json.loads(plan[2])
+        actual = json.loads(metrics[2])
+        assert actual["tiled"] and actual["transientCachedBytes"] <= estimate["estimatedAdmissionBytes"], (estimate, actual)
+        assert estimate["estimatedAdmissionBytes"] == (estimate["estimatedTiledScratchBytes"]
+            + estimate["estimatedTiledFixedAndSourceBytes"] + estimate["retainedBytes"])
+        print(f"GPU tiled reservation {estimate['estimatedAdmissionBytes']} bytes, measured cache "
+              f"{actual['transientCachedBytes']} bytes, prior residency {estimate['retainedBytes']} bytes")
+    assert json.loads(replies[3][2])["retainedBytes"] > 0
+    print(f"50 MP cold estimates: full {packed['estimatedFullFrameBytes']}, "
+          f"packed {packed['estimatedAdmissionBytes']}, float {floating['estimatedAdmissionBytes']} bytes")
+
+
 def check_numbered_stream(exe, frame, base):
     def numbered(commands, exit_code=0):
         return run_numbered_preview(exe, commands, exit_code)[1]
@@ -1457,6 +1497,7 @@ def main():
     parser.add_argument("--grain-density-cache", action="store_true", help="Compare reuse of grained density with forced recomputation.")
     parser.add_argument("--scanner-cache", action="store_true", help="Compare scanner cache hits with forced recomputation.")
     parser.add_argument("--wide-scanner", action="store_true", help="Verify wide-radius scanner tiling and cache invalidation.")
+    parser.add_argument("--gpu-memory-plans", action="store_true", help="Check tiled admission estimates against physical allocations.")
     args = parser.parse_args()
     base = "--stock kodak_portra_400 --paper kodak_portra_endura --input-color srgb"
     if args.numeric_stage_vectors:
@@ -1479,6 +1520,9 @@ def main():
         return
     if args.wide_scanner:
         check_wide_scanner(args.exe, base)
+        return
+    if args.gpu_memory_plans:
+        check_gpu_memory_plans(args.exe, base)
         return
     frame = source_frame(args.image)
     if args.grain_density_cache:

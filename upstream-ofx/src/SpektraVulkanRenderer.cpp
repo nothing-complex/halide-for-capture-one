@@ -1283,6 +1283,35 @@ uint32_t estimateVulkanTileOverlap(const RenderParams &params, uint32_t longEdge
   return overlap;
 }
 
+struct VulkanTileGeometry {
+  uint32_t width;
+  uint32_t height;
+  uint32_t overlap;
+};
+
+VulkanTileGeometry baseVulkanTileGeometry(uint32_t width, uint32_t height, const RenderParams &params) {
+  const uint32_t overlap = estimateVulkanTileOverlap(params, std::max(width, height));
+  auto dimension = [&](uint32_t full, const char *key, uint32_t fallback) {
+    const uint32_t tile = std::min(full, envTileDimension(key, fallback));
+    return overlap > tile ? static_cast<uint32_t>(std::min<uint64_t>(full, 2ull * overlap)) : tile;
+  };
+  return {dimension(width, "SPEKTRAFILM_VULKAN_TILE_WIDTH", kDefaultVulkanTileWidth),
+          dimension(height, "SPEKTRAFILM_VULKAN_TILE_HEIGHT", kDefaultVulkanTileHeight), overlap};
+}
+
+bool canGrowPackedTile(uint32_t width, uint32_t height, uint32_t overlap) {
+  return width >= 4096 && height >= 4096 && overlap <= 2u * kVulkanSpatialEffectRadiusPx &&
+    envString("SPEKTRAFILM_VULKAN_TILE_WIDTH", "").empty() &&
+    envString("SPEKTRAFILM_VULKAN_TILE_HEIGHT", "").empty();
+}
+
+constexpr uint32_t kLargestAdaptiveTileEdge = 2048u;
+
+uint64_t workingTilePixels(uint32_t width, uint32_t height, const VulkanTileGeometry &geometry) {
+  return std::min<uint64_t>(width, geometry.width + 2ull * geometry.overlap) *
+         std::min<uint64_t>(height, geometry.height + 2ull * geometry.overlap);
+}
+
 uint32_t alignedReducedDimension(
   uint32_t localSize,
   uint32_t tileOrigin,
@@ -8033,32 +8062,11 @@ bool VulkanRenderer::Impl::renderTiledBootstrap(
     tileParams.autoExposure = false;
   }
 
-  uint32_t centerTileWidth = std::min<uint32_t>(
-    static_cast<uint32_t>(fullWidth),
-    envTileDimension("SPEKTRAFILM_VULKAN_TILE_WIDTH", kDefaultVulkanTileWidth)
-  );
-  uint32_t centerTileHeight = std::min<uint32_t>(
-    static_cast<uint32_t>(fullHeight),
-    envTileDimension("SPEKTRAFILM_VULKAN_TILE_HEIGHT", kDefaultVulkanTileHeight)
-  );
-  const uint32_t overlap = estimateVulkanTileOverlap(params, static_cast<uint32_t>(std::max(fullWidth, fullHeight)));
-  auto growTileForOverlap = [&](uint32_t current, uint32_t fullDimension) {
-    if (overlap <= current) {
-      return current;
-    }
-    const uint32_t overlapSizedTile = overlap > std::numeric_limits<uint32_t>::max() / 2u
-      ? std::numeric_limits<uint32_t>::max()
-      : overlap * 2u;
-    return std::min<uint32_t>(fullDimension, std::max(current, overlapSizedTile));
-  };
-  centerTileWidth = growTileForOverlap(centerTileWidth, static_cast<uint32_t>(fullWidth));
-  centerTileHeight = growTileForOverlap(centerTileHeight, static_cast<uint32_t>(fullHeight));
+  auto [centerTileWidth, centerTileHeight, overlap] = baseVulkanTileGeometry(fullWidth, fullHeight, params);
 #ifdef SPEKTRAFILM_STILL_RENDERER
   // Changing the tile seams can alter low float codes. Keep the exact export
   // tile plan and tune only the packed display path within supported overlap.
-  if (packedDisplay && backend && fullWidth >= 4096 && fullHeight >= 4096 && overlap <= 2u * kVulkanSpatialEffectRadiusPx &&
-      envString("SPEKTRAFILM_VULKAN_TILE_WIDTH", "").empty() &&
-      envString("SPEKTRAFILM_VULKAN_TILE_HEIGHT", "").empty()) {
+  if (packedDisplay && backend && canGrowPackedTile(fullWidth, fullHeight, overlap)) {
     VulkanHeapAllocations heaps{};
     const uint64_t cached = transientAllocationBytes(&heaps);
     const auto budget = backend->availableDeviceLocalMemory(heaps);
@@ -8071,12 +8079,11 @@ bool VulkanRenderer::Impl::renderTiledBootstrap(
       if (memoryLimit > sourceAndFixedBytes) {
         const uint64_t availableScratch = memoryLimit - sourceAndFixedBytes;
         constexpr uint64_t estimatedScratchBytesPerPixel = 448u;
-        for (const uint32_t edge : {2048u, 1536u, 1024u, 768u}) {
+        for (const uint32_t edge : {kLargestAdaptiveTileEdge, 1536u, 1024u, 768u}) {
           const auto candidateWidth = std::max(centerTileWidth, edge);
           const auto candidateHeight = std::max(centerTileHeight, edge);
-          const auto workingWidth = std::min<uint64_t>(fullWidth, candidateWidth + 2ull * overlap);
-          const auto workingHeight = std::min<uint64_t>(fullHeight, candidateHeight + 2ull * overlap);
-          if (workingWidth * workingHeight * estimatedScratchBytesPerPixel > availableScratch) continue;
+          if (workingTilePixels(fullWidth, fullHeight, {candidateWidth, candidateHeight, overlap}) *
+              estimatedScratchBytesPerPixel > availableScratch) continue;
           centerTileWidth = candidateWidth;
           centerTileHeight = candidateHeight;
           break;
@@ -8379,6 +8386,25 @@ VulkanMemoryBudget VulkanRenderer::availableDeviceLocalMemory() const {
   VulkanHeapAllocations heaps{};
   impl_->transientAllocationBytes(&heaps);
   return impl_->backend->availableDeviceLocalMemory(heaps);
+}
+
+VulkanTileMemoryPlan VulkanRenderer::tiledMemoryPlan(uint32_t width, uint32_t height, const RenderParams &params,
+                                                      bool mayUsePackedDisplay, bool regional) {
+  if ((!regional && (envFlagEnabled("SPEKTRAFILM_VULKAN_COPY_PASS") ||
+                     resolveVulkanTileMode(params) != GpuRenderTilingMode::Tiled)) ||
+      (params.grainEnabled && params.grainModel == GrainModel::GrainSynthesis))
+    return {};
+  auto geometry = baseVulkanTileGeometry(width, height, params);
+  // Admission precedes rendering. Budget for the largest legal packed tile
+  // even if the current report would choose a smaller tile under pressure.
+  if (mayUsePackedDisplay && canGrowPackedTile(width, height, geometry.overlap)) {
+    geometry.width = std::max(geometry.width, kLargestAdaptiveTileEdge);
+    geometry.height = std::max(geometry.height, kLargestAdaptiveTileEdge);
+  }
+  constexpr uint64_t fixed = 64ull * 1024 * 1024;
+  constexpr uint64_t scratchBytesPerPixel = 512u;
+  return {fixed + static_cast<uint64_t>(width) * height * 32u,
+          workingTilePixels(width, height, geometry) * scratchBytesPerPixel};
 }
 
 std::string VulkanRenderer::deviceIdentifier() const {
