@@ -77,15 +77,22 @@ public static partial class StartupHook
                 "the focused text-box automation peer exposes the control name and displayed default");
             var culture = input.GetType().GetProperty("CultureInfo", Flags)!;
             var previousCulture = culture.GetValue(input);
+            void RaiseKey(RoutedEvent routedEvent, Key key) =>
+                editor.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, presentation, Environment.TickCount, key)
+                {
+                    RoutedEvent = routedEvent,
+                    Source = editor,
+                });
+            void PressArrow(Key key)
+            {
+                RaiseKey(Keyboard.PreviewKeyDownEvent, key);
+                RaiseKey(Keyboard.KeyDownEvent, key);
+            }
             async Task RouteKey(string text, Key key)
             {
                 editor.SetCurrentValue(TextBox.TextProperty, text);
                 foreach (var routedEvent in new[] { Keyboard.PreviewKeyDownEvent, Keyboard.KeyDownEvent, Keyboard.KeyUpEvent })
-                    editor.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, presentation, Environment.TickCount, key)
-                    {
-                        RoutedEvent = routedEvent,
-                        Source = editor,
-                    });
+                    RaiseKey(routedEvent, key);
                 await editor.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             }
             try
@@ -186,6 +193,39 @@ public static partial class StartupHook
                     Confirm(1.7, "one native Undo reverses the keyboard reset, including after the no-op reset");
                     contract.GetMethod("Redo")!.Invoke(undo, null);
                     Confirm(0, "native Redo restores the keyboard reset result");
+
+                    Check(editor.Focus(), "Film exposure receives focus for a held arrow adjustment");
+                    foreach (var next in new[] { .1, .2, .3 })
+                    {
+                        PressArrow(Key.Up);
+                        Confirm(next, "an arrow repeat is durable before the key is released");
+                    }
+                    Check(Field(Field(panel, "opticalPreview")!, "dragging") is false,
+                        "keyboard history grouping keeps the normal Viewer refresh mode");
+                    RaiseKey(Keyboard.KeyUpEvent, Key.Up);
+                    Check(contract.GetProperty("TryGetUndoActionName")!.GetValue(undo) is "Spektrafilm slider",
+                        "releasing the arrow closes one named native Undo gesture");
+                    revert.Invoke(undo, new object[] { true });
+                    Confirm(0, "one native Undo reverses all three held-arrow increments");
+                    contract.GetMethod("Redo")!.Invoke(undo, null);
+                    Confirm(.3, "one native Redo restores the final held-arrow increment");
+
+                    SetValue(0);
+                    Check(editor.Focus(), "the editor can start another keyboard gesture after Undo");
+                    PressArrow(Key.Down);
+                    PressArrow(Key.Down);
+                    Confirm(-.2, "another held arrow saves both steps before focus moves");
+                    Check(defaults.Focus(), "focus can leave the active keyboard gesture before KeyUp");
+                    revert.Invoke(undo, new object[] { true });
+                    Confirm(0, "focus loss ends the gesture and one Undo reverses both steps");
+
+                    SetValue(8);
+                    Check(editor.Focus(), "the editor accepts a key at the current upper bound");
+                    PressArrow(Key.Up);
+                    RaiseKey(Keyboard.KeyUpEvent, Key.Up);
+                    Confirm(8, "a held arrow respects the exact upper bound");
+                    revert.Invoke(undo, new object[] { true });
+                    Confirm(0, "a no-op held arrow creates no extra Undo entry");
 
                     var settingsType = control.GetType().Assembly.GetType("P1.C1.ApplicationSettings", true)!;
                     var settings = settingsType.GetProperty("Default", Flags)!.GetValue(null)!;

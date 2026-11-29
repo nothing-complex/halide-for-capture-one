@@ -16,6 +16,7 @@ internal sealed class NativeSlider : Grid
     private readonly double defaultValue;
     private TextBox? editor;
     private Action? cancelNumericEdit;
+    private Key? heldAdjustmentKey;
     private double publishedValue;
     private bool requiresInteger;
 
@@ -74,7 +75,11 @@ internal sealed class NativeSlider : Grid
             if (args.PropertyName == nameof(ToolSliderWPF.Value))
                 PublishValue();
         };
-        control.SliderPointerDown += (_, _) => DragStarted?.Invoke(this, EventArgs.Empty);
+        control.SliderPointerDown += (_, _) =>
+        {
+            EndKeyboardAdjustment();
+            DragStarted?.Invoke(this, EventArgs.Empty);
+        };
         control.SliderPointerUp += (_, _) => DragCompleted?.Invoke(this, EventArgs.Empty);
         control.SliderMouseDoubleClick += (_, args) =>
         {
@@ -82,7 +87,20 @@ internal sealed class NativeSlider : Grid
             args.Handled = true;
         };
         PreviewMouseLeftButtonDown += ResetOnDoubleClick;
-        PreviewKeyDown += ResetFromEditor;
+        PreviewKeyDown += EditFromKeyboard;
+        AddHandler(Keyboard.KeyUpEvent, new KeyEventHandler((_, args) =>
+        {
+            if (args.Key == heldAdjustmentKey) EndKeyboardAdjustment();
+        }), handledEventsToo: true);
+        IsKeyboardFocusWithinChanged += (_, args) =>
+        {
+            if (args.NewValue is false) EndKeyboardAdjustment();
+        };
+        IsEnabledChanged += (_, args) =>
+        {
+            if (args.NewValue is false) EndKeyboardAdjustment();
+        };
+        Unloaded += (_, _) => EndKeyboardAdjustment();
     }
 
     internal double Value
@@ -99,6 +117,7 @@ internal sealed class NativeSlider : Grid
     internal event EventHandler? ValueChanged;
     internal event EventHandler? DragStarted;
     internal event EventHandler? DragCompleted;
+    internal event Action<bool>? KeyboardAdjustment;
 
     internal void BindRenderer(RendererParameters renderer, string key, bool? expectedInteger = null)
     {
@@ -161,11 +180,25 @@ internal sealed class NativeSlider : Grid
         }
     }
 
-    private void ResetFromEditor(object sender, KeyEventArgs args)
+    private void EditFromKeyboard(object sender, KeyEventArgs args)
     {
+        if (!IsEnabled || editor?.IsKeyboardFocused != true)
+            return;
         var key = args.Key == Key.System ? args.SystemKey : args.Key;
+        if (key is Key.LeftShift or Key.RightShift)
+            return;
+        if (key is Key.Up or Key.Down && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift
+            && Mouse.LeftButton != MouseButtonState.Pressed)
+        {
+            if (heldAdjustmentKey == key) return;
+            EndKeyboardAdjustment();
+            heldAdjustmentKey = key;
+            KeyboardAdjustment?.Invoke(true);
+            return; // Capture One owns each increment and its numeric validation.
+        }
+        EndKeyboardAdjustment();
         if (key != Key.Home || Keyboard.Modifiers != ModifierKeys.Alt
-            || !IsEnabled || editor?.IsKeyboardFocused != true || cancelNumericEdit is not { } cancelEdit)
+            || cancelNumericEdit is not { } cancelEdit)
             return;
 
         // The committed value may already be the default. Discard the
@@ -173,6 +206,13 @@ internal sealed class NativeSlider : Grid
         cancelEdit();
         ResetToDefault();
         args.Handled = true;
+    }
+
+    private void EndKeyboardAdjustment()
+    {
+        if (heldAdjustmentKey is null) return;
+        heldAdjustmentKey = null;
+        KeyboardAdjustment?.Invoke(false);
     }
 
     private static bool IsWithin(Visual source, object? part) =>

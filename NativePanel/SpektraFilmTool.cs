@@ -597,7 +597,7 @@ internal static class SpektraFilmTool
                 ReadDevelopmentNumber, exports);
             layout.Children.Insert(3, opticalPreview.ExportControls);
             opticalPreview.SettingsChanged += SaveLook;
-            opticalPreview.SliderDragActivity += UpdateHistoryGesture;
+            opticalPreview.SliderGestureActivity += UpdateHistoryGesture;
             opticalPreview.TrackSliderDrag(exposure);
             opticalPreview.TrackSliderDrag(printExposure);
             opticalPreview.TrackSliderDrag(strength);
@@ -1823,6 +1823,7 @@ internal static class SpektraFilmTool
                 slider.DragCompleted += (_, _) => UpdateHistoryGesture(false);
                 slider.LostMouseCapture += (_, _) => UpdateHistoryGesture(false);
                 slider.Unloaded += (_, _) => UpdateHistoryGesture(false);
+                slider.KeyboardAdjustment += UpdateHistoryGesture;
             }
 
             var buttons = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };

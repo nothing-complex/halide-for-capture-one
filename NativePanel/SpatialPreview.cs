@@ -244,7 +244,7 @@ internal sealed partial class SpatialPreview : IDisposable
         : viewer.HasPainted ? ViewerHealth.Visible : ViewerHealth.WaitingForImage;
 
     internal event Action? SettingsChanged;
-    internal event Action<bool>? SliderDragActivity;
+    internal event Action<bool>? SliderGestureActivity;
     private async void OnRefreshTick(object? sender, EventArgs args)
     {
         try { await RefreshAsync(); }
@@ -645,6 +645,9 @@ internal sealed partial class SpatialPreview : IDisposable
         slider.DragCompleted += (_, _) => EndSliderDrag();
         slider.LostMouseCapture += (_, _) => EndSliderDrag();
         slider.Unloaded += (_, _) => EndSliderDrag();
+        // Keyboard repetition groups native history without entering the
+        // pointer's draft-render mode before any value has changed.
+        slider.KeyboardAdjustment += active => SliderGestureActivity?.Invoke(active);
     }
 
     internal void BeginSliderDrag()
@@ -654,7 +657,7 @@ internal sealed partial class SpatialPreview : IDisposable
         dragging = true;
         dragGesture++;
         lastDragChange = 0;
-        SliderDragActivity?.Invoke(true);
+        SliderGestureActivity?.Invoke(true);
     }
 
     internal void EndSliderDrag()
@@ -662,7 +665,7 @@ internal sealed partial class SpatialPreview : IDisposable
         if (!dragging)
             return;
         dragging = false;
-        SliderDragActivity?.Invoke(false);
+        SliderGestureActivity?.Invoke(false);
         if (lastDragChange != 0)
             RequestRefresh();
     }
