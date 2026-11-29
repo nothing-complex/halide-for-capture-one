@@ -1176,11 +1176,12 @@ void main() {
   if (params.operation == kOpApplyControls) {
     const vec4 base = loadSourcePixel(index);
     const vec4 grained = loadDestinationPixel(index);
-    storeAuxAPixel(index, vec4(applyGrainControls(base.rgb, grained.rgb), grained.a));
+    storeAuxAPixel(index, vec4(applyGrainControls(base.rgb, grained.rgb), base.a));
     return;
   }
 
   if (params.operation == kOpCopyDensity) {
-    storeAuxAPixel(index, loadDestinationPixel(index));
+    const vec4 grained = loadDestinationPixel(index);
+    storeAuxAPixel(index, vec4(grained.rgb, loadSourcePixel(index).a));
   }
 }

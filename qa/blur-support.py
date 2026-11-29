@@ -169,6 +169,142 @@ def measure_scanner(exe, long_edges, physical=False):
     return cases
 
 
+DIR_TAIL_LOBES = ((0.5360, 0.1633), (1.5236, 0.6496), (2.7684, 0.1870))
+ISOLATED_SCAN = ("--mode scan --input-color linear_rec709 --scanner-enabled false "
+                 "--halation-amount 0 --scatter-amount 0")
+
+
+def normalized_gaussian(sigma, cap=None):
+    radius = math.ceil(3 * sigma)
+    if cap is not None:
+        radius = min(radius, cap)
+    _, weights = gaussian(sigma, radius)
+    return weights / weights.sum()
+
+
+def measure_dir(exe, long_edges):
+    """Compare the real scan's off-centre response with the finite DIR kernels."""
+    cases = []
+    base_um, tail_um, tail_weight = 100, 250, .75
+    options = f"{ISOLATED_SCAN} --dir-amount 1 --dir-diffusion {base_um}"
+    for film, width_mm in FILM_EDGE_MM.items():
+        for width in long_edges:
+            pitch = width_mm * 1000 / width
+            centre = width // 2
+            colors = np.full((16, width, 4), .18, dtype="<f4")
+            colors[:, :, 3] = .625
+            impulse = colors.copy()
+            impulse[:, centre, :3] += .08
+            offset = np.arange(width) - centre
+            side = offset != 0
+            for tail in (False, True):
+                settings = f"{options} --dir-tail-size {tail_um} --dir-tail-weight {tail_weight if tail else 0}"
+                flat = render(exe, colors, film, settings)
+                result = render(exe, impulse, film, settings)
+                if not np.isfinite(result).all() or not np.array_equal(result[..., 3], colors[..., 3]):
+                    raise ValueError(f"Invalid DIR scan for {film} mm at {width}.")
+                response = (result[8, :, :3].astype(np.float64) - flat[8, :, :3])[side]
+                # At the impulse's own pixel the unblurred exposure also
+                # changes. Off centre, only the DIR correction changes.
+                mass = response.sum(axis=0)
+                if np.min(np.abs(mass)) < 1e-4:
+                    raise ValueError(f"DIR impulse has too little signal: {film=}, {width=}, {tail=}, {mass=}")
+                shaped = response / mass
+                expected, uncapped = (
+                    dir_profile(offset, base_um / pitch, tail_um / pitch, tail_weight if tail else 0, cap)[side]
+                    for cap in (256, None)
+                )
+                expected /= expected.sum()
+                uncapped /= uncapped.sum()
+                sigma = np.sqrt((offset[side, None] ** 2 * shaped).sum(axis=0)) * pitch
+                expected_sigma = math.sqrt(np.dot(offset[side] ** 2, expected)) * pitch
+                uncapped_sigma = math.sqrt(np.dot(offset[side] ** 2, uncapped)) * pitch
+                l1 = np.abs(shaped - expected[:, None]).sum(axis=0)
+                case = {
+                    "mode": "tail_mixture" if tail else "core", "filmFormat": film, "longEdge": width,
+                    "channelResponse": mass.tolist(), "measuredSigmaUm": sigma.tolist(),
+                    "cappedReferenceSigmaUm": expected_sigma, "uncappedReferenceSigmaUm": uncapped_sigma,
+                    "maxNormalizedL1": float(l1.max()),
+                }
+                if (not np.isfinite(shaped).all() or not np.isfinite(sigma).all()
+                        or np.max(np.abs(sigma / expected_sigma - 1)) > .03
+                        or l1.max() > .03):
+                    raise ValueError(f"DIR response differs from the finite CPU reference: {case}")
+                cases.append(case)
+    return cases
+
+
+def dir_profile(offset, base_sigma, tail_sigma, tail_weight, cap):
+    def sample(sigma):
+        kernel = normalized_gaussian(sigma, cap)
+        radius = kernel.size // 2
+        positions = offset + radius
+        visible = (positions >= 0) & (positions < kernel.size)
+        return np.where(visible, kernel[np.clip(positions, 0, kernel.size - 1)], 0)
+
+    base = sample(base_sigma)
+    if tail_weight == 0:
+        return base
+    return (1 - tail_weight) * base + tail_weight * sum(
+        amplitude * sample(tail_sigma * multiplier) for multiplier, amplitude in DIR_TAIL_LOBES
+    )
+
+
+def measure_grain(exe, long_edges):
+    """Convolve seeded production grain independently and compare the observed scan."""
+    cases = []
+    options = f"{ISOLATED_SCAN} --dir-amount 0"
+    grain = ("--grain-model production --grain-seed 455 --grain-amount .08 "
+             "--grain-sublayers false --grain-dye-cloud-blur 0 --grain-microstructure 0")
+    for film, width_mm in FILM_EDGE_MM.items():
+        for width in long_edges:
+            colors = np.full((40, width, 4), .18, dtype="<f4")
+            rows, columns = np.ogrid[:40, :width]
+            colors[:, :, 3] = np.where((columns // 11 + rows // 7) % 2, .125, .875)
+            flat = render(exe, colors, film, options)
+            immediate = render(exe, colors, film, f"{options} {grain} --grain-final-blur 0")
+            blurred = render(exe, colors, film, f"{options} {grain} --grain-final-blur 25")
+            if not all(np.isfinite(frame).all() and np.array_equal(frame[..., 3], colors[..., 3])
+                       for frame in (flat, immediate, blurred)):
+                raise ValueError(f"Invalid production grain scan for {film} mm at {width}.")
+            pitch = width_mm * 1000 / width
+            desired_sigma = 25 * (width_mm / 35) ** .62 / pitch
+            kernel = normalized_gaussian(desired_sigma, 64) if desired_sigma > .4 else np.ones(1)
+            reference = immediate[..., :3].astype(np.float64) - flat[..., :3]
+            observed = blurred[..., :3].astype(np.float64) - flat[..., :3]
+            expected = reference
+            radius = kernel.size // 2
+            if radius:
+                for axis in (0, 1):
+                    padding = [(0, 0)] * expected.ndim
+                    padding[axis] = (radius, radius)
+                    padded = np.pad(expected, padding, mode="edge")
+                    expected = np.apply_along_axis(lambda row: np.convolve(row, kernel, mode="valid"), axis, padded)
+            # The film scan is nonlinear even with linear RGB encoding.
+            # For a small flat-field excursion, compare the centred pattern
+            # and RMS gain. Report the mean residual separately.
+            expected_pattern = expected - expected.mean(axis=(0, 1))
+            observed_pattern = observed - observed.mean(axis=(0, 1))
+            expected_rms = np.sqrt((expected_pattern ** 2).mean(axis=(0, 1)))
+            observed_rms = np.sqrt((observed_pattern ** 2).mean(axis=(0, 1)))
+            if min(expected_rms.min(), observed_rms.min()) < 1e-6:
+                raise ValueError(f"Production grain has too little measurable signal: {film=}, {width=}.")
+            gain = observed_rms / expected_rms
+            correlation = (expected_pattern * observed_pattern).mean(axis=(0, 1)) / (expected_rms * observed_rms)
+            if not np.isfinite(correlation).all() or correlation.min() < .985 or np.max(np.abs(gain - 1)) > .15:
+                raise ValueError(f"Production grain differs from the finite CPU reference: "
+                                 f"{film=}, {width=}, {gain=}, {correlation=}")
+            indices = np.arange(-radius, radius + 1)
+            cap_sigma = math.sqrt(np.dot(indices ** 2, kernel)) * pitch
+            cases.append({
+                "filmFormat": film, "longEdge": width, "shaderRadiusPixels": radius,
+                "desiredSigmaUm": desired_sigma * pitch, "finiteReferenceSigmaUm": cap_sigma,
+                "minimumChannelCorrelation": float(correlation.min()), "channelRmsGain": gain.tolist(),
+                "meanRgbResidual": (observed - expected).mean(axis=(0, 1)).tolist(),
+            })
+    return cases
+
+
 def prototype_tent_kernels(kernels):
     """Compare phase-aligned tent reduction and interpolation with the exact 1D kernel."""
     cases = []
@@ -221,6 +357,8 @@ def main():
     parser.add_argument("--measure-scanner", action="store_true")
     parser.add_argument("--wide-scanner", action="store_true", help="Measure opt-in Vulkan scanner radius and compare with the finite Gaussian.")
     parser.add_argument("--measure-optical-scales", action="store_true")
+    parser.add_argument("--measure-dir", action="store_true", help="Compare real Vulkan DIR with the finite CPU reference.")
+    parser.add_argument("--measure-production-grain", action="store_true", help="Compare the seeded grain pattern with a CPU convolution.")
     parser.add_argument("--prototype-tent", action="store_true", help="Check an isolated CPU multiscale reference.")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
@@ -238,6 +376,14 @@ def main():
     if args.measure_optical_scales:
         result["rendererSha256"] = sha256(exe.read_bytes()).hexdigest()
         result["opticalScales"] = measure_optical_scales(exe, edges)
+    if args.measure_dir or args.measure_production_grain:
+        result["rendererSha256"] = sha256(exe.read_bytes()).hexdigest()
+        result["shaderSha256"] = {shader.name: sha256(shader.read_bytes()).hexdigest()
+                                  for shader in sorted((exe.parent / "shaders").glob("*.spv"))}
+    if args.measure_dir:
+        result["dirImpulse"] = measure_dir(exe, edges)
+    if args.measure_production_grain:
+        result["productionGrain"] = measure_grain(exe, edges)
     if args.prototype_tent:
         result["prototypeTent"] = prototype_tent_kernels(result["kernels"])
     with args.output.open("x", encoding="utf-8") as output:
