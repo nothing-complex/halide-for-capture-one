@@ -2558,14 +2558,19 @@
         ".test-results/host-packed-readback-reuse-20261128/packed-readback-experiment.patch",
         "qa/make-alpha-chart.py",
         "qa/HostSmoke/NativeViewerAlpha.cs",
-        ".test-results/host-native-alpha-20261129/native-viewer-alpha.json"
+        ".test-results/host-native-alpha-20261129/native-viewer-alpha.json",
+        ".test-results/draft-packing-20261129/draft-packing-prototype.patch",
+        ".test-results/draft-packing-20261129/viewer.log",
+        ".test-results/host-native-draft-packing-20261129/panel.log",
+        ".test-results/host-native-draft-packing-focused-20261129/panel.log"
       ],
       "remaining_work": [
         "Reduce native-resolution strength-only tail latency without giving up packed exposure gains. Check wider full-frame performance across displays, hardware and sizes. Verify whether newer licensed hosts expose original transparency to the native bitmap interface. Capture One 16.4.6 returned opaque RGB16 for both tested container formats. Fractional strength or a non-sRGB output encoding with enlargement still needs pre-transform RGB for managed display conversion.",
         "Shelved large managed packed-buffer reuse. Ten alternating strength-only samples per route on the same licensed 24 MP RGB16 source and worker avoided 96 MB of managed allocation per reuse, with median 63.46 to 60.85 ms and p95 86.07 to 111.31 ms. The earlier frozen WPF frame kept its exact sampled pixels. The prototype verified the unchanged donor and made zero exports in 217 licensed checks. The tested patch and paired measurements are retained separately while the original pipe path stays in use.",
         "Verify device- or driver-originated loss and broader driver families. Packed parity on the integrated Intel adapter and the SwiftShader CPU device is verified. Cancellation of a real renderer process and safely simulated Vulkan device loss are already exercised.",
         "The shared-memory copy route is shelved. Fresh maps and a persistent single-slot buffer were byte-exact but slower in both whole-frame and regional workloads. Preserve the measured evidence and ordinary pipe.",
-        "Evaluate shared texture presentation separately if the Viewer can directly consume the shared image surface while preserving crash isolation and native presentation."
+        "Evaluate shared texture presentation separately if the Viewer can directly consume the shared image surface while preserving crash isolation and native presentation.",
+        "Shelve the packed fractional and wide-color whole-image brief preview prototype. The first fixture required an optional initial frame that Capture One canceled when final development was ready. The second started before the draft cache was warm. The draft was rejected after 405.8 ms, and the same edit reached a settled paint in 33.0 ms from settled dispatch. The prototype passed 12,762 host-independent assertions, excluding the privilege-limited symlink test. Neither licensed attempt established packed brief paint or strength-cache parity. Approval review declined a third run under the two-attempt rule. Preserve the patch and existing brief render behavior. No image files were written."
       ],
       "original_acceptance_tests": [
         "Packed vs scalar reference exact or agreed1-code tolerance",
