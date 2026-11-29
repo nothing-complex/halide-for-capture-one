@@ -199,6 +199,7 @@ constexpr BooleanOption kBooleanOptions[] = {
     {"grain-sublayers", &RenderParams::grainSublayersEnabled},
     {"grain-synthesis-layered", &RenderParams::grainSynthesisLayered},
     {"scanner-enabled", &RenderParams::scannerEnabled},
+    {"scanner-unsharp-physical", &RenderParams::scannerUnsharpPhysical},
     {"scanner-white", &RenderParams::scannerWhiteCorrection},
     {"scanner-black", &RenderParams::scannerBlackCorrection},
 };
@@ -1000,6 +1001,7 @@ void writeMetrics(const Renderer *renderer, uint64_t renderSequence, const Input
          << ",\"scannerBaseCacheHit\":" << (d.scannerBaseCacheHit ? "true" : "false")
          << ",\"postPrintCacheHit\":" << (d.postPrintCacheHit ? "true" : "false")
          << ",\"scannerUnsharpCacheHit\":" << (d.scannerUnsharpCacheHit ? "true" : "false")
+         << ",\"scannerUnsharpReduction\":" << d.scannerUnsharpReduction
          << ",\"tiledHalationBoostMs\":" << d.tiledHalationBoostMs
          << ",\"tiledHalationPeakCacheHit\":" << (d.tiledHalationPeakCacheHit ? "true" : "false")
          << ",\"commandEncodingMs\":" << d.commandEncodingMs

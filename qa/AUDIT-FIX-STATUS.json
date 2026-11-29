@@ -1488,7 +1488,8 @@
         "The exact audit.16 worker matched full-frame results for scatter or halation alone on a 12,501 by 31 Super8 chart. Their composition differed by up to 0.000126 float RGB at a 512 px tile seam with exact alpha. The 100 MP layout comparison independently found maximum 0.0000341 and 15,264,000 affected 16-bit channel samples. The scatter resolve feeds the bounce pass, but both passes currently share a single 256 px halo in planning and per-pass dispatch.",
         "Scatter and bounce now use separate finite-support radii computed from the shader equations, global film pixel size and effective stock sigmas. The tile margin adds both supports and the active dispatch shrinks between them. The 12,501 by 31 Super 8 seam reproduction matches the full float reference exactly on NVIDIA and Intel. Twelve complete 100 MP frame comparisons match across corrected tile plans, and high-contrast packed tests agree exactly in three working encodings.",
         "A 4,097 by 31 high-contrast Super 8 chart identifies another existing layout discrepancy. In audit.29, highlight boost with halation and scatter alone agrees within 4.77e-7 float code across layouts. Adding print diffusion increases the maximum difference to 0.06184, adding camera diffusion to 0.02112, and adding both to 0.01447. Diffusion output-buffer reuse matches audit.29 exactly in each layout and reproduces the same discrepancy.",
-        "Local prototype 26a9c90 derives both active-rectangle and planning margins from each reduced-grid diffusion component. Twelve matched graphs on physical Intel now match full-frame pixels exactly. Eleven of twelve NVIDIA graphs meet the strict 2e-6 float threshold. The remaining graph exceeds that threshold at five channels and peaks at 2.76e-6, below one RGB16 step. Compared with audit.30, the largest original measured difference was 0.11572. Full-frame pixels match the previous worker throughout. The corrected 24 and 45 MP composed graphs use 9.57 and 17.94 GiB reported transient memory in the export route on the RTX 3090. This prototype is outside the verified package."
+        "Local prototype 26a9c90 derives both active-rectangle and planning margins from each reduced-grid diffusion component. Twelve matched graphs on physical Intel now match full-frame pixels exactly. Eleven of twelve NVIDIA graphs meet the strict 2e-6 float threshold. The remaining graph exceeds that threshold at five channels and peaks at 2.76e-6, below one RGB16 step. Compared with audit.30, the largest original measured difference was 0.11572. Full-frame pixels match the previous worker throughout. The corrected 24 and 45 MP composed graphs use 9.57 and 17.94 GiB reported transient memory in the export route on the RTX 3090. This prototype is outside the verified package.",
+        "Ship an opt-in scanner-unsharp appearance switch in the panel and worker source. Use phase-aligned separable tent reduction, a reduced Gaussian and reconstruction in existing GPU buffers when the direct kernel would clip. Match wide tile overlap and invalidate the blur cache across appearance changes. The Standard 8 100 µm impulse measures 98.80 and 98.74 µm at 8192 and 16384 px, versus 74.47 and 41.81 µm before. The seven non-capped cases are exact, two stacked full/tiled orientations match RGB and alpha exactly, and all 97 scanner cache comparisons pass. Capture One 16.4.6 passes 126 native optical checks, including saved Viewer and frozen export settings. The original catalog verifies and the run creates no photo outputs."
       ],
       "evidence_paths": [
         "qa/blur-support.py",
@@ -1508,12 +1509,16 @@
         ".test-results/diffusion-tile-support-nvidia-20261120.json",
         ".test-results/diffusion-tile-support-intel-20261120.json",
         ".test-results/diffusion-support-24mp-nvidia-20261120.json",
-        ".test-results/diffusion-support-45mp-nvidia-20261120.json"
+        ".test-results/diffusion-support-45mp-nvidia-20261120.json",
+        ".test-results/wide-scanner-20261129/impulse.json",
+        ".test-results/wide-scanner-20261129/tiling-final.log",
+        ".test-results/wide-scanner-20261129/scanner-regression.log",
+        ".test-results/host-wide-scanner-20261129/host-smoke.log"
       ],
       "remaining_work": [
         "Expand corrected finite-support coverage to further effect graphs and calibrate large working tiles. Keep the verified float geometry until arbitrary optical combinations and hardware pass; the physical blur radius cap remains independent.",
         "Extend the direct impulse/energy experiments to DIR, grain and other blur backends. The initial reports for those capped kernels are analytical.",
-        "Add a Vulkan version of the phase-aligned reduction as an explicit appearance version, starting with scanner unsharp. Preserve old looks and validate boundary behavior and actual performance.",
+        "Measure the opt-in scanner mode on large 2D photos, with larger enlargement and additional adapters. Current GPU evidence covers physical impulses, the boundary and cache matrix, and exact legacy settings. Check the corresponding native export pixels with the wide appearance enabled when a suitable disposable fixture is available.",
         "Retain the verified audit branch geometry until the actual diffusion margins from 26a9c90 pass an affordable memory plan and the strict residual parity check. Validate large high-contrast fixtures across physical layouts. Explore staged reduced-grid surfaces so wide reduced kernels do not require a whole-frame full-resolution working allocation.",
         "Version appearance changes and coordinate upstream"
       ],

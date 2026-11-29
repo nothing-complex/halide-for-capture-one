@@ -292,6 +292,7 @@ struct RenderParams {
   float scannerMtf50LpMm = 60.0f;
   float scannerUnsharpRadiusUm = 5.0f;
   float scannerUnsharpAmount = 0.7f;
+  bool scannerUnsharpPhysical = false;
 
   GpuRenderTilingMode gpuRenderTiling = GpuRenderTilingMode::LegacyFullFrame;
   // Still Viewer display conversion only. Film pixels and float output are unchanged.

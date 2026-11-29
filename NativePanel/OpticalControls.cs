@@ -192,6 +192,7 @@ internal static class OpticalControls
                 new OpticalSlider("scanner-mtf", "Scanner MTF50 (lp/mm)", 0, 300, 60, 1),
                 new OpticalSection(null, "", [
                     new OpticalSlider("scanner-unsharp-radius", "Unsharp radius (µm)", 0, 100, 5, .5),
+                    new OpticalToggle("scanner-unsharp-physical", "Preserve radius at high resolution"),
                 ], Requires: new("Increase Unsharp amount to adjust its radius.", new("scanner-unsharp-amount", Above: 0))),
                 new OpticalSlider("scanner-unsharp-amount", "Unsharp amount", 0, 4, .7, .05),
             ], Requires: new("Enable scanner controls to adjust this setting.", new("scanner-enabled"))),

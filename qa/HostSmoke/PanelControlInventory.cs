@@ -413,6 +413,20 @@ public static partial class StartupHook
             Toggle("scanner-enabled", true);
             Toggle("scanner-white", true);
             Toggle("scanner-black", false);
+            const string preserveRadius = "scanner-unsharp-physical";
+            var physical = (CheckBox)toggles[preserveRadius]!;
+            Value("scanner-unsharp-amount", .7);
+            Expect(preserveRadius, physical, "false");
+            Toggle(preserveRadius, true);
+            Expect(preserveRadius, physical, "true");
+            var physicalLook = Call(spatial, "CaptureSettings")!;
+            Toggle(preserveRadius, false);
+            Check(OpticalWire(panel, spatial, physicalLook).GetValueOrDefault(preserveRadius) == "true",
+                "a saved wider scanner radius is also used by the frozen export settings");
+            Call(spatial, "LoadSettings", physicalLook);
+            Expect(preserveRadius, physical, "true");
+            Value("scanner-unsharp-amount", 0);
+            Expect(preserveRadius, physical, null);
             var white = (FrameworkElement)numbers["scanner-white-level"]!;
             white.GetType().GetProperty("Value", Flags)!.SetValue(white, .8);
             Expect("scanner-white-level", white, "0.8");

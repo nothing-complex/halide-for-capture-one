@@ -49,6 +49,7 @@ struct RendererDiagnostics {
   bool postPrintCacheHit = false;
   bool scannerBaseCacheHit = false;
   bool scannerUnsharpCacheHit = false;
+  uint32_t scannerUnsharpReduction = 1u;
   double tiledHalationBoostMs = 0.0;
   bool tiledHalationPeakCacheHit = false;
   double commandEncodingMs = 0.0;

@@ -790,6 +790,46 @@ def check_scanner_cache(exe, frame, base):
               f"with {'tiled' if tiled else 'full-frame'} development and unchanged scratch bytes")
 
 
+def check_wide_scanner(exe, base):
+    opts = (f"{base} --film-format 8 --grain-model off --halation-amount 0 --scatter-amount 0 "
+            "--output-color linear_rec709 --scanner-enabled true --scanner-glare .02 --scanner-mtf 75 "
+            "--scanner-unsharp-radius 100 --scanner-unsharp-amount 1.2")
+    wide = f"{opts} --scanner-unsharp-physical true"
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("SPEKTRAFILM_")}
+    legacy = {**env, "SPEKTRAFILM_VULKAN_TILE_MODE": "legacy"}
+    tiled = {**env, "SPEKTRAFILM_VULKAN_TILE_MODE": "tiled",
+             "SPEKTRAFILM_VULKAN_TILE_WIDTH": "767", "SPEKTRAFILM_VULKAN_TILE_HEIGHT": "383"}
+    chart = np.full((97, 4609, 4), .22, dtype="<f4")
+    chart[:, :10, :3] = .5
+    chart[12:54, 750:892, :3] = (.42, .31, .55)
+    chart[24:77, 2311:2319, :3] = (.58, .4, .36)
+    chart[..., 3] = np.linspace(.03, .96, chart.shape[1], dtype=np.float32)
+    mode = "--native-preview-stream"
+    for src in (chart, np.ascontiguousarray(chart.transpose(1, 0, 2))):
+        packet = frame_request(src, wide) + b"METRICS\n"
+        a, stats = run_stream(exe, packet, mode=mode, env=legacy, timeout=60)
+        b, tiled_stats = run_stream(exe, packet, mode=mode, env=tiled, timeout=60)
+        assert a[0] == b[0] == stats[0] == tiled_stats[0] == 0, (a[1][:300], b[1][:300])
+        full = np.frombuffer(a[1], "<f4").reshape(src.shape)
+        split = np.frombuffer(b[1], "<f4").reshape(src.shape)
+        error = float(np.max(np.abs(full[..., :3] - split[..., :3])))
+        assert error <= 2e-6, (src.shape, error)
+        assert np.array_equal(full[..., 3], src[..., 3]) and np.array_equal(split[..., 3], src[..., 3])
+        assert json.loads(stats[1])["scannerUnsharpReduction"] == json.loads(tiled_stats[1])["scannerUnsharpReduction"] == 2
+        print(f"Wide scanner radius: {src.shape[1]}x{src.shape[0]} full/tiled maximum RGB error {error:.3g}, exact alpha")
+    packet = frame_request(chart, opts) + b"METRICS\n" + b"".join(
+        f"REUSE {recipe}\nMETRICS\n".encode("ascii") for recipe in
+        (wide, f"{wide} --scanner-unsharp-amount .65", opts))
+    sequence = run_stream(exe, packet, mode=mode, env=legacy, timeout=60)
+    assert len(sequence) == 8 and all(row[0] == 0 for row in sequence)
+    assert sequence[0] != sequence[2] and sequence[0] == sequence[6]
+    metrics = [json.loads(row[1]) for row in sequence[1::2]]
+    assert [row["scannerUnsharpReduction"] for row in metrics] == [1, 2, 2, 1]
+    assert [row["scannerUnsharpCacheHit"] for row in metrics] == [False, False, True, False]
+    assert len({row["transientCachedBytes"] for row in metrics}) == 1
+    print("Wide scanner radius: exact legacy restore, saved wide blur and unchanged scratch size")
+
+
 def check_tiled_halation_peak_cache(exe, frame, base):
     # A bright, asymmetric highlight crosses a tile boundary and makes the
     # global peak and the automatic exposure correction independently visible.
@@ -1416,6 +1456,7 @@ def main():
     parser.add_argument("--numeric-stage-vectors", type=Path, help="Compare the active and dormant settings recorded by native optical QA.")
     parser.add_argument("--grain-density-cache", action="store_true", help="Compare reuse of grained density with forced recomputation.")
     parser.add_argument("--scanner-cache", action="store_true", help="Compare scanner cache hits with forced recomputation.")
+    parser.add_argument("--wide-scanner", action="store_true", help="Verify wide-radius scanner tiling and cache invalidation.")
     args = parser.parse_args()
     base = "--stock kodak_portra_400 --paper kodak_portra_endura --input-color srgb"
     if args.numeric_stage_vectors:
@@ -1435,6 +1476,9 @@ def main():
         return
     if args.adaptive_viewer:
         check_adaptive_viewer(args.exe)
+        return
+    if args.wide_scanner:
+        check_wide_scanner(args.exe, base)
         return
     frame = source_frame(args.image)
     if args.grain_density_cache:

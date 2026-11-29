@@ -11,6 +11,11 @@ const uint kOpScannerBlurY = 5u;
 const uint kOpUnsharpBlurX = 6u;
 const uint kOpUnsharpBlurY = 7u;
 const uint kOpFinalize = 8u;
+const uint kOpUnsharpReduceX = 9u;
+const uint kOpUnsharpReduceY = 10u;
+const uint kOpUnsharpReducedX = 11u;
+const uint kOpUnsharpReducedY = 12u;
+const uint kOpUnsharpReconstruct = 13u;
 const uint kOutputRoleDisplaySdr = 0u;
 const uint kOutputRoleDisplayHdr = 1u;
 const uint kOutputRoleRcm = 2u;
@@ -185,6 +190,58 @@ vec4 gaussianSampleY(uvec2 gid, float sigma) {
     weightSum += weight;
   }
   return value / max(weightSum, 1.0e-8);
+}
+
+// Coarse centers share the full image's origin across every tile. This
+// makes the tent weights and reconstruction phase independent of tiling.
+uvec2 reducedExtent(uint factor) {
+  const uvec2 phase = uvec2(params.tileOriginX, params.tileOriginY) % factor;
+  return (phase + uvec2(params.width, params.height) + factor - 1u) / factor;
+}
+
+vec4 sampleReduced(ivec2 position, uvec2 extent) {
+  return loadSourcePixel(safeIndex(position.y, extent.y) * extent.x + safeIndex(position.x, extent.x));
+}
+
+vec4 reduceTent(uvec2 cell, uvec2 extent, uint factor, bool horizontal) {
+  const uint axisCell = horizontal ? cell.x : cell.y;
+  const uint tileOrigin = horizontal ? params.tileOriginX : params.tileOriginY;
+  const float center = float(axisCell * factor) - float(tileOrigin % factor) + .5 * float(factor - 1u);
+  const int origin = int(floor(center));
+  const int scale = int(factor);
+  vec4 result = vec4(0.0);
+  for (int offset = 1 - scale; offset <= scale; ++offset) {
+    const int coordinate = origin + offset;
+    const float weight = max(0.0, 1.0 - abs(float(coordinate) - center) / float(factor));
+    const vec4 pixel = horizontal ? sampleSource(coordinate, int(cell.y))
+      : loadSourcePixel(safeIndex(coordinate, params.height) * extent.x + cell.x);
+    result += weight * pixel;
+  }
+  return result / float(factor);
+}
+
+vec4 blurReduced(uvec2 cell, uvec2 extent, uint factor, ivec2 direction) {
+  const float sigma = f(kFrameScannerUnsharpSigmaPx) / float(factor);
+  const int radius = min(int(ceil(3.0 * sigma)), 256);
+  vec4 result = vec4(0.0);
+  float weightSum = 0.0;
+  for (int offset = -radius; offset <= radius; ++offset) {
+    const float weight = gaussianWeight(float(offset), sigma);
+    result += weight * sampleReduced(ivec2(cell) + offset * direction, extent);
+    weightSum += weight;
+  }
+  return result / max(weightSum, 1.0e-8);
+}
+
+vec4 reconstructReduced(uvec2 pixel, uint factor) {
+  const uvec2 extent = reducedExtent(factor);
+  const uvec2 phase = uvec2(params.tileOriginX, params.tileOriginY) % factor;
+  const vec2 point = (vec2(pixel + phase) - .5 * float(factor - 1u)) / float(factor);
+  const ivec2 lower = ivec2(floor(point));
+  const vec2 fraction = fract(point);
+  const vec4 top = mix(sampleReduced(lower, extent), sampleReduced(lower + ivec2(1, 0), extent), fraction.x);
+  const vec4 bottom = mix(sampleReduced(lower + ivec2(0, 1), extent), sampleReduced(lower + ivec2(1, 1), extent), fraction.x);
+  return mix(top, bottom, fraction.y);
 }
 
 float hash01(uvec2 p, uint seed) {
@@ -538,6 +595,21 @@ vec3 finalizeOutputRgb(vec3 rgb) {
 
 void main() {
   const uvec2 activeGid = gl_GlobalInvocationID.xy;
+  if (params.operation >= kOpUnsharpReduceX && params.operation <= kOpUnsharpReducedY) {
+    const uint factor = params._pad1;
+    uvec2 extent = reducedExtent(factor);
+    const bool horizontalTent = params.operation == kOpUnsharpReduceX;
+    if (horizontalTent) extent.y = params.height;
+    if (any(greaterThanEqual(activeGid, extent))) return;
+    const uint cell = activeGid.y * extent.x + activeGid.x;
+    if (horizontalTent || params.operation == kOpUnsharpReduceY) {
+      storeTempPixel(cell, reduceTent(activeGid, extent, factor, horizontalTent));
+    } else {
+      const ivec2 direction = params.operation == kOpUnsharpReducedX ? ivec2(1, 0) : ivec2(0, 1);
+      storeTempPixel(cell, blurReduced(activeGid, extent, factor, direction));
+    }
+    return;
+  }
   const uint activeWidth = params.activeWidth == 0u ? params.width : params.activeWidth;
   const uint activeHeight = params.activeHeight == 0u ? params.height : params.activeHeight;
   if (activeGid.x >= activeWidth || activeGid.y >= activeHeight) {
@@ -589,6 +661,10 @@ void main() {
   }
   if (params.operation == kOpUnsharpBlurY) {
     storeTempPixel(index, gaussianSampleY(gid, max(f(kFrameScannerUnsharpSigmaPx), 0.0)));
+    return;
+  }
+  if (params.operation == kOpUnsharpReconstruct) {
+    storeTempPixel(index, reconstructReduced(gid, params._pad1));
     return;
   }
   if (params.operation == kOpFinalize) {

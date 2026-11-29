@@ -8,6 +8,8 @@ The still-image bridge can also install an optional cancellation probe on the Vu
 
 On 2026-11-20, the Capture One fork changed scanner tiling to account for the combined finite support of glare, MTF blur and unsharp masking. The scanner MTF shader preserves the alpha channel while filtering RGB. The existing full-frame RGB kernel and its width cap remain in use.
 
+On 2026-11-29, the still-image worker added the optional `--scanner-unsharp-physical true` appearance setting. For unsharp radii that exceed the direct kernel's support, the Vulkan scanner shader reduces onto a phase-aligned grid using separable tent weights, applies the reduced Gaussian and reconstructs the blur in existing working buffers. The host planner uses the same support for overlap. The unsharp cache distinguishes the two representations.
+
 The corresponding source includes those modified files, the public stock and spectral data, shaders, and the tools that generate the C++ curves and runtime lookup tables. The subset omits upstream OFX distribution branding and PDF documentation, research output, and obsolete archived source. To rebuild Spektrafilm for Capture One, run `Build-Windows.ps1`, which compiles the `SpektraVulkanCopyHarness` target. The upstream OFX packaging targets require the upstream release assets.
 
 ## Python reference

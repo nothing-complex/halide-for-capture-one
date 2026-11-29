@@ -62,9 +62,10 @@ def kernel_report(parameters, long_edges):
     return cases
 
 
-def render_scanner(exe, frame, film, unsharp):
+def render_scanner(exe, frame, film, unsharp, physical=False):
     return render(exe, frame, film, f"--halation-amount 0 --scatter-amount 0 --scanner-enabled true "
-                  f"--scanner-glare 0 --scanner-mtf 0 --scanner-unsharp-radius 100 --scanner-unsharp-amount {unsharp}")
+                  f"--scanner-glare 0 --scanner-mtf 0 --scanner-unsharp-radius 100 --scanner-unsharp-amount {unsharp} "
+                  f"{'--scanner-unsharp-physical true' if physical else ''}")
 
 
 def render(exe, frame, film, options):
@@ -121,7 +122,7 @@ def measure_optical_scales(exe, long_edges):
     return cases
 
 
-def measure_scanner(exe, long_edges):
+def measure_scanner(exe, long_edges, physical=False):
     cases = []
     for film, width_mm in FILM_EDGE_MM.items():
         for width in long_edges:
@@ -129,7 +130,7 @@ def measure_scanner(exe, long_edges):
             frame[:, :, 3] = 1
             frame[:, width // 2, :3] = .5  # A vertical impulse isolates the horizontal blur.
             plain = render_scanner(exe, frame, film, 0)
-            sharpened = render_scanner(exe, frame, film, 1)
+            sharpened = render_scanner(exe, frame, film, 1, physical)
             if not np.isfinite(sharpened).all() or not np.array_equal(plain[..., 3], sharpened[..., 3]):
                 raise ValueError("Scanner impulse produced invalid RGB or altered alpha.")
             offset = np.arange(width) - width // 2
@@ -141,12 +142,30 @@ def measure_scanner(exe, long_edges):
             active = np.where(nonzero, response, 0)
             effective_sigma = np.sqrt(np.dot(offset ** 2, active) / active.sum()) * width_mm * 1000 / width
             radius = int(np.max(np.abs(offset[nonzero])))
-            if radius > 256:
+            if not physical and radius > 256:
                 raise ValueError(f"Scanner impulse extends beyond the checked shader cap by {radius - 256} pixels.")
-            cases.append({
+            case = {
                 "filmFormat": film, "longEdge": width, "measurableRadiusPixels": radius,
                 "measuredSigmaUm": float(effective_sigma), "peakOffCentreResponse": float(response.max()),
-            })
+            }
+            if physical:
+                pixel_pitch = width_mm * 1000 / width
+                sigma = 100 / pixel_pitch
+                kernel = np.where(np.abs(offset) <= math.ceil(3 * sigma), np.exp(-.5 * (offset / sigma) ** 2), 0)
+                kernel[width // 2] = 0
+                ideal = kernel / kernel.sum()
+                ideal_sigma = np.sqrt(np.dot(offset ** 2, ideal)) * pixel_pitch
+                l1 = float(np.sum(np.abs(active / active.sum() - ideal)))
+                impulse = float(plain[16, width // 2, 1]) - float(plain[16, 0, 1])
+                expected_energy = abs(impulse) * (kernel.sum() / (kernel.sum() + 1))
+                energy_error = abs(active.sum() / expected_energy - 1)
+                applies = math.ceil(3 * sigma) > 256
+                if applies and (abs(effective_sigma / ideal_sigma - 1) > .012 or l1 > .012 or energy_error > .012):
+                    raise ValueError(f"Wide unsharp differs from its physical reference: {case}, {ideal_sigma=}, {l1=}, {energy_error=}.")
+                if not applies and not np.array_equal(sharpened, render_scanner(exe, frame, film, 1)):
+                    raise ValueError(f"Wide unsharp changed a kernel that already fits in the direct path: {case}.")
+                case.update(widePath=applies, referenceSigmaUm=float(ideal_sigma), normalizedL1=l1, relativeEnergyError=float(energy_error))
+            cases.append(case)
     return cases
 
 
@@ -200,6 +219,7 @@ def main():
     parser.add_argument("--renderer", required=True, type=Path)
     parser.add_argument("--edge", action="append", type=int)
     parser.add_argument("--measure-scanner", action="store_true")
+    parser.add_argument("--wide-scanner", action="store_true", help="Measure opt-in Vulkan scanner radius and compare with the finite Gaussian.")
     parser.add_argument("--measure-optical-scales", action="store_true")
     parser.add_argument("--prototype-tent", action="store_true", help="Check an isolated CPU multiscale reference.")
     parser.add_argument("--output", required=True, type=Path)
@@ -213,6 +233,8 @@ def main():
     result = {"parameterContract": description["parameterContract"], "kernels": kernel_report(parameters, edges)}
     if args.measure_scanner:
         result["scannerImpulse"] = measure_scanner(exe, edges)
+    if args.wide_scanner:
+        result["wideScannerImpulse"] = measure_scanner(exe, edges, physical=True)
     if args.measure_optical_scales:
         result["rendererSha256"] = sha256(exe.read_bytes()).hexdigest()
         result["opticalScales"] = measure_optical_scales(exe, edges)

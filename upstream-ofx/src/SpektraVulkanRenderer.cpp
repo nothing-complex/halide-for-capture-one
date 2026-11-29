@@ -1354,7 +1354,7 @@ constexpr uint32_t kCoreHalationSetCount = 13u;
 constexpr uint32_t kCoreDiffusionSetCount = 3u;
 constexpr uint32_t kCorePrintDiffusionSetCount = 2u;
 constexpr uint32_t kCoreDirSetCount = 7u;
-constexpr uint32_t kCoreScannerPostSetCount = 9u;
+constexpr uint32_t kCoreScannerPostSetCount = 10u;
 constexpr uint32_t kCoreGrainSetCount = 5u;
 constexpr uint32_t kCoreDescriptorSetCount =
   3u + kCoreHalationSetCount + kCoreDiffusionSetCount + kCorePrintDiffusionSetCount + kCoreDirSetCount +
@@ -1532,6 +1532,11 @@ enum : uint32_t {
   kScannerPostOpUnsharpBlurX = 6u,
   kScannerPostOpUnsharpBlurY = 7u,
   kScannerPostOpFinalize = 8u,
+  kScannerPostOpUnsharpReduceX = 9u,
+  kScannerPostOpUnsharpReduceY = 10u,
+  kScannerPostOpUnsharpReducedX = 11u,
+  kScannerPostOpUnsharpReducedY = 12u,
+  kScannerPostOpUnsharpReconstruct = 13u,
 };
 
 enum : uint32_t {
@@ -2269,6 +2274,13 @@ float scannerSigmaUmFromMtf50(float mtf50LpMm) {
   return 1000.0f * std::sqrt(std::log(2.0f) / (2.0f * kPi * kPi)) / mtf50LpMm;
 }
 
+uint32_t scannerUnsharpReduction(const RenderParams &params, float sigma) {
+  if (!params.scannerUnsharpPhysical || !std::isfinite(sigma)) return 1u;
+  uint32_t factor = 1u;
+  while (factor < 256u && 3.0f * (sigma / factor) > kVulkanSpatialEffectRadiusPx) factor *= 2u;
+  return factor;
+}
+
 uint32_t scannerPostSupport(const RenderParams &params, float pixelSizeUm, bool glare, bool mtf, bool unsharp) {
   // Match the separable support used by SpektraScannerPost.comp. Serial passes
   // need the sum of their radii so a tile never samples the artificial boundary.
@@ -2279,9 +2291,15 @@ uint32_t scannerPostSupport(const RenderParams &params, float pixelSizeUm, bool 
     return static_cast<uint32_t>(std::min(std::ceil(3.0f * sigma), static_cast<float>(kVulkanSpatialEffectRadiusPx)));
   };
   const float pixelSize = std::max(pixelSizeUm, 1.0e-6f);
+  const float sigma = params.scannerUnsharpRadiusUm / pixelSize;
+  const uint32_t factor = scannerUnsharpReduction(params, sigma);
+  // One extra coarse sample is needed for reconstruction, and each reduced
+  // sample has tent support on both sides of its phase-aligned center.
+  const uint32_t unsharpSupport = factor == 1u ? kernelRadius(sigma)
+    : factor * (kernelRadius(sigma / factor) + 3u);
   return (glare ? kernelRadius(params.glareBlur) : 0u) +
     (mtf ? kernelRadius(scannerSigmaUmFromMtf50(params.scannerMtf50LpMm) / pixelSize) : 0u) +
-    (unsharp ? kernelRadius(params.scannerUnsharpRadiusUm / pixelSize) : 0u);
+    (unsharp ? unsharpSupport : 0u);
 }
 
 float sampleTransferLut(float value, int32_t colorSpace, const float *luts) {
@@ -2913,6 +2931,7 @@ struct VulkanRenderer::Impl {
     ScannerBaseKey postPrint;
     ScannerBaseKey scannerBase;
     float scannerUnsharpSigma = 0.0f;
+    uint32_t scannerUnsharpFactor = 1u;
     TiledHalationPeak halationPeak;
     ScratchBuffer destination;
     ScratchBuffer destinationConverted;
@@ -5309,8 +5328,11 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     (scannerBlurPath ? 2u : 0u);
   const uint32_t printScanPassCount = printScanPassEnabled
     ? 1u + (printDiffusionPath ? printDiffusionExtraPassCount : 1u) : 0u;
-  const uint32_t scannerPostExtraPassCount = scannerPostPath
-    ? scannerBasePassCount + (scannerUnsharpPath ? 2u : 0u) + 1u : 0u;
+  const float scannerUnsharpSigma = std::max(params.scannerUnsharpRadiusUm, 0.0f) / std::max(filmPixelSizeUm, 1.0e-6f);
+  const uint32_t unsharpFactor = scannerUnsharpPath ? scannerUnsharpReduction(params, scannerUnsharpSigma) : 1u;
+  const uint32_t unsharpPassCount = !scannerUnsharpPath ? 0u : unsharpFactor > 1u ? 5u : 2u;
+  const uint32_t scannerPostExtraPassCount = scannerPostPath ? scannerBasePassCount + unsharpPassCount + 1u : 0u;
+  diagnostics.scannerUnsharpReduction = unsharpFactor;
   const uint32_t grainExtraPassCount =
     previewGrainPath ? 1u : ((productionGrainPath || synthesizeGrainLayers) ? 10u : (grainSynthesisPath ? 4u : 0u));
   const uint32_t cameraDiffusionRadius = cameraDiffusionPath ? kVulkanSpatialEffectRadiusPx : 0u;
@@ -5577,7 +5599,6 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   GrainDensityKey grainDensity{};
   ScannerBaseKey postPrint{};
   ScannerBaseKey scannerBase{};
-  float scannerUnsharpSigma = 0.0f;
   if (canReuseNegativeDensity) {
     negativeDensity.sourceRevision = sourceRevision;
     negativeDensity.constants = pushConstants;
@@ -5651,8 +5672,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     frameFloats[38] = bounceSigmas[1];
     frameFloats[39] = bounceSigmas[2];
     frameFloats[kScannerMtfSigmaFrameIndex] = scannerSigmaUmFromMtf50(params.scannerMtf50LpMm) / std::max(filmPixelSizeUm, 1.0e-6f);
-    frameFloats[kScannerUnsharpSigmaFrameIndex] = std::max(params.scannerUnsharpRadiusUm, 0.0f) /
-      std::max(filmPixelSizeUm, 1.0e-6f);
+    frameFloats[kScannerUnsharpSigmaFrameIndex] = scannerUnsharpSigma;
     frameFloats[kScannerUnsharpAmountFrameIndex] = params.scannerUnsharpAmount;
     frameFloats[43] = params.glarePercent;
     frameFloats[44] = params.glareRoughness;
@@ -5782,7 +5802,6 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
         (scannerBlurPath ? 16u : 0u) | (keepPostPrint ? 64u : 0u);
       scannerBase.printDiffusion = printDiffusionInfo;
       scannerBase.printDiffusionComponents = printDiffusionComponents;
-      scannerUnsharpSigma = frameFloats[kScannerUnsharpSigmaFrameIndex];
       if (keepPostPrint) {
         postPrint = scannerBase;
         postPrint.buffer = coreFrame.opticalScratch[0].buffer;
@@ -5811,7 +5830,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   const bool reuseScannerBase = scannerInputsMatch && scannerBase.matches(coreFrame.scannerBase);
   const bool runPrint = printScanPassEnabled && !reuseScannerBase && !reusePostPrint;
   const bool reuseScannerUnsharp = reuseScannerBase && scannerUnsharpPath &&
-    scannerUnsharpSigma == coreFrame.scannerUnsharpSigma;
+    scannerUnsharpSigma == coreFrame.scannerUnsharpSigma && unsharpFactor == coreFrame.scannerUnsharpFactor;
   diagnostics.negativeDensityCacheHit = reuseNegativeDensity;
   diagnostics.grainDensityCacheHit = reuseGrainDensity;
   diagnostics.postPrintCacheHit = reusePostPrint;
@@ -5827,7 +5846,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     coreFrame.scannerUnsharpSigma = 0.0f;
   }
   if (reuseScannerUnsharp) {
-    diagnostics.passCount -= 2u;
+    diagnostics.passCount -= unsharpPassCount;
   } else if (scannerUnsharpPath) {
     coreFrame.scannerUnsharpSigma = 0.0f;
   }
@@ -6417,8 +6436,16 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       writeScannerPostSet(coreFrame.scannerPostDescriptorSets[5], scannerPostCBufferInfo, scannerBaseBufferInfo, scannerPostCBufferInfo, scannerBaseBufferInfo);
     }
     if (scannerUnsharpPath) {
-      writeScannerPostSet(coreFrame.scannerPostDescriptorSets[6], scannerBaseBufferInfo, scannerPostCBufferInfo, scannerBaseBufferInfo, scannerPostCBufferInfo);
-      writeScannerPostSet(coreFrame.scannerPostDescriptorSets[7], scannerPostCBufferInfo, unsharpBlurBufferInfo, scannerPostCBufferInfo, unsharpBlurBufferInfo);
+      if (unsharpFactor > 1u) {
+        // Alternate between the prefixes of existing scratch buffers.
+        // Reconstruction leaves the ordinary full-size unsharp cache intact.
+        writeScannerPostSet(coreFrame.scannerPostDescriptorSets[6], scannerBaseBufferInfo, unsharpBlurBufferInfo, scannerBaseBufferInfo, unsharpBlurBufferInfo);
+        writeScannerPostSet(coreFrame.scannerPostDescriptorSets[7], unsharpBlurBufferInfo, scannerPostCBufferInfo, unsharpBlurBufferInfo, scannerPostCBufferInfo);
+        writeScannerPostSet(coreFrame.scannerPostDescriptorSets[9], scannerPostCBufferInfo, unsharpBlurBufferInfo, scannerPostCBufferInfo, unsharpBlurBufferInfo);
+      } else {
+        writeScannerPostSet(coreFrame.scannerPostDescriptorSets[6], scannerBaseBufferInfo, scannerPostCBufferInfo, scannerBaseBufferInfo, scannerPostCBufferInfo);
+        writeScannerPostSet(coreFrame.scannerPostDescriptorSets[7], scannerPostCBufferInfo, unsharpBlurBufferInfo, scannerPostCBufferInfo, unsharpBlurBufferInfo);
+      }
     }
     writeScannerPostSet(
       coreFrame.scannerPostDescriptorSets[8],
@@ -7018,14 +7045,21 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     vkCmdDispatch(commandBuffer, activeGroupsX(), activeGroupsY(), 1);
   }
 
-  auto dispatchScannerPost = [&](VkDescriptorSet descriptorSet, uint32_t operation) {
+  auto dispatchScannerPost = [&](VkDescriptorSet descriptorSet, uint32_t operation, uint32_t factor = 1u) {
     pushConstants._pad0 = operation;
-    pushConstants._pad1 = 0u;
+    pushConstants._pad1 = factor;
     pushConstants._pad2 = 0u;
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, scannerPostPipeline);
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, corePipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
     vkCmdPushConstants(commandBuffer, corePipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pushConstants), &pushConstants);
-    vkCmdDispatch(commandBuffer, activeGroupsX(), activeGroupsY(), 1);
+    if (operation >= kScannerPostOpUnsharpReduceX && operation <= kScannerPostOpUnsharpReducedY) {
+      const uint32_t coarseWidth = (pushConstants.tileOriginX % factor + pushConstants.width + factor - 1u) / factor;
+      const uint32_t coarseHeight = (pushConstants.tileOriginY % factor + pushConstants.height + factor - 1u) / factor;
+      const uint32_t dispatchHeight = operation == kScannerPostOpUnsharpReduceX ? pushConstants.height : coarseHeight;
+      vkCmdDispatch(commandBuffer, (coarseWidth + 31u) / 32u, (dispatchHeight + 7u) / 8u, 1);
+    } else {
+      vkCmdDispatch(commandBuffer, activeGroupsX(), activeGroupsY(), 1);
+    }
     insertComputeBarrier();
   };
 
@@ -7044,8 +7078,16 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       dispatchScannerPost(coreFrame.scannerPostDescriptorSets[5], kScannerPostOpScannerBlurY);
     }
     if (scannerUnsharpPath && !reuseScannerUnsharp) {
-      dispatchScannerPost(coreFrame.scannerPostDescriptorSets[6], kScannerPostOpUnsharpBlurX);
-      dispatchScannerPost(coreFrame.scannerPostDescriptorSets[7], kScannerPostOpUnsharpBlurY);
+      if (unsharpFactor > 1u) {
+        dispatchScannerPost(coreFrame.scannerPostDescriptorSets[6], kScannerPostOpUnsharpReduceX, unsharpFactor);
+        dispatchScannerPost(coreFrame.scannerPostDescriptorSets[7], kScannerPostOpUnsharpReduceY, unsharpFactor);
+        dispatchScannerPost(coreFrame.scannerPostDescriptorSets[9], kScannerPostOpUnsharpReducedX, unsharpFactor);
+        dispatchScannerPost(coreFrame.scannerPostDescriptorSets[7], kScannerPostOpUnsharpReducedY, unsharpFactor);
+        dispatchScannerPost(coreFrame.scannerPostDescriptorSets[9], kScannerPostOpUnsharpReconstruct, unsharpFactor);
+      } else {
+        dispatchScannerPost(coreFrame.scannerPostDescriptorSets[6], kScannerPostOpUnsharpBlurX);
+        dispatchScannerPost(coreFrame.scannerPostDescriptorSets[7], kScannerPostOpUnsharpBlurY);
+      }
     }
     dispatchScannerPost(coreFrame.scannerPostDescriptorSets[8], kScannerPostOpFinalize);
     consumeSpatialRadius(scannerPostRadius);
@@ -7272,6 +7314,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     }
     if (scannerUnsharpPath) {
       coreFrame.scannerUnsharpSigma = scannerUnsharpSigma;
+      coreFrame.scannerUnsharpFactor = unsharpFactor;
     }
   }
 
@@ -7487,8 +7530,13 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       addComputePass("spektrafilm_scanner_blur_y");
     }
     if (scannerUnsharpPath && !reuseScannerUnsharp) {
+      if (unsharpFactor > 1u) {
+        addComputePass("spektrafilm_scanner_unsharp_reduce_x");
+        addComputePass("spektrafilm_scanner_unsharp_reduce_y");
+      }
       addComputePass("spektrafilm_scanner_unsharp_blur_x");
       addComputePass("spektrafilm_scanner_unsharp_blur_y");
+      if (unsharpFactor > 1u) addComputePass("spektrafilm_scanner_unsharp_reconstruct");
     }
     addComputePass("spektrafilm_scanner_finalize");
   }
@@ -8233,6 +8281,7 @@ bool VulkanRenderer::Impl::renderTiledBootstrap(
         aggregate.scannerTextureIntermediates || tileDiagnostics.scannerTextureIntermediates;
       aggregate.halationGroupedTail = aggregate.halationGroupedTail || tileDiagnostics.halationGroupedTail;
       aggregate.scannerMps = aggregate.scannerMps || tileDiagnostics.scannerMps;
+      aggregate.scannerUnsharpReduction = std::max(aggregate.scannerUnsharpReduction, tileDiagnostics.scannerUnsharpReduction);
       aggregate.grainBlurRecurrence = tileDiagnostics.grainBlurRecurrence;
       aggregate.diffusionGroupSize = tileDiagnostics.diffusionGroupSize;
       aggregate.threadgroupMode = tileDiagnostics.threadgroupMode;
