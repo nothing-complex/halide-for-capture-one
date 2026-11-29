@@ -22,9 +22,10 @@ if (args is ["--hold-generation-store", var testStoreRoot, var testStoreCatalog,
     return LookGenerationContracts.HoldStore(testStoreRoot, testStoreCatalog, Guid.Parse(testStoreVariant), testStoreMirror, testStoreMarker, Sample(2.2));
 if (args is ["--measure-diagnostic-log", var diagnosticsDirectory, var seconds])
     return await PanelLogContracts.SoakAsync(diagnosticsDirectory, int.Parse(seconds, System.Globalization.CultureInfo.InvariantCulture));
-if (args is ["--verify-compiled-controls", var parameterManifest])
+if (args.Length is 2 or 3 && args[0] == "--verify-compiled-controls")
 {
-    OpticalControlContracts.VerifyCompiled(parameterManifest);
+    OpticalControlContracts.VerifyCompiled(args[1]);
+    if (args.Length == 3) PanelCapabilityManifest.Write(args[1], args[2]);
     return 0;
 }
 if (args is ["--host-signatures"])

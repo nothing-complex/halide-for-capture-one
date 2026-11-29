@@ -1,6 +1,6 @@
 # Spektrafilm for Capture One development handover
 
-Updated 2026-11-29. PR 1 was merged into `main` and the Windows `v0.2.0` package was published on November 21. The regular local installation still identifies the earlier `ffc4819` audit runtime. The 70-item integration audit tracks 44 bounded primary fixes implemented and 26 partial items, including feasibility investigations and enhancements.
+Updated 2026-11-29. PR 1 was merged into `main` and the Windows `v0.2.0` package was published on November 21. The regular local installation still identifies the earlier `ffc4819` audit runtime. The 70-item integration audit tracks 45 bounded primary fixes implemented and 25 partial items, including feasibility investigations and enhancements.
 
 ## Resume here
 
@@ -899,6 +899,11 @@ Shelve a further close attempt for exact catalog copies for now. Native `CloseDo
 - [ ] Verify a physical camera tether, same-process opt-in for more than one document, and a licensed 16.7 host. Capture One distributes older versions through the account download page. [Capture One historical downloads](https://support.captureone.com/hc/en-us/articles/14996282988957-Download-an-Older-Version-of-Capture-One)
 
 Evidence is under `.test-results/host-concurrent-exact-preference-restore-20261120`, `.test-results/host-concurrent-close-reopen-final-20261120`, `.test-results/host-session-active-capture-folder-20261120`, `.test-results/concurrent-preferences-cleanup-20261120` and `.test-results/concurrent-window-default-recovery-20261120`.
+
+## Compiled renderer and panel capability manifest
+
+- [x] Generate `panel-capabilities.json` beside the compiled worker descriptor using `Build-Windows.ps1 -VerifyCompiledControls -SkipSmoke`. The combined manifest describes the compiled stock prerequisites, 134 authored settings and 204 native controls, including bounds, defaults, units and stage dependencies. The build verifies all 112 numeric controls and all 20 public stocks. An independent check matches the embedded document to a fresh `--describe` from the compiled worker, confirms the parameter-header hash and APD gate, and verifies the four native ICC-backed choices. The only described options without direct controls are the two enable flags driven by UV and IR cutoffs. See `.test-results/panel-capabilities-20261129`. The configured Windows CI artifact includes both files on its next run.
+- [x] RC-07 is implemented for the supported host and current look format. Preserve Hanatos 2025 as the default. Keep the calibration prerequisites and the native input checks below when extending capabilities. Additional Capture One versions still require the independent HS-12 qualification.
 
 ## Live input ICC change handling
 

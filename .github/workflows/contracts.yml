@@ -88,10 +88,12 @@ jobs:
         shell: pwsh
         run: |
           ./Build-Windows.ps1 -PythonPath (Get-Command python).Source -BuildDirectory .test-results/ci-renderer -SkipSmoke -VerifyCompiledControls
-      - name: Attach the compiled renderer description
+      - name: Attach the compiled renderer and panel descriptions
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: compiled-renderer-parameters
-          path: .test-results/ci-renderer/still-renderer/Release/parameter-capabilities.json
+          path: |
+            .test-results/ci-renderer/still-renderer/Release/parameter-capabilities.json
+            .test-results/ci-renderer/still-renderer/Release/panel-capabilities.json
           include-hidden-files: true
           if-no-files-found: error

@@ -84,7 +84,7 @@ if ($parameterManifest.schemaVersion -ne 1 -or $parameterManifest.rendererProtoc
 [IO.File]::WriteAllText((Join-Path $output 'parameter-capabilities.json'), $description + "`n", [Text.UTF8Encoding]::new($false))
 if ($BuildPanel -or $VerifyCompiledControls) {
     Invoke-Checked 'dotnet' @('run', '--project', (Join-Path $PSScriptRoot 'tests\state\StateContracts.csproj'), '-c', 'Release',
-        '--', '--verify-compiled-controls', (Join-Path $output 'parameter-capabilities.json'))
+        '--', '--verify-compiled-controls', (Join-Path $output 'parameter-capabilities.json'), (Join-Path $output 'panel-capabilities.json'))
 }
 if (!$SkipSmoke) {
     Invoke-Checked $PythonPath @((Join-Path $PSScriptRoot 'ofx-still-renderer\smoke.py'), '--exe', $executable)

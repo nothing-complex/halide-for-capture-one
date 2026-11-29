@@ -2329,7 +2329,7 @@
       "id": "RC-07",
       "title": "Generate canonical parameter capabilities and expose Hanatos2026 safely",
       "priority": "P2",
-      "status": "partial",
+      "status": "implemented",
       "implemented": [
         "Expose Hanatos 2026 as an explicit Optics reconstruction choice while keeping Hanatos 2025 as the default and preserving its existing saved method ID.",
         "The 20 advertised negative stocks have explicit positive four-value Hanatos 2026 adaptation calibration. All 480 stock/mode/method and source-encoding combinations produced finite GPU frames with exact source alpha. Each Hanatos 2026 output was distinct from the same stock/mode with Hanatos 2025.",
@@ -2348,7 +2348,8 @@
         "Verify input spectral gamut compression on the physical Vulkan worker with 54 in-memory ProPhoto chart renders. Omitting the option or setting either boolean yields byte-identical Mallett preview and export across Print Simulation and both Scan Negative outputs. Both Hanatos methods change their pixels when the switch changes. The native UI and shared request builder follow that distinction and restore the archived choice when the user switches back.",
         "Grain Synthesis disables Samples at zero Observation width and Radius quantile at the fixed-radius cutoff. The native controls and shared Viewer and Export arguments use the same worker thresholds and restore staged settings when the stage becomes active. Pass 121 licensed control assertions and 1,151 state and recovery assertions.",
         "Disable and omit synthesis particle settings at zero Grain Synthesis Amount while preserving the amount and independent final density blur. Disable and omit the physical scanner radius toggle when the scanner radius is zero, keeping the selected value for reactivation. Numeric optical conditions recognize values that round to zero in the worker request. Shared Viewer and Export arguments preserve staged state and restore it immediately when either driver increases. Pass 136 licensed Capture One 16.4.6 control assertions, 1,235 state and recovery assertions, and 24 in-memory Vulkan frames. Removing staged inactive parameters is byte-exact in Print Simulation and inverted Scan across both float routes. Active final blur and nonzero scanner radius change the RGB output as expected. Alpha matches between each omission and active-control comparison. The donor verifies and no image files are written.",
-        "Check every input profile when the native chooser opens and validate an actual choice before saving it. Missing or unreadable profiles and invalid bundled profile fingerprints disable selection and expose the reason through the native menu. A loaded look retains its original encoding and the Viewer suspends its pixels while the file is unavailable. Restoring the exact ICC re-enables the menu item and automatically paints a new native RGB16 result. The focused licensed 16.4.6 test passes 25 assertions with a missing and a corrupted isolated ProPhoto ICC, an unchanged donor and no image writes."
+        "Check every input profile when the native chooser opens and validate an actual choice before saving it. Missing or unreadable profiles and invalid bundled profile fingerprints disable selection and expose the reason through the native menu. A loaded look retains its original encoding and the Viewer suspends its pixels while the file is unavailable. Restoring the exact ICC re-enables the menu item and automatically paints a new native RGB16 result. The focused licensed 16.4.6 test passes 25 assertions with a missing and a corrupted isolated ProPhoto ICC, an unchanged donor and no image writes.",
+        "Generate a versioned combined build manifest from the compiled worker, the same authored live control schemas and the verified native control inventory. Preserve the worker types, defaults, bounds and stock calibration, and describe the panel units, saved keys, control ranges, stage conditions, processing modes and Viewer and native Export routes. Distinguish indirect switches, which are the UV and IR cutoff enable flags. The real Windows build checks 112 numeric controls at both ends and default and confirms all 20 public film stocks have a valid calibration route. Independently verify the embedded descriptor against a fresh call to the built worker and check the 134 authored settings, 204 native control entries, APD gate and four native ICC-backed options. The CI build configuration publishes both descriptors. Release and installed runtime schemas are unchanged."
       ],
       "evidence_paths": [
         "stocks.json",
@@ -2392,12 +2393,13 @@
         ".test-results/optical-inactive-values-20261129/state.log",
         ".test-results/optical-inactive-values-20261129/gpu.json",
         ".test-results/host-input-profile-picker-focused-20261129/host-smoke.log",
-        ".test-results/host-color-matrix-profile-guard-20261120"
+        ".test-results/host-color-matrix-profile-guard-20261120",
+        "tests/state/PanelCapabilityManifest.cs",
+        ".test-results/panel-capabilities-20261129/compiled.log",
+        ".test-results/panel-capabilities-20261129/manifest-verification.json",
+        "build/still-renderer/Release/panel-capabilities.json"
       ],
-      "remaining_work": [
-        "Keep the tested backend prerequisites synchronized when adding controls or appearance versions, including the verified v1 interpretation. The shared optical rules now cover the zero-amount synthesis blend and the zero-radius scanner toggle. New host input encodings still require native colour reference evidence.",
-        "The licensed 16.4.6 four-RAW reference matrix verifies the four offered encodings independently. Repeat the native colour reference probes for any newly admitted host build. The menu checks profile availability and bundled ICC fingerprints when the user chooses an encoding."
-      ],
+      "remaining_work": [],
       "original_acceptance_tests": [
         "Mapping completeness and min/default/max round trip",
         "Saved 2025 looks remain2025",
@@ -4783,11 +4785,11 @@
   ],
   "counts": {
     "total": 70,
-    "implemented": 44,
-    "partial": 26,
+    "implemented": 45,
+    "partial": 25,
     "pending": 0
   },
-  "last_reconciled": "2026-11-28",
+  "last_reconciled": "2026-11-29",
   "handover": "HANDOVER.md",
   "runtime_revision": "ffc481988eb2e6e7ef7a1379486c4a8b2656ac81",
   "status_policy": "Update completed substeps/evidence at each meaningful milestone. Broad tasks stay partial until remaining acceptance work is satisfied. Documentation HEAD can be newer than installed runtime.",
