@@ -1178,14 +1178,14 @@ void CheckLookEditSession()
     File.WriteAllBytes(otherPath, corrupt);
     var blocked = session.Load(other, () => 0);
     Check("a blocked look exposes its previous verified version without enabling a preset",
-        blocked is { State: LookLoadState.Recovered, ReadOnly: true } && session.PreviousSavedLook is { }
+        blocked is { State: LookLoadState.Recovered, ReadOnly: true } && session.VerifiedRecoveryLook is { }
         && session.PlanPreset(other, disabled, preset, LookSections.All) is null);
     Throws<InvalidOperationException>("stale recovery cannot overwrite a different selected variant",
         () => session.Recover(first, null, initial));
     Check("stale recovery leaves the rejected file untouched", File.ReadAllBytes(otherPath).SequenceEqual(corrupt));
-    session.Recover(other, session.PreviousSavedLook, initial);
+    session.Recover(other, session.VerifiedRecoveryLook, initial);
     Check("recovery publishes the previous look and requires a new native binding",
-        session.Variant is null && session.PreviousSavedLook is null
+        session.Variant is null && session.VerifiedRecoveryLook is null
         && VariantLookStore.Equivalent(store.Read(other), enabled) && VariantLookStore.Equivalent(store.Read(first), initial));
 
     void Load(Guid selected) => session.AcceptLoaded(selected, session.Load(selected, () => 0).Look);
@@ -1320,13 +1320,13 @@ void TestPreviousGeneration(VariantLookStore looks, string lookRoot, string cata
     tampered[30] ^= 1;
     File.WriteAllBytes(previous, tampered);
     Check("previous with wrong digest is unusable", looks.ReadOutcome(variant) is { State: LookLoadState.Corrupt, Look: null });
-    Throws<InvalidDataException>("manual restore revalidates the exact previous choice", () => looks.RestorePrevious(variant, recovery.Look!));
+    Throws<InvalidDataException>("manual restore revalidates the exact previous choice", () => looks.RestoreVerifiedLook(variant, recovery.Look!));
     tampered[30] ^= 1;
     tampered[6] ^= 1;
     File.WriteAllBytes(previous, tampered);
     Check("previous with wrong variant is unusable", looks.ReadOutcome(variant) is { State: LookLoadState.Corrupt, Look: null });
     File.WriteAllBytes(previous, previousBytes);
-    looks.RestorePrevious(variant, recovery.Look!);
+    looks.RestoreVerifiedLook(variant, recovery.Look!);
     Check("explicit previous recovery restores exact look", File.ReadAllBytes(primary).SequenceEqual(priorBytes));
     Check("recovery does not replace backup with damaged bytes", File.ReadAllBytes(previous).SequenceEqual(previousBytes));
     var rejectedHash = Convert.ToHexString(SHA256.HashData(rejected));
@@ -1339,7 +1339,7 @@ void TestPreviousGeneration(VariantLookStore looks, string lookRoot, string cata
     var missing = looks.ReadOutcome(variant);
     Check("missing primary with known data is recoverable", missing is { State: LookLoadState.Recovered, ReadOnly: true, Look.Look.Exposure: 1.2 });
     File.WriteAllBytes(primary, JsonSerializer.SerializeToUtf8Bytes(Sample(3.3)));
-    Throws<InvalidDataException>("external change after recovery opened is preserved", () => looks.RestorePrevious(variant, missing.Look!));
+    Throws<InvalidDataException>("external change after recovery opened is preserved", () => looks.RestoreVerifiedLook(variant, missing.Look!));
     Check("reselect reads newer external version", looks.ReadOutcome(variant) is { State: LookLoadState.Valid, Look.Look.Exposure: 3.3 });
     var future = JsonNode.Parse(File.ReadAllText(primary))!;
     future["Version"] = 91;

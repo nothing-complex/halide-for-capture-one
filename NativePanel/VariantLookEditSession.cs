@@ -10,7 +10,8 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
     private long? retryAt;
 
     internal Guid? Variant => variant;
-    internal VariantLook? PreviousSavedLook { get; private set; }
+    internal VariantLook? VerifiedRecoveryLook { get; private set; }
+    internal bool RecoverLatestGeneration { get; private set; }
     internal bool AwaitingRead => retryAt is not null;
 
     internal bool IsDisabled(Guid selected) => variant == selected && current is { Enabled: false };
@@ -25,7 +26,10 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
         if (outcome.State == LookLoadState.TransientIo)
             retryAt = clock() + 1000;
         if (outcome.ReadOnly)
-            PreviousSavedLook = outcome.Look;
+        {
+            VerifiedRecoveryLook = outcome.Look;
+            RecoverLatestGeneration = outcome.LatestGeneration;
+        }
         return outcome;
     }
 
@@ -38,7 +42,8 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
     internal void ProtectUnreadable(Guid selected, Exception error)
     {
         RequireSelection(selected);
-        current = PreviousSavedLook = null;
+        current = VerifiedRecoveryLook = null;
+        RecoverLatestGeneration = false;
         store.ProtectUnreadable(selected, error);
     }
 
@@ -47,7 +52,8 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
         variant = null;
         current = null;
         gestureStart = null;
-        PreviousSavedLook = null;
+        VerifiedRecoveryLook = null;
+        RecoverLatestGeneration = false;
         retryAt = null;
     }
 
@@ -84,11 +90,11 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
         return preset.SelectSections(observed, sections);
     }
 
-    internal void Recover(Guid selected, VariantLook? previous, VariantLook? defaults)
+    internal void Recover(Guid selected, VariantLook? verified, VariantLook? defaults)
     {
         RequireSelection(selected);
-        if (previous is not null)
-            store.RestorePrevious(selected, previous);
+        if (verified is not null)
+            store.RestoreVerifiedLook(selected, verified);
         else
             store.ResetBlocked(selected, defaults ?? throw new InvalidOperationException("Film stocks are not ready."));
         Clear();

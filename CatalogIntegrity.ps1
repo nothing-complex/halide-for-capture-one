@@ -34,7 +34,8 @@ function Get-LooseCatalogLookFiles([string] $dataRoot, [string] $key) {
     }
 }
 
-function Read-LookGenerationCapsule([byte[]] $record, [int] $offset, [string] $magic, [string] $key, [Guid] $variant) {
+function Read-LookGenerationCapsule([byte[]] $record, [int] $offset, [string] $magic, [string] $key, [Guid] $variant,
+    [switch] $AllowDamagedPredecessor) {
     # Same bounded wire format as VariantLookGenerationJournal. This reader also runs on Windows PowerShell 5.1.
     if ($record.Length - $offset -le 96 -or [Text.Encoding]::ASCII.GetString($record, $offset, 4) -cne $magic) {
         throw 'A saved look generation is truncated or has an unknown format.'
@@ -52,15 +53,18 @@ function Read-LookGenerationCapsule([byte[]] $record, [int] $offset, [string] $m
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
         $digest = $sha.ComputeHash($record, $offset, 64 + $length)
+        if ([BitConverter]::ToString($digest) -cne [BitConverter]::ToString($record, $offset + 64 + $length, 32)) {
+            if ($magic -ceq 'SLGP' -and $AllowDamagedPredecessor) {
+                return [pscustomobject]@{ Generation=$generation; Verified=$false; Next=$offset + $length + 96 }
+            }
+            throw 'A saved look generation failed its checksum.'
+        }
         $payloadDigest = $sha.ComputeHash($record, $offset + 64, $length)
     }
     finally { $sha.Dispose() }
-    if ([BitConverter]::ToString($digest) -cne [BitConverter]::ToString($record, $offset + 64 + $length, 32)) {
-        throw 'A saved look generation failed its checksum.'
-    }
     $payload = New-Object byte[] $length
     [Array]::Copy($record, $offset + 64, $payload, 0, $length)
-    return [pscustomobject]@{ Generation=$generation; Payload=$payload; PayloadDigest=$payloadDigest; Next=$offset + $length + 96 }
+    return [pscustomobject]@{ Generation=$generation; Verified=$true; Payload=$payload; PayloadDigest=$payloadDigest; Next=$offset + $length + 96 }
 }
 
 function Get-CatalogLookFiles([string] $dataRoot, [string] $key) {
@@ -96,7 +100,10 @@ function Get-CatalogLookFiles([string] $dataRoot, [string] $key) {
                 $record = $reader.ReadBytes([int]$journalStream.Length)
             } finally { $journalStream.Dispose() }
             $previous = if ([Text.Encoding]::ASCII.GetString($record, 0, 4) -ceq 'SLGP') {
-                Read-LookGenerationCapsule $record 0 'SLGP' $key $variant
+                Read-LookGenerationCapsule $record 0 'SLGP' $key $variant -AllowDamagedPredecessor
+            }
+            if ($previous -and $previous.Generation -eq [long]::MaxValue) {
+                throw 'A saved generation pair is out of order or contains unexpected records.'
             }
             $offset = if ($previous) { $previous.Next } else { 0 }
             $expected = if ($previous) { $previous.Generation + 1 } else { 1 }
@@ -110,14 +117,17 @@ function Get-CatalogLookFiles([string] $dataRoot, [string] $key) {
             if ($files.ContainsKey($primary)) {
                 $looseHash = (Get-FileHash -LiteralPath $files[$primary].Path -Algorithm SHA256).Hash
                 if ($looseHash -ne [BitConverter]::ToString($current.PayloadDigest).Replace('-', '') -and
-                    (!$previous -or $looseHash -ne [BitConverter]::ToString($previous.PayloadDigest).Replace('-', ''))) {
+                    (!$previous -or !$previous.Verified -or $looseHash -ne [BitConverter]::ToString($previous.PayloadDigest).Replace('-', ''))) {
                     throw "The saved look for variant $leaf conflicts with its verified journal. Both versions were preserved."
                 }
             }
             $files[$primary] = [pscustomobject]@{ Relative=$primary; GenerationBytes=$current.Payload }
-            if ($previous) {
+            if ($previous -and $previous.Verified) {
                 $priorBytes = [byte[]]([Text.Encoding]::ASCII.GetBytes('SFL1') + $variant.ToByteArray() + $previous.PayloadDigest + $previous.Payload)
                 $files[$priorPath] = [pscustomobject]@{ Relative=$priorPath; GenerationBytes=$priorBytes }
+            } elseif ($previous) {
+                [void]$files.Remove($priorPath)
+                Write-Warning "Saved the verified latest look for variant $leaf. Its damaged predecessor was excluded from this backup."
             } elseif ($files.ContainsKey($priorPath)) {
                 throw "The previous look for variant $leaf conflicts with its verified journal. Both versions were preserved."
             }

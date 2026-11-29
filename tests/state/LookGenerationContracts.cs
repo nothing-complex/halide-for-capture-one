@@ -26,7 +26,45 @@ internal static class LookGenerationContracts
         CheckStoreBoundary(scratch, "previous", check, startChild, sample);
         CheckStoreBoundary(scratch, "primary", check, startChild, sample);
         CheckReadDuringPublication(scratch, check, sample);
+        CheckDamagedPredecessor(scratch, check, sample);
         if (OperatingSystem.IsWindows()) CheckFirstSave(scratch, check, startChild, sample);
+    }
+
+    private static void CheckDamagedPredecessor(string scratch, Action<string, bool> check, Func<double, VariantLook> sample)
+    {
+        var folder = Path.Combine(scratch, "damaged-predecessor");
+        var root = Path.Combine(folder, "Variant looks");
+        var catalog = Path.Combine(folder, "Fixture.cocatalogdb");
+        var variant = Guid.NewGuid();
+        var store = new VariantLookStore(root, catalog, useGenerationWriter: true);
+        store.Queue(variant, sample(.3)); store.FlushVariant(variant);
+        store.Queue(variant, sample(2.5)); store.FlushVariant(variant);
+        var journal = new VariantLookGenerationJournal(Path.Combine(folder, "Look generations", store.CatalogIdentity), store.CatalogIdentity);
+        var path = journal.PathFor(variant);
+        var primary = Path.Combine(root, store.CatalogIdentity, variant.ToString("N") + ".json");
+        var latest = File.ReadAllBytes(primary);
+        var damaged = File.ReadAllBytes(path);
+        damaged[64] ^= 1;
+        var damagedBoth = (byte[])damaged.Clone();
+        damagedBoth[^1] ^= 1;
+        File.WriteAllBytes(path, damagedBoth);
+        RequireFailure<InvalidDataException>(() => journal.ReadCurrentWithDamagedPredecessor(variant),
+            "a damaged predecessor never bypasses the current capsule checksum", check);
+        File.WriteAllBytes(path, damaged);
+        File.Delete(primary); // Emulate a journal-only acknowledged edit.
+        var recovered = store.ReadOutcome(variant);
+        check("a damaged predecessor leaves the latest acknowledged journal look available read-only",
+            recovered is { State: LookLoadState.Recovered, ReadOnly: true, LatestGeneration: true, Look.Look.Exposure: 2.5 }
+            && !File.Exists(primary) && File.ReadAllBytes(path).SequenceEqual(damaged));
+        store.RestoreVerifiedLook(variant, recovered.Look!);
+        var preserved = Path.Combine(folder, "Look recovery", store.CatalogIdentity, "Preserved originals");
+        check("explicit recovery restores exact last acknowledged bytes and archives the damaged pair",
+            store.ReadOutcome(variant) is { State: LookLoadState.Valid, Look.Look.Exposure: 2.5 }
+            && !File.Exists(path) && File.ReadAllBytes(primary).SequenceEqual(latest)
+            && Directory.EnumerateFiles(preserved).Any(file => File.ReadAllBytes(file).SequenceEqual(damaged)));
+        store.Queue(variant, sample(2.6)); store.FlushVariant(variant);
+        check("the next slider edit keeps the restored latest look as its verified predecessor",
+            journal.Read(variant)?.Previous is { } previous && previous.SequenceEqual(latest));
     }
 
     private static void CheckReadDuringPublication(string scratch, Action<string, bool> check, Func<double, VariantLook> sample)
@@ -197,11 +235,11 @@ internal static class LookGenerationContracts
         raw[^1] ^= 1;
         File.WriteAllBytes(journal.PathFor(variant), raw);
         var chosen = reopened.ReadOutcome(variant).Look!;
-        RequireFailure<InvalidDataException>(() => reopened.RestorePrevious(variant, chosen), "manual recovery refuses a journal changed since review", check);
+        RequireFailure<InvalidDataException>(() => reopened.RestoreVerifiedLook(variant, chosen), "manual recovery refuses a journal changed since review", check);
         var damaged = reopened.ReadOutcome(variant);
         check("damaged journal offers its independently verified predecessor", damaged is
             { State: LookLoadState.Recovered, ReadOnly: true, Look.Look.Exposure: 2.2 });
-        reopened.RestorePrevious(variant, damaged.Look!);
+        reopened.RestoreVerifiedLook(variant, damaged.Look!);
         check("explicit recovery publishes the chosen look and archives the damaged journal before retirement",
             reopened.Read(variant)?.Look.Exposure == 2.2 && journal.Read(variant) is null
             && Directory.EnumerateFiles(Path.Combine(folder, "Look recovery"), "*-journal-before-reset-*.json", SearchOption.AllDirectories)

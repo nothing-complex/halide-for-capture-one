@@ -23,6 +23,19 @@ internal sealed class VariantLookGenerationJournal(string directory, string cata
             ? DecodeCapsule(variant, bytes, "SLGP"u8).Payload : null;
     }
 
+    internal byte[]? ReadCurrentWithDamagedPredecessor(Guid variant)
+    {
+        var bytes = ReadFile(variant);
+        if (bytes is null || !bytes.AsSpan(0, 4).SequenceEqual("SLGP"u8)) return null;
+        var (previous, end) = ReadCapsuleHeader(variant, bytes, "SLGP"u8);
+        if (HasCapsuleChecksum(bytes, end)) return null;
+        var remainder = bytes.AsSpan(end + DigestBytes);
+        var current = DecodeCapsule(variant, remainder, "SLGC"u8);
+        if (current.TotalBytes != remainder.Length || previous == long.MaxValue || current.Generation != previous + 1)
+            throw new InvalidDataException("The saved generation pair is out of order or retains unexpected records.");
+        return current.Payload;
+    }
+
     private byte[]? ReadFile(Guid variant)
     {
         try
@@ -107,6 +120,14 @@ internal sealed class VariantLookGenerationJournal(string directory, string cata
 
     private Capsule DecodeCapsule(Guid variant, ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> version)
     {
+        var (generation, end) = ReadCapsuleHeader(variant, bytes, version);
+        if (!HasCapsuleChecksum(bytes, end))
+            throw new InvalidDataException("The saved generation record failed its checksum.");
+        return new(generation, bytes[HeaderBytes..end].ToArray(), end + DigestBytes);
+    }
+
+    private (long Generation, int PayloadEnd) ReadCapsuleHeader(Guid variant, ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> version)
+    {
         if (bytes.Length <= HeaderBytes + DigestBytes || !bytes[..4].SequenceEqual(version)
             || !bytes[4..36].SequenceEqual(catalog) || new Guid(bytes[36..52]) != variant)
             throw new InvalidDataException("The saved generation record has an unknown version or belongs to a different image or catalog.");
@@ -114,12 +135,14 @@ internal sealed class VariantLookGenerationJournal(string directory, string cata
         var length = BinaryPrimitives.ReadInt32LittleEndian(bytes[60..64]);
         if (generation < 0 || length is < 1 or > PanelFiles.MaxPresetBytes || bytes.Length < HeaderBytes + length + DigestBytes)
             throw new InvalidDataException("The saved generation record has invalid fields.");
-        var end = HeaderBytes + length;
+        return (generation, HeaderBytes + length);
+    }
+
+    private static bool HasCapsuleChecksum(ReadOnlySpan<byte> bytes, int end)
+    {
         Span<byte> digest = stackalloc byte[DigestBytes];
         SHA256.HashData(bytes[..end], digest);
-        if (!digest.SequenceEqual(bytes.Slice(end, DigestBytes)))
-            throw new InvalidDataException("The saved generation record failed its checksum.");
-        return new(generation, bytes.Slice(HeaderBytes, length).ToArray(), end + DigestBytes);
+        return digest.SequenceEqual(bytes.Slice(end, DigestBytes));
     }
 
     private sealed record Capsule(long Generation, byte[] Payload, int TotalBytes);

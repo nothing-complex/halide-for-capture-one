@@ -17,7 +17,7 @@
   {"Section": "Tool", "Label": "Print exposure", "Kind": "slider", "Capability": "vulkan", "Option": "print-exposure"},
   {"Section": "Tool", "Label": "Print stock", "Kind": "select", "Capability": "vulkan", "Option": "paper"},
   {"Section": "Tool", "Label": "Processing mode", "Kind": "select", "Capability": "vulkan", "Option": "mode"},
-  {"Section": "Tool", "Label": "Recover saved look / Restore previous saved look", "Kind": "button", "Capability": "look-state", "Option": null},
+  {"Section": "Tool", "Label": "Recover saved look / Restore latest saved look / Restore previous saved look", "Kind": "button", "Capability": "look-state", "Option": null},
   {"Section": "Tool", "Label": "Resume interrupted batch…", "Kind": "button", "Capability": "native-export", "Option": null},
   {"Section": "Tool", "Label": "Retry Viewer", "Kind": "button", "Capability": "viewer-overlay", "Option": null},
   {"Section": "Tool", "Label": "Retry interrupted export…", "Kind": "button", "Capability": "native-export", "Option": null},

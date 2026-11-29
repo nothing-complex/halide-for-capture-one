@@ -19,7 +19,8 @@ internal sealed class LookReadUnavailableException(Exception inner)
     : IOException("The saved look is temporarily inaccessible. Spektrafilm will retry loading it. " + inner.Message, inner);
 
 internal enum LookLoadState { Missing, Valid, Recovered, Unsupported, Corrupt, TransientIo }
-internal sealed record LookLoadOutcome(LookLoadState State, VariantLook? Look, string? Detail = null, bool ReadOnly = false);
+internal sealed record LookLoadOutcome(LookLoadState State, VariantLook? Look, string? Detail = null, bool ReadOnly = false,
+    bool LatestGeneration = false);
 internal sealed class LookUnsupportedException(string message) : IOException(message);
 
 internal sealed partial class VariantLookStore
@@ -102,10 +103,12 @@ internal sealed partial class VariantLookStore
             }
             catch (InvalidDataException) when (blocked.TryGetValue(variant, out var issue))
             {
-                var previous = ReadPrevious(variant, issue);
-                return previous is null ? new(issue.State, null, issue.Message, ReadOnly: true)
-                    : new(LookLoadState.Recovered, previous,
-                        "Loaded the previous verified Spektrafilm look. Choose Recover saved look to restore it. " + issue.Message, ReadOnly: true);
+                var verified = ReadVerifiedRecoveryLook(variant, issue, out var latest);
+                if (verified is null) return new(issue.State, null, issue.Message, ReadOnly: true);
+                var detail = latest ? "Loaded the latest verified Spektrafilm look. Its earlier journal entry is damaged. "
+                    : "Loaded the previous verified Spektrafilm look. ";
+                return new(LookLoadState.Recovered, verified, detail + "Choose Restore to save it again. " + issue.Message,
+                    ReadOnly: true, LatestGeneration: latest);
             }
         }
     }
@@ -384,13 +387,13 @@ internal sealed partial class VariantLookStore
         }
     }
 
-    internal void RestorePrevious(Guid variant, VariantLook expected)
+    internal void RestoreVerifiedLook(Guid variant, VariantLook expected)
     {
         lock (session)
         {
-            if (!blocked.TryGetValue(variant, out var issue) || ReadPrevious(variant, issue) is not { } latest
+            if (!blocked.TryGetValue(variant, out var issue) || ReadVerifiedRecoveryLook(variant, issue, out _) is not { } latest
                 || !Equivalent(latest, expected))
-                throw new InvalidDataException("The previous saved look changed or is no longer available.");
+                throw new InvalidDataException("The verified saved look changed or is no longer available.");
             ResetBlocked(variant, latest);
         }
     }
@@ -445,7 +448,7 @@ internal sealed partial class VariantLookStore
         {
             detail += $" An additional recovery copy could not be written: {backupError.Message}";
         }
-        var message = $"{error.Message} {detail} Editing is paused for this image. Use Recover saved look only if you want to reset it.";
+        var message = $"{error.Message} {detail} Editing is paused for this image until you restore or reset its saved look.";
         var state = error is LookUnsupportedException ? LookLoadState.Unsupported : LookLoadState.Corrupt;
         blocked[variant] = new(state, message, canRecoverPrevious, archived?.Hash, archivedPrimary, archivedJournal?.Hash, journalChecked);
         return new InvalidDataException(message, error);
@@ -497,9 +500,21 @@ internal sealed partial class VariantLookStore
         WritePreviousGeneration(variant, bytes, expectedHash);
     }
 
-    private VariantLook? ReadPrevious(Guid variant, BlockedLook issue)
+    private VariantLook? ReadVerifiedRecoveryLook(Guid variant, BlockedLook issue, out bool latest)
     {
+        latest = false;
         if (!issue.CanRecoverPrevious) return null;
+        try
+        {
+            if (generationJournal.ReadCurrentWithDamagedPredecessor(variant) is { } current)
+            {
+                var verified = PanelFiles.DecodePreset<VariantLook>(current, CheckVersion);
+                LookStateValidation.Validate(verified);
+                latest = true;
+                return verified;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { }
         try
         {
             if (generationJournal.ReadPrevious(variant) is { } generation)

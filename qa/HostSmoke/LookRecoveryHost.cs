@@ -25,6 +25,7 @@ public static partial class StartupHook
             TestProductionUndo(panel, spatial, window, store, variant, exposure);
             TestPresetHistory(panel, window, store, variant, exposure, toggle);
             await TestLockedLook(panel, store, variant, exposure, toggle);
+            TestDamagedJournalPredecessor(panel, store, variant, exposure, toggle);
             TestBlockedLookInputs(panel, store, variant, exposure, toggle);
             toggle.IsChecked = false;
             File.WriteAllText(checkpoint, JsonSerializer.Serialize(new { variant, hash = Hash() }));
@@ -42,6 +43,39 @@ public static partial class StartupHook
                 "the restarted edit session adopts the writable disabled look");
         }
         File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native look session assertions");
+    }
+
+    private static void TestDamagedJournalPredecessor(object panel, object store, Guid variant, object exposure, CheckBox toggle)
+    {
+        var value = exposure.GetType().GetProperty("Value", Flags)!;
+        var latestValue = (double)value.GetValue(exposure)!;
+        value.SetValue(exposure, latestValue - .4);
+        value.SetValue(exposure, latestValue);
+        var primary = (string)Call(store, "GetPath", variant)!;
+        var journal = (string)Call(Field(store, "generationJournal")!, "PathFor", variant)!;
+        Check(Path.GetFullPath(journal).StartsWith(Path.GetFullPath(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
+            "damaged predecessor fixture only writes the verified disposable journal");
+        var latest = File.ReadAllBytes(primary);
+        var damaged = File.ReadAllBytes(journal);
+        var backup = Path.Combine(folder, "journal-before-predecessor-damage.bin");
+        File.WriteAllBytes(backup, damaged);
+        Check(File.ReadAllBytes(backup).SequenceEqual(damaged), "the intact fixture pair is preserved before damage");
+        damaged[64] ^= 1;
+        File.WriteAllBytes(journal, damaged);
+        Call(panel, "InvalidateLookSelection");
+        Call(panel, "SyncSelection");
+        var recovery = (Button)Field(panel, "recoverSavedLook")!;
+        var verified = Prop(Field(panel, "lookEdits")!, "VerifiedRecoveryLook");
+        Check(verified is not null && (double)value.GetValue(exposure)! == latestValue
+            && !toggle.IsEnabled && (string)recovery.Content == "Restore latest saved look…",
+            "damaged older entry shows the exact current controls read-only and offers to restore the latest edit");
+        Check(File.ReadAllBytes(journal).SequenceEqual(damaged) && File.ReadAllBytes(primary).SequenceEqual(latest),
+            "previewing the verified latest look leaves the damaged journal and current mirror untouched");
+        Call(panel, "RecoverSelectedLook", variant, verified);
+        Check(toggle.IsEnabled && File.ReadAllBytes(primary).SequenceEqual(latest) && !File.Exists(journal)
+            && Directory.EnumerateFiles(Path.Combine(folder, "Look recovery"), "*.json", SearchOption.AllDirectories)
+                .Any(file => File.ReadAllBytes(file).SequenceEqual(damaged)),
+            "restoring the latest look re-enables editing and preserves the exact damaged journal in the recovery archive");
     }
 
     private static void TestBlockedLookInputs(object panel, object store, Guid variant, object exposure, CheckBox toggle)
@@ -92,7 +126,7 @@ public static partial class StartupHook
                 $"licensed panel visibly protects {name} and offers explicit recovery");
             var outcome = Call(store, "ReadOutcome", variant)!;
             Check(Prop(outcome, "State")?.ToString() == expectedState, $"the protected {name} has the intended typed outcome");
-            var previous = Prop(Field(panel, "lookEdits")!, "PreviousSavedLook");
+            var previous = Prop(Field(panel, "lookEdits")!, "VerifiedRecoveryLook");
             if (expectedState == "Recovered")
                 Check(previous is not null && (double)value.GetValue(exposure)! == originalExposure
                     && (string)recovery.Content == "Restore previous saved look…",
@@ -126,7 +160,7 @@ public static partial class StartupHook
         try
         {
             Check(Call(store, "IsBlocked", variant) is true
-                && Prop(Field(panel, "lookEdits")!, "PreviousSavedLook") is null,
+                && Prop(Field(panel, "lookEdits")!, "VerifiedRecoveryLook") is null,
                 "unsupported look requires explicit reset with no compatible previous look");
             Call(panel, "RecoverSelectedLook", variant, null);
             var defaults = Field(panel, "defaultLook")!;

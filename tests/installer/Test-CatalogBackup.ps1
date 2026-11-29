@@ -1047,6 +1047,30 @@ try { $null = @(Get-CatalogLookFiles $recoveredData (Get-CatalogKey $reservedDes
 Assert ($failure -match 'belongs to another catalog or variant') 'Backup rejects a pair copied under a different catalog identity'
 
 $record = [IO.File]::ReadAllBytes($journalFile)
+$damagedPrevious = [byte[]]$record.Clone()
+$damagedPrevious[64] = $damagedPrevious[64] -bxor 1
+[IO.File]::WriteAllBytes($journalFile, $damagedPrevious)
+[IO.File]::Copy($latestLook, $mirror)
+$damagedHash = (Get-FileHash -LiteralPath $journalFile).Hash
+$latestBackup = Save-CatalogBackup $journalDonor -Clock $clock
+$latestManifest = Read-LookRecoveryManifest ($latestBackup + '.manifest.json')
+Assert ($latestBackup -ne $journalBackup -and $latestManifest.files.Count -eq 1 -and
+    $latestManifest.files[0].sha256 -eq $currentHash -and
+    (Get-FileHash -LiteralPath $journalFile).Hash -eq $damagedHash) 'A damaged predecessor still allows a backup of the latest verified edit without touching its source pair'
+[IO.File]::Delete($mirror)
+Assert ((Save-CatalogBackup $journalDonor -Clock $clock) -eq $latestBackup) 'A journal-only latest edit makes the same verified backup when the predecessor is damaged'
+$latestDestination = Join-Path $root 'latest-only.cocatalogdb'
+$null = & $restore -BackupDatabase $latestBackup -DestinationDatabase $latestDestination -UserDataRoot $recoveredData -Apply
+$latestRestored = Join-Path (Join-Path (Join-Path $recoveredData 'Variant looks') (Get-CatalogKey $latestDestination)) ($journalVariant + '.json')
+Assert ((Get-FileHash -LiteralPath $latestRestored).Hash -eq $currentHash -and
+    (Get-FileHash -LiteralPath $latestDestination).Hash -eq $originalHash -and
+    !(Test-Path -LiteralPath ([IO.Path]::ChangeExtension($latestRestored, '.previous.look')))) 'The backup restores the exact latest look and original catalog bytes without an unverified predecessor'
+[IO.File]::Copy((Join-Path $root 'conflicting-mirror.json'), $mirror)
+$failure = $null
+try { $null = Save-CatalogBackup $journalDonor -Clock $clock } catch { $failure = $_.Exception.Message }
+Assert ($failure -match 'conflicts with its verified journal' -and
+    (Get-FileHash -LiteralPath $mirror).Hash -eq $conflictHash) 'The damaged predecessor cannot authorize replacing a conflicting outside mirror'
+[IO.File]::Delete($mirror)
 $record[$record.Length - 1] = $record[$record.Length - 1] -bxor 1
 [IO.File]::WriteAllBytes($journalFile, $record)
 $failure = $null

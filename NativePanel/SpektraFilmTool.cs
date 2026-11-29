@@ -738,7 +738,8 @@ internal static class SpektraFilmTool
             if (disposed)
                 return;
             var enabled = DisplayedVariant is not null && IsSpektraFilmEnabled;
-            recoverSavedLook.Content = lookEdits.PreviousSavedLook is null ? "Recover saved look…" : "Restore previous saved look…";
+            recoverSavedLook.Content = lookEdits.VerifiedRecoveryLook is null ? "Recover saved look…"
+                : lookEdits.RecoverLatestGeneration ? "Restore latest saved look…" : "Restore previous saved look…";
             recoverSavedLook.Visibility = DisplayedVariant is { } selected && looks.IsBlocked(selected)
                 ? Visibility.Visible : Visibility.Collapsed;
             enableSpektraFilm.IsEnabled = DisplayedVariant is { } variant && StocksReady
@@ -1640,10 +1641,10 @@ internal static class SpektraFilmTool
                 status.Text = "This image has no blocked saved look to reset.";
                 return Task.CompletedTask;
             }
-            var previous = lookEdits.PreviousSavedLook;
-            var prompt = previous is null
+            var verified = lookEdits.VerifiedRecoveryLook;
+            var prompt = verified is null
                 ? "Reset this image’s Spektrafilm look to defaults? The original file and any recovery edit will be archived before replacement."
-                : "Restore this image’s previous verified Spektrafilm look? The current file and any recovery edit will be archived before replacement.";
+                : "Restore this image’s verified Spektrafilm look? The current file, journal, and any recovery edit will be archived before replacement.";
             if (System.Windows.MessageBox.Show(prompt, StartupHook.ProductName, MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes)
                 return Task.CompletedTask;
@@ -1651,7 +1652,7 @@ internal static class SpektraFilmTool
                 return Task.CompletedTask;
             try
             {
-                RecoverSelectedLook(variant, previous);
+                RecoverSelectedLook(variant, verified);
             }
             catch (Exception error)
             {
@@ -1666,17 +1667,17 @@ internal static class SpektraFilmTool
             return Task.CompletedTask;
         }
 
-        private void RecoverSelectedLook(Guid variant, VariantLook? previous)
+        private void RecoverSelectedLook(Guid variant, VariantLook? verified)
         {
             if (DisplayedVariant != variant)
                 throw new InvalidOperationException("Select the image before recovering its saved look.");
             RememberDisplayedVariantIdentity(variant);
-            lookEdits.Recover(variant, previous, defaultLook);
+            lookEdits.Recover(variant, verified, defaultLook);
             UseSelectedLook(variant);
             saveError.Visibility = Visibility.Collapsed;
-            status.Text = previous is null
+            status.Text = verified is null
                 ? "Saved look reset. The original files are preserved in the Look recovery folder."
-                : "Previous saved look restored. The original files are preserved in the Look recovery folder.";
+                : "Verified look restored. The original files are preserved in the Look recovery folder.";
         }
 
         private void ValidateLoadedSettings(LookSettings look, SpatialPreview.Settings? optics)
