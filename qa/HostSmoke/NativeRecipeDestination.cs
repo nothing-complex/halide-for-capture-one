@@ -14,12 +14,12 @@ using System.Windows.Media.Imaging;
 
 public static partial class StartupHook
 {
-    private static async Task TestNativeRecipeDestination(object bridge, object panel, object spatial, object window)
+    private static async Task TestNativeRecipeDestination(object bridge, object panel, object spatial, object window, bool crossRecipeTokens)
     {
         var recipe = ReadSelectedRecipeForTest(bridge, out var notifications);
         var saved = new[] { "FileType", "TiffBits", "DestinationRootFolder", "DestinationCustomRootFolder",
             "DestinationSubFolder", "DestinationFilename", "FileOverwriteAction", "CropExportMethod", "WatermarkType",
-            "SharpeningOutputControl", "IncludeAnnotations", "IncludeOverlay", "IncludeGuides" }
+            "SharpeningOutputControl", "IncludeAnnotations", "IncludeOverlay", "IncludeGuides", "ScaleType", "ScaleUnit", "ScaleLongEdge" }
             .Select(name => recipe.GetType().GetProperty(name, Flags)!)
             .ToDictionary(property => property.Name, property => (Property: property, Value: property.GetValue(recipe)));
         var output = Directory.CreateDirectory(Path.Combine(folder, "native-confirmed-output")).FullName;
@@ -51,6 +51,12 @@ public static partial class StartupHook
             Set("IncludeAnnotations", false);
             Set("IncludeOverlay", false);
             Set("IncludeGuides", false);
+            if (crossRecipeTokens)
+            {
+                await VerifyCrossRecipeTokens();
+                File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native cross-recipe token assertions");
+                return;
+            }
             var occupied = Path.Combine(proof, "Native proof.tif");
             var next = Path.Combine(proof, "Native proof 1.tif");
             File.WriteAllBytes(occupied, fixture);
@@ -282,6 +288,134 @@ public static partial class StartupHook
             confirm.Execute(null);
             return true;
         });
+
+        async Task VerifyCrossRecipeTokens()
+        {
+            var module = panel.GetType().Assembly;
+            var selection = module.GetType("HostProfile")!.GetMethod("ReadSelection", Flags)!.Invoke(null, new[] { window })!;
+            var document = Prop(selection, "Document")!;
+            var hostSource = module.GetType("HostImageSource")!;
+            object TokenEditor(string accessor)
+            {
+                var get = (MethodInfo)hostSource.GetField(accessor, Flags)!.GetValue(null)!;
+                var naming = get.Invoke(Prop(selection, "Manager"), new[] { document })!;
+                return Prop(naming, "SubNamingManager")!;
+            }
+            var jobName = TokenEditor("GetExportNamingManager");
+            var subfolder = TokenEditor("GetRecipeSubfolderNamingManager");
+            var jobValue = jobName.GetType().GetProperty("TokenNameRepresentation", Flags)!;
+            var folderValue = subfolder.GetType().GetProperty("TokenNameRepresentation", Flags)!;
+            var jobBefore = jobValue.GetValue(jobName);
+            var folderBefore = folderValue.GetValue(subfolder);
+            var counter = document.GetType().GetProperty("OutputCounter", Flags)!;
+            var increment = document.GetType().GetProperty("OutputCounterIncrement", Flags)!;
+            var oldCounter = counter.GetValue(document);
+            var oldIncrement = increment.GetValue(document);
+            int Counter() => (int)counter.GetValue(document)!;
+            string Token(object editor) => NativeNameToken(Prop(editor, "TokenRepresentingMyContents")!.ToString()!);
+
+            Choose("ScaleType", "LongEdge");
+            Choose("ScaleUnit", "Pixel");
+            Set("ScaleLongEdge", Convert.ChangeType(768, saved["ScaleLongEdge"].Property.PropertyType));
+            try
+            {
+                var counterToken = NativeNameToken("Counter");
+                var originalToken = NativeNameToken("OriginalName");
+                var jobFormat = "Film roll " + counterToken;
+                jobValue.SetValue(jobName, jobFormat);
+                folderValue.SetValue(subfolder, "Proof " + originalToken);
+                Set("DestinationFilename", Token(jobName) + " - " + originalToken);
+                Set("DestinationSubFolder", Path.Combine("Delivery", Token(subfolder)));
+                counter.SetValue(document, 41);
+                increment.SetValue(document, 3);
+
+                var baseline = Directory.CreateDirectory(Path.Combine(output, "Native reference")).FullName;
+                Set("DestinationCustomRootFolder", baseline);
+                toggle.IsChecked = false;
+                ExecuteNativeExportCommand(previous);
+                var native = await WaitForNativeTiff(baseline);
+                var relative = Path.GetRelativePath(baseline, native);
+                var afterNative = Counter();
+                Check(relative.StartsWith(@"Delivery\Proof ", StringComparison.Ordinal)
+                    && Path.GetFileName(native).StartsWith("Film roll 041 - ", StringComparison.Ordinal)
+                    && afterNative == 44, "ordinary Capture One expands both shared tokens and consumes the counter supplied by Job Name");
+
+                toggle.IsChecked = true;
+                counter.SetValue(document, 41);
+                var confirmed = Directory.CreateDirectory(Path.Combine(output, "Confirmed")).FullName;
+                Set("DestinationCustomRootFolder", confirmed);
+                var captured = CurrentRecipe();
+                var icc = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes((string)Prop(captured, "ColorProfilePath")!)));
+                var state = Prop(captured, "Naming")!;
+                var template = (string)Prop(captured, "Filename")!;
+                Check(Equals(Prop(state, "Template"), template) && template.Contains(counterToken, StringComparison.Ordinal)
+                    && Equals(Prop(captured, "SuggestedFilename"), Path.GetFileNameWithoutExtension(native)),
+                    "the panel records the actual expanded filename and its nested counter before confirmation");
+                jobValue.SetValue(jobName, "Changed roll " + counterToken);
+                Check(((Delegate)Prop(state, "AdvanceCounter")!).DynamicInvoke() is false && Counter() == 41,
+                    "changing shared Job Name invalidates the previous counter approval without advancing it");
+                jobValue.SetValue(jobName, jobFormat);
+                var first = Path.Combine(confirmed, relative);
+                Check(!Directory.Exists(Path.GetDirectoryName(first)), "preflight leaves the shared-token subfolder uncreated");
+                var originalReceipt = Call(journal, "ReadLatest");
+                ConfirmSingle();
+                var firstReceipt = await WaitForReceipt(first, "Completed", originalReceipt);
+                Check(Counter() == afterNative && UsedFilm(firstReceipt)
+                    && VerifyDepth(first, PixelFormats.Rgb48, icc) == VerifyDepth(native, PixelFormats.Rgb48, icc)
+                    && PixelDigest(first) != PixelDigest(native),
+                    "native confirmation writes changed 16-bit film pixels at the same relative path and counter as Capture One");
+
+                counter.SetValue(document, 41);
+                var previousRoot = Directory.CreateDirectory(Path.Combine(output, "Previous")).FullName;
+                Set("DestinationCustomRootFolder", previousRoot);
+                var second = Path.Combine(previousRoot, relative);
+                ExecuteNativeExportCommand(previous);
+                var secondReceipt = await WaitForReceipt(second, "Completed", firstReceipt);
+                Check(Counter() == afterNative && UsedFilm(secondReceipt) && VerifyDepth(second, PixelFormats.Rgb48, icc) == VerifyDepth(first, PixelFormats.Rgb48, icc),
+                    "Previous Settings also expands both shared tokens and writes 16-bit film at the native path");
+                File.WriteAllText(Path.Combine(folder, "cross-recipe-tokens.json"), JsonSerializer.Serialize(new
+                {
+                    relative, template, nativeCounter = afterNative, filmCounter = Counter(), icc,
+                    nativePixels = PixelDigest(native), confirmedPixels = PixelDigest(first), previousPixels = PixelDigest(second),
+                }));
+            }
+            finally
+            {
+                jobValue.SetValue(jobName, jobBefore);
+                folderValue.SetValue(subfolder, folderBefore);
+                counter.SetValue(document, oldCounter);
+                increment.SetValue(document, oldIncrement);
+            }
+
+            static async Task<string> WaitForNativeTiff(string root)
+            {
+                var start = Stopwatch.GetTimestamp();
+                do
+                {
+                    foreach (var path in Directory.GetFiles(root, "*.tif", SearchOption.AllDirectories))
+                    {
+                        try
+                        {
+                            using var ready = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                            if (ready.Length > 4096) return path;
+                        }
+                        catch (IOException) { }
+                    }
+                    await Task.Delay(100);
+                } while (Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(15));
+                throw new InvalidOperationException("Capture One did not produce a reference file using the shared tokens.");
+            }
+
+            static string PixelDigest(string path)
+            {
+                using var stream = File.OpenRead(path);
+                var bmp = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+                var stride = (bmp.PixelWidth * bmp.Format.BitsPerPixel + 7) / 8;
+                var bytes = new byte[checked(stride * bmp.PixelHeight)];
+                bmp.CopyPixels(bytes, stride, 0);
+                return Convert.ToHexString(SHA256.HashData(bytes));
+            }
+        }
 
         async Task<object> VerifyBatchDestinations(string icc)
         {

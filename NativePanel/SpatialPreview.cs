@@ -1186,7 +1186,7 @@ internal sealed partial class SpatialPreview : IDisposable
                 throw new InvalidOperationException("Capture One's Output Counter changed after approval. Resume again to review the current counter.");
             case ExportCounterAction.Reserve:
                 var recipeMatches = plan.IsRecipeSet
-                    ? HostImageSource.FindEnabledRecipe(window, counter.Recipe)?.DestinationFilename == counter.Template
+                    ? HostImageSource.FindEnabledRecipeFilename(window, counter.Recipe) == counter.Template
                     : HostImageSource.ActiveRecipe(window) is { } recipe && recipe.Name == counter.Recipe && recipe.Filename == counter.Template;
                 if (!recipeMatches
                     || current != (document.OutputCounter, document.OutputCounterIncrement))
@@ -1397,7 +1397,7 @@ internal sealed partial class SpatialPreview : IDisposable
 
         void VerifyRecipe()
         {
-            if (HostImageSource.FindEnabledRecipe(window, counter.Recipe)?.DestinationFilename != counter.Template)
+            if (HostImageSource.FindEnabledRecipeFilename(window, counter.Recipe) != counter.Template)
                 throw new InvalidOperationException("Enable the original recipe and restore its naming template to check the interrupted export.");
         }
     }

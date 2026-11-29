@@ -100,12 +100,13 @@ internal sealed partial class SpatialPreview
         {
             var first = document.OutputCounter;
             var step = document.OutputCounterIncrement;
-            var counterRecipe = recipes[^1];
-            var needsCounter = recipes.Any(recipe => UsesOutputCounter(recipe.DestinationFilename));
+            var templates = recipes.Select(recipe => (Recipe: recipe, Filename: HostImageSource.ExpandedRecipeFilename(window, recipe))).ToArray();
+            var counterRecipe = templates[^1];
+            var needsCounter = templates.Any(item => UsesOutputCounter(item.Filename));
             // Capture One resets to the photo's starting value before each
             // recipe. The last recipe therefore determines the next value.
-            var range = UsesOutputCounter(counterRecipe.DestinationFilename)
-                ? new ExportBatchCounter(first, step, counterRecipe.Name, counterRecipe.DestinationFilename) : null;
+            var range = UsesOutputCounter(counterRecipe.Filename)
+                ? new ExportBatchCounter(first, step, counterRecipe.Recipe.Name, counterRecipe.Filename) : null;
             if (range is not null && !range.Valid(selection.Length))
                 throw new InvalidOperationException("The selected images would exceed Capture One’s Output Counter range.");
             exportActivity.Report(null, "Checking the enabled Export Recipes…");
@@ -117,13 +118,15 @@ internal sealed partial class SpatialPreview
             {
                 var item = selection[index];
                 BatchExport? source = null;
-                foreach (var recipe in recipes)
+                foreach (var (recipe, template) in templates)
                 {
                     token.ThrowIfCancellationRequested();
                     var job = source is null ? await CaptureBatchSourceAsync(item, token, recipe)
                         : CaptureAnotherRecipe(item, source, recipe);
                     source ??= job;
                     var current = job.Snapshot.Recipe!;
+                    if (!StringComparer.Ordinal.Equals(current.Filename, template))
+                        throw new InvalidOperationException($"The naming template for '{current.Name}' changed. Start Export again.");
                     var policy = new SpektraExport.RecipeDelivery(current.FormatId, current.TiffBits, current.CropMode,
                         current.Omissions, HasPsdCropPath: current.CropPath is not null, HasPsdGuides: current.Guides is { Length: > 0 });
                     var location = current.Location;
@@ -131,7 +134,7 @@ internal sealed partial class SpatialPreview
                         || location.Root is null || (!string.IsNullOrWhiteSpace(current.Subfolder) && location.RelativeSubfolder is null)
                         || current.SuggestedFilename is not { } filename)
                         throw new InvalidOperationException($"Export Recipe '{current.Name}' needs a supported 16-bit format and a resolvable output path.");
-                    if (UsesOutputCounter(current.Filename))
+                    if (UsesOutputCounter(template))
                     {
                         if (current.Naming?.ForecastCounter is not { } forecast || forecast(first) != filename
                             || forecast(range?.At(index) ?? first) is not { } numbered)

@@ -68,6 +68,7 @@ param(
     [switch] $NativeEffectFolders,
     [switch] $NativeEffectRecipeRestart,
     [switch] $NativeEffectRecipeDestination,
+    [switch] $NativeCrossRecipeTokens,
     [switch] $NativeMultiRecipeExport,
     [switch] $NativeMultiRecipeSmoke,
     [switch] $NativeMultiRecipeCrash,
@@ -262,6 +263,7 @@ if ($NativeMultiRecipeCrash) {
     if ($SkipRestart) { throw 'Multi-recipe recovery needs a second host process.' }
     $NativeMultiRecipeExport=$true
 }
+if ($NativeCrossRecipeTokens) { $NativeEffectRecipeDestination=$true }
 $isolatedEffects=@($NativeEffectCompression,$NativeEffectOutputProfiles,$NativeEffectFolders,$NativeEffectPanelModes,$NativeEffectSourceRevision,$NativeEffectMaskedSource,$NativeEffectProfileSidecars,$NativeEffectRecipeRestart,$NativeEffectRecipeDestination,$NativeMultiRecipeExport,$NativeEffectInputSharpening,$NativeEffectWatermark) | Where-Object { $_ }
 if ($NativeEffectRecipeRestart -and $SkipRestart) { throw 'The native recipe persistence fixture requires both launches.' }
 if ($NativeEffectRecipeDestination -or ($NativeMultiRecipeExport -and !$NativeMultiRecipeCrash)) { $SkipRestart=$true }
@@ -1057,7 +1059,7 @@ try {
     $env:SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS=if($NativeProofingProfiles){'profiles'}elseif($NativeViewerTools){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE=if($ViewerCacheAllowance){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_PANEL_INVENTORY=if($PanelInventory){'1'}else{$null}
-    $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeRetrySourceApproval){'retry-source-approval'}elseif($NativeDeliveryProfileApproval){'delivery-approval'}elseif($NativeExportSelection){'selection'}elseif($NativeEffectExportMatrix){'matrix'}elseif($NativeEffectClone){'clone'}elseif($NativeEffectGrain){'grain'}elseif($NativeEffectCompression){'compression'}elseif($NativeEffectOutputProfiles){'profiles'}elseif($NativeEffectFolders){'folders'}elseif($NativeEffectPanelModes){'panel-modes'}elseif($NativeEffectSourceRevision){'source-revision'}elseif($NativeEffectMaskedSource){'masked-source'}elseif($NativeEffectProfileSidecars){'profile-sidecars'}elseif($NativeEffectRecipeRestart){'recipe-restart'}elseif($NativeEffectRecipeDestination){'recipe-destination'}elseif($NativeEffectInputSharpening){'input-sharpening'}elseif($NativeEffectWatermark){'watermark'}elseif($NativeEffectExport){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeRetrySourceApproval){'retry-source-approval'}elseif($NativeDeliveryProfileApproval){'delivery-approval'}elseif($NativeExportSelection){'selection'}elseif($NativeEffectExportMatrix){'matrix'}elseif($NativeEffectClone){'clone'}elseif($NativeEffectGrain){'grain'}elseif($NativeEffectCompression){'compression'}elseif($NativeEffectOutputProfiles){'profiles'}elseif($NativeEffectFolders){'folders'}elseif($NativeEffectPanelModes){'panel-modes'}elseif($NativeEffectSourceRevision){'source-revision'}elseif($NativeEffectMaskedSource){'masked-source'}elseif($NativeEffectProfileSidecars){'profile-sidecars'}elseif($NativeEffectRecipeRestart){'recipe-restart'}elseif($NativeCrossRecipeTokens){'cross-recipe-tokens'}elseif($NativeEffectRecipeDestination){'recipe-destination'}elseif($NativeEffectInputSharpening){'input-sharpening'}elseif($NativeEffectWatermark){'watermark'}elseif($NativeEffectExport){'1'}else{$null}
     if ($NativeMultiRecipeExport) {
         $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeBatchOverwriteCrash){'batch-overwrite-crash'}elseif($NativeMultiRecipeCrash){'multi-recipe-crash'}elseif($NativeMixedRecipeCollisions){'mixed-recipe-collisions'}elseif($NativeMultiRecipeSmoke){'multi-recipe-smoke'}else{'multi-recipe'}
     }

@@ -323,9 +323,9 @@ public static partial class StartupHook
                     exportFixture == "batch-overwrite-crash", exportFixture == "mixed-recipe-collisions", exportFixture == "multi-recipe-smoke");
                 return;
             }
-            if (exportFixture == "recipe-destination")
+            if (exportFixture is "recipe-destination" or "cross-recipe-tokens")
             {
-                await TestNativeRecipeDestination(exportHook!, panel, spatial, window);
+                await TestNativeRecipeDestination(exportHook!, panel, spatial, window, exportFixture == "cross-recipe-tokens");
                 return;
             }
             if (exportFixture == "retry-source-approval")

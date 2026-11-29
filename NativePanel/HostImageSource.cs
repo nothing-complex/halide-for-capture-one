@@ -68,7 +68,7 @@ internal static class HostImageSource
     internal sealed record ExportFrame(Frame Image, Rectangle Crop);
     internal sealed class DevelopmentDeadlineException(string message) : TimeoutException(message);
     internal sealed class ExportSourceChangedException(string message) : InvalidOperationException(message);
-    internal sealed record RecipeNaming(string Stem, Func<bool>? AdvanceCounter, Func<int, string?>? ForecastCounter = null,
+    internal sealed record RecipeNaming(string Stem, string Template, Func<bool>? AdvanceCounter, Func<int, string?>? ForecastCounter = null,
         ExportSingleCounter? RecoveryCounter = null);
     internal sealed record RecipeInfo(string Name, string FormatId, string ColorProfileName, string ColorProfilePath,
         string CropMode, string RootFolderMode, string CustomRootFolder, string Subfolder, string Filename,
@@ -171,6 +171,16 @@ internal static class HostImageSource
         var selection = HostProfile.ReadSelection(window);
         return DestinationManager(selection)?.EnabledDestinations.SingleOrDefault(recipe => recipe.Name == name);
     }
+
+    internal static string? FindEnabledRecipeFilename(object window, string name) =>
+        FindEnabledRecipe(window, name) is { } recipe ? ExpandedRecipeFilename(window, recipe) : null;
+
+    internal static string ExpandedRecipeFilename(object window, IDestinationProcessingSettings recipe) =>
+        ExpandRecipeFilename(HostProfile.ReadSelection(window), recipe.DestinationFilename);
+
+    private static string ExpandRecipeFilename(HostProfile.Selection selection, string format) =>
+        string.IsNullOrWhiteSpace(format) || GetExportNamingManager?.Invoke(selection.Manager, new object[] { selection.Document }) is not INamingManager naming
+            ? format : naming.GetDestinationNameWithSubNamingManagerTokensInserted(format).TokenNameRepresentation;
 
     internal static Snapshot Capture(object window, HostProfile.Target target,
         PreviewInputSpace inputSpace = PreviewInputSpace.Srgb, bool captureRecipe = false) =>
@@ -303,14 +313,15 @@ internal static class HostImageSource
         var guides = recipe.IncludeGuides ? NativeExportGuides.Capture(selection, recipe, geometry) : null;
         if (recipe.IncludeGuides && guides is null)
             omissions |= SpektraExport.RecipeOmission.Guides;
-        var location = ReadRecipeLocation(selection, recipe);
+        var location = ReadRecipeLocation(selection, recipe, out var subfolderTemplate);
+        var naming = ReadRecipeNaming(selection, recipe);
         var canvas = geometry.CanvasSize;
         var canvasPixels = Math.Ceiling(canvas.Width * scale.Scale) * Math.Ceiling(canvas.Height * scale.Scale);
         return new RecipeInfo(recipe.Name, formatId, recipe.ColorProfileName, recipe.ColorProfilePath,
             recipe.CropExportMethod.ToString(), recipe.DestinationRootFolder.ToString(), recipe.DestinationCustomRootFolder,
-            recipe.DestinationSubFolder, recipe.DestinationFilename, recipe.DestinationSubName, recipe.TiffBits, recipe.JpegQuality,
+            subfolderTemplate, naming?.Template ?? recipe.DestinationFilename, recipe.DestinationSubName, recipe.TiffBits, recipe.JpegQuality,
             scale.ScaledPixelWidth, scale.ScaledPixelHeight, scale.Scale, ignoreCrop, recipe.Resolution, recipe.ResolutionUnit.ToString(),
-            metadata, compression, ReadRecipeNaming(selection, recipe), location,
+            metadata, compression, naming, location,
             recipe.FileOverwriteAction == ProcessedFileOverwriteAction.Rename,
             recipe.FileOverwriteAction == ProcessedFileOverwriteAction.Skip, sharpening, watermark, transparencyOverlay, annotations,
             omissions, cropPath, guides)
@@ -337,8 +348,10 @@ internal static class HostImageSource
     internal static string WatermarkProfilePath =>
         ((ColorProfileLibrary)ColorProfilesProperty.GetValue(null)!).WatermarkProfilePath;
 
-    private static SpektraExport.RecipeLocation ReadRecipeLocation(HostProfile.Selection selection, IDestinationProcessingSettings recipe)
+    private static SpektraExport.RecipeLocation ReadRecipeLocation(HostProfile.Selection selection, IDestinationProcessingSettings recipe,
+        out string subfolderTemplate)
     {
+        subfolderTemplate = recipe.DestinationSubFolder;
         var variant = selection.Variant;
         if (variant.CoreImage is not { } image) return new(null, null, null, null);
         var rootMode = recipe.DestinationRootFolder.ToString();
@@ -348,8 +361,7 @@ internal static class HostImageSource
             "ImageFolder" => image.PathToImageDirectory,
             _ => null,
         };
-        var format = recipe.DestinationSubFolder;
-        var hasSubfolder = !string.IsNullOrWhiteSpace(format);
+        var hasSubfolder = !string.IsNullOrWhiteSpace(subfolderTemplate);
         string? subfolder = null;
         try
         {
@@ -359,8 +371,9 @@ internal static class HostImageSource
                 && ((ISelectedCollectionsProvider)selection.Document).PrimarySelectedCollection is ISimpleCollection collection)
             {
                 var now = DateTime.Now;
+                subfolderTemplate = naming.GetDestinationNameWithSubNamingManagerTokensInserted(subfolderTemplate).TokenNameRepresentation;
                 subfolder = naming.RetrieveName(null, image, variant, recipe, collection.Name, null,
-                    0, null, null, now, now, format);
+                    0, null, null, now, now, subfolderTemplate);
             }
         }
         catch (Exception error) when (error is TargetInvocationException or InvalidOperationException or ArgumentException)
@@ -376,14 +389,17 @@ internal static class HostImageSource
 
     private static RecipeNaming? ReadRecipeNaming(HostProfile.Selection selection, IDestinationProcessingSettings recipe)
     {
-        var format = recipe.DestinationFilename;
-        if (string.IsNullOrWhiteSpace(format)
+        var originalTemplate = recipe.DestinationFilename;
+        if (string.IsNullOrWhiteSpace(originalTemplate)
             || ((ISelectedCollectionsProvider)selection.Document).PrimarySelectedCollection is not ISimpleCollection collection)
             return null;
         try
         {
             if (GetExportNamingManager?.Invoke(selection.Manager, new object[] { selection.Document }) is not INamingManager naming)
                 return null;
+            var expanded = naming.GetDestinationNameWithSubNamingManagerTokensInserted(originalTemplate);
+            var format = expanded.TokenNameRepresentation;
+            if (string.IsNullOrWhiteSpace(format)) return null;
             var variant = selection.Variant;
             var collectionName = collection.Name;
             var now = DateTime.Now;
@@ -400,7 +416,7 @@ internal static class HostImageSource
             Func<bool>? advanceCounter = null;
             Func<int, string?>? forecastCounter = null;
             ExportSingleCounter? recoveryCounter = null;
-            if (new DestinationName(format, null).HasCounter)
+            if (expanded.HasCounter)
             {
                 var document = selection.Document;
                 var counter = document.OutputCounter;
@@ -408,7 +424,8 @@ internal static class HostImageSource
                 var intent = new ExportSingleCounter(document.UUID, counter, increment, recipe.Name, format);
                 if (intent.Valid) recoveryCounter = intent;
                 advanceCounter = () => document.OutputCounter == counter && document.OutputCounterIncrement == increment
-                    && StringComparer.Ordinal.Equals(format, recipe.DestinationFilename)
+                    && StringComparer.Ordinal.Equals(originalTemplate, recipe.DestinationFilename)
+                    && StringComparer.Ordinal.Equals(format, naming.GetDestinationNameWithSubNamingManagerTokensInserted(originalTemplate).TokenNameRepresentation)
                     && StringComparer.Ordinal.Equals(name, Resolve(naming.CreateNamingCounterToken(NamingCounterType.Output, argIncrementCounter: false)))
                     && StringComparer.Ordinal.Equals(name, Resolve(naming.CreateNamingCounterToken(NamingCounterType.Output, argIncrementCounter: true)));
                 // A one-shot output token has a private cached value. Seeding
@@ -426,7 +443,7 @@ internal static class HostImageSource
                     };
                 }
             }
-            return new RecipeNaming(stem, advanceCounter, forecastCounter, recoveryCounter);
+            return new RecipeNaming(stem, format, advanceCounter, forecastCounter, recoveryCounter);
         }
         catch (Exception error) when (error is TargetInvocationException or InvalidOperationException or ArgumentException)
         {
