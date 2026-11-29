@@ -73,16 +73,56 @@ try {
 [IO.File]::WriteAllText($second+'.spektrafilm.zip','corrupted backup archive')
 $third=Save-CatalogBackup $db -Clock $clock
 Assert ($third -ne $second) 'Corrupted prior archive is not accepted for deduplication'
-for($i=3;$i -le 7;$i++){[IO.File]::WriteAllText($look,"{`"value`":$i}");$null=Save-CatalogBackup $db -Clock $clock}
 $folder=Split-Path -Parent $third
+$manual = Join-Path $folder 'Manual copy.cocatalogdb'
+$foreign = Join-Path $folder 'test-20200101-000000-000-000000.cocatalogdb'
+$damaged = Join-Path $folder 'test-20200101-000001-000-000000.cocatalogdb'
+foreach ($candidate in $manual, $foreign, $damaged) {
+    foreach ($suffix in '', '.spektrafilm.zip', '.manifest.json') {
+        Copy-Item -LiteralPath ($first + $suffix) -Destination ($candidate + $suffix)
+    }
+}
+$foreignManifest = Read-LookRecoveryManifest ($foreign + '.manifest.json')
+$foreignManifest.catalogKey = 'f' * 64
+[IO.File]::WriteAllText($foreign + '.manifest.json', ($foreignManifest | ConvertTo-Json -Depth 6))
+[IO.File]::AppendAllText($damaged, 'Invalid appended bytes')
+$preservedDatabases = @($second, $manual, $foreign, $damaged)
+$preservedFiles = @(foreach ($database in $preservedDatabases) {
+    foreach ($suffix in '', '.spektrafilm.zip', '.manifest.json') { $database + $suffix }
+})
+$preservedHashes = @((Get-FileHash -LiteralPath $preservedFiles -Algorithm SHA256).Hash)
+for($i=3;$i -le 7;$i++){[IO.File]::WriteAllText($look,"{`"value`":$i}");$null=Save-CatalogBackup $db -Clock $clock}
 $databases=@(Get-ChildItem -LiteralPath $folder -Filter '*.cocatalogdb' -File)
-Assert ($databases.Count -eq 5) 'Retains five complete DB generations'
-Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.spektrafilm.zip' -File).Count -eq 5) 'Companion archives rotate together'
-Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.manifest.json' -File).Count -eq 5) 'Companion manifests rotate together'
+$kept = @($databases | Where-Object FullName -NotIn $preservedDatabases)
+Assert ($kept.Count -eq 5 -and !(Test-Path -LiteralPath $first)) 'Retains five complete managed DB generations and prunes the oldest verified set'
+Assert (@(Get-Item -LiteralPath @($kept | ForEach-Object { $_.FullName + '.spektrafilm.zip' })).Count -eq 5) 'Companion archives rotate with the managed sets'
+Assert (@(Get-Item -LiteralPath @($kept | ForEach-Object { $_.FullName + '.manifest.json' })).Count -eq 5) 'Companion manifests rotate with the managed sets'
+Assert ($databases.Count -eq 9 -and @(Compare-Object $preservedHashes @((Get-FileHash -LiteralPath $preservedFiles -Algorithm SHA256).Hash)).Count -eq 0) 'Unmanaged, foreign and corrupted backup triplets remain byte-exact through rotation'
 Assert ((Get-FileHash -LiteralPath $db -Algorithm SHA256).Hash -eq $originalHash) 'Original DB remains unchanged'
 Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.sftmp' -File).Count -eq 0) 'No incomplete temporary backups remain'
 $same=Save-CatalogBackup $db -Clock $clock
 Assert ($same -like '*-000007.cocatalogdb') 'Same-tick rotation retains and deduplicates the latest generation'
+
+$beforeLinkData = $userData
+$linkedData = Join-Path $root 'linked-backup-data'
+$targetDirectory = Join-Path $root 'linked-backup-target'
+[void][IO.Directory]::CreateDirectory($linkedData)
+[void][IO.Directory]::CreateDirectory($targetDirectory)
+$junction = Join-Path $linkedData 'Catalog backups'
+try {
+    [void](New-Item -ItemType Junction -Path $junction -Target $targetDirectory -ErrorAction Stop)
+} catch { Write-Output 'SKIP catalog backup junction fixture. Junction creation is unavailable.' }
+if (Test-Path -LiteralPath $junction) {
+    try {
+        $userData = $linkedData
+        $failure = $null
+        try { $null = Save-CatalogBackup $db -Clock $clock } catch { $failure = $_.Exception.Message }
+        Assert ($failure -match 'without links' -and @(Get-ChildItem -LiteralPath $targetDirectory -Force).Count -eq 0) 'Linked backup root is refused before creating a generation'
+    } finally {
+        $userData = $beforeLinkData
+        [IO.Directory]::Delete($junction)
+    }
+}
 
 $held = [IO.File]::Open((Join-Path $folder '.backup.lock'), [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 try {
@@ -101,7 +141,7 @@ try {
     Assert ($null -ne $failure) 'A blocked archive fails publication'
     Assert ((Test-Path -LiteralPath $obstruction -PathType Container) -and !(Test-Path -LiteralPath ($expectedNext+'.manifest.json')) -and
         !(Test-Path -LiteralPath $expectedNext)) 'Partial publication removes only the manifest it created'
-    Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.cocatalogdb' -File).Count -eq 5) 'Failed publication preserved all complete generations'
+    Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.cocatalogdb' -File).Count -eq $databases.Count) 'Failed publication preserves all previous generations and unowned files'
 } finally { Remove-Item -LiteralPath $obstruction }
 $verifiedBeforeFailure = @($databases | Get-FileHash -Algorithm SHA256 | ForEach-Object Hash)
 try {
@@ -111,7 +151,7 @@ try {
     try { $null = Save-CatalogBackup $db } catch { $failure = $_.Exception.Message }
     Assert ($null -ne $failure -and $failure.Contains('SQLite integrity verification')) 'Valid header with corrupt database is refused'
     $afterFailure = @(Get-ChildItem -LiteralPath $folder -Filter '*.cocatalogdb' -File)
-    Assert ($afterFailure.Count -eq 5 -and @(Compare-Object $verifiedBeforeFailure @($afterFailure | Get-FileHash -Algorithm SHA256 | ForEach-Object Hash)).Count -eq 0) 'Integrity failure preserves all prior verified databases'
+    Assert ($afterFailure.Count -eq $databases.Count -and @(Compare-Object $verifiedBeforeFailure @($afterFailure | Get-FileHash -Algorithm SHA256 | ForEach-Object Hash)).Count -eq 0) 'Integrity failure preserves all previous databases and unowned files'
     Assert (@(Get-ChildItem -LiteralPath $folder -Filter '*.sftmp' -File).Count -eq 0) 'Integrity failure discards only temporary copies'
 } finally { [IO.File]::WriteAllBytes($db,$bytes) }
 

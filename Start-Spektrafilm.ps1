@@ -209,8 +209,17 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
     $restoreReceipt = Get-CatalogRestoreReceiptPath $userData $path
     if (Test-Path -LiteralPath $restoreReceipt) { throw 'Resume the interrupted catalog restore before backing up this catalog.' }
     $catalogKey = Get-CatalogKey $path
-    $folder = Join-Path (Join-Path $userData 'Catalog backups') $catalogKey.Substring(0, 20)
+    $backupRoot = Join-Path $userData 'Catalog backups'
+    $folder = Join-Path $backupRoot $catalogKey.Substring(0, 20)
     $name = [IO.Path]::GetFileNameWithoutExtension($path)
+    foreach ($directory in @($userData, $backupRoot, $folder)) {
+        if (Test-Path -LiteralPath $directory) {
+            $entry = Get-Item -LiteralPath $directory -Force
+            if (!$entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Choose an ordinary backup directory without links.'
+            }
+        }
+    }
     [System.IO.Directory]::CreateDirectory($folder) | Out-Null
     $tempPath = Join-Path $folder ([Guid]::NewGuid().ToString('N') + '.sftmp')
     $tempLooks = Join-Path $folder ([Guid]::NewGuid().ToString('N') + '.sftmp')
@@ -232,7 +241,8 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
         }
         # The database is the commit marker. A manifest published first also
         # identifies any archive left behind when publication stopped early.
-        $manifestPattern = '^' + [Regex]::Escape($name) + '-\d{8}-\d{6}-\d{3}-\d{6}\.cocatalogdb\.manifest\.json$'
+        $databaseName = '^' + [Regex]::Escape($name) + '-\d{8}-\d{6}-\d{3}-\d{6}\.cocatalogdb'
+        $manifestPattern = $databaseName + '\.manifest\.json$'
         foreach ($index in Get-ChildItem -LiteralPath $folder -File -Force -Filter '*.manifest.json') {
             if ($index.Name -notmatch $manifestPattern) { continue }
             $uncommittedDb = $index.FullName.Substring(0, $index.FullName.Length - '.manifest.json'.Length)
@@ -273,20 +283,32 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
             $inputDb.Dispose()
         }
         Confirm-CatalogIsIdle $path
-        $existing = @(Get-ChildItem -LiteralPath $folder -Filter '*.cocatalogdb' -File | Sort-Object LastWriteTimeUtc, Name -Descending)
-        $previousState = $null
-        if ($existing.Count -gt 0 -and (Test-Path -LiteralPath ($existing[0].FullName + '.manifest.json'))) {
-            try { $previousState = [IO.File]::ReadAllText($existing[0].FullName + '.manifest.json') | ConvertFrom-Json } catch { }
-        }
+        # Only recognize this catalog's generated triplets. A manual copy,
+        # foreign manifest, linked file, or damaged look archive stays intact.
+        $existing = @(foreach ($database in Get-ChildItem -LiteralPath $folder -Filter '*.cocatalogdb' -File | Sort-Object Name -Descending) {
+            if ($database.Name -notmatch ($databaseName + '$') -or
+                ($database.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            $manifestPath = $database.FullName + '.manifest.json'
+            $manifest = Read-LookRecoveryManifest $manifestPath
+            if (!$manifest -or $manifest.catalogKey -ine $catalogKey -or
+                $manifest.looksSha256 -notmatch '^[0-9a-f]{64}$' -or $manifest.stateDigest -notmatch '^[0-9a-f]{64}$') { continue }
+            try {
+                $archive = Get-Item -LiteralPath ($database.FullName + '.spektrafilm.zip') -Force -ErrorAction Stop
+                if ($archive.PSIsContainer -or ($archive.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256 -ErrorAction Stop).Hash -ne $manifest.looksSha256) { continue }
+                [pscustomobject]@{ Database=$database; Archive=$archive.FullName; ManifestPath=$manifestPath; Manifest=$manifest }
+            } catch { Write-Verbose "Could not verify the saved-look archive for $($database.Name)." }
+        })
+        $previous = if ($existing.Count -gt 0) { $existing[0] }
+        $previousState = if ($previous) { $previous.Manifest }
         $catalogHash = (Get-FileHash -LiteralPath $tempPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        $verifiedDatabase = $existing.Count -gt 0 -and $previousState.databaseIntegrity -eq 'ok' -and
-            $previousState.catalogSha256 -eq $catalogHash -and
-            $existing[0].Length -eq (Get-Item -LiteralPath $tempPath).Length -and
-            $catalogHash -eq (Get-FileHash -LiteralPath $existing[0].FullName -Algorithm SHA256).Hash
-        if ($verifiedDatabase -and $previousState.stateDigest -eq $looks.stateDigest -and
-            (Test-Path -LiteralPath ($existing[0].FullName + '.spektrafilm.zip')) -and
-            (Get-FileHash -LiteralPath ($existing[0].FullName + '.spektrafilm.zip') -Algorithm SHA256).Hash -eq $previousState.looksSha256) {
-            return $existing[0].FullName
+        $verifiedDatabase = $false
+        if ($previousState.catalogSha256 -eq $catalogHash -and $previous.Database.Length -eq (Get-Item -LiteralPath $tempPath).Length) {
+            try { $verifiedDatabase = $catalogHash -eq (Get-FileHash -LiteralPath $previous.Database.FullName -Algorithm SHA256 -ErrorAction Stop).Hash }
+            catch { Write-Verbose "Could not verify the most recent backup database." }
+        }
+        if ($verifiedDatabase -and $previousState.stateDigest -eq $looks.stateDigest) {
+            return $previous.Database.FullName
         }
         if (!$verifiedDatabase) { Confirm-CatalogIntegrity $tempPath }
         $documentId = if ($verifiedDatabase -and $previousState.nativeDocumentId) { $previousState.nativeDocumentId }
@@ -326,13 +348,14 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
         }
         foreach ($older in @($existing | Select-Object -Skip 4)) {
             try {
-                Remove-Item -LiteralPath $older.FullName -ErrorAction Stop
-                foreach ($suffix in @('.spektrafilm.zip','.manifest.json')) {
-                    $companion = $older.FullName + $suffix
-                    if (Test-Path -LiteralPath $companion) { Remove-Item -LiteralPath $companion -ErrorAction Stop }
+                if ((Get-FileHash -LiteralPath $older.Database.FullName -Algorithm SHA256 -ErrorAction Stop).Hash -ne $older.Manifest.catalogSha256) {
+                    Write-Verbose "Preserved an older backup with a damaged database at $($older.Database.FullName)."
+                    continue
                 }
+                Remove-Item -LiteralPath $older.Database.FullName -ErrorAction Stop
+                Remove-Item -LiteralPath $older.Archive, $older.ManifestPath -ErrorAction Stop
             }
-            catch { Write-Warning "Could not remove an older backup at $($older.FullName)." }
+            catch { Write-Warning "Could not remove an older backup at $($older.Database.FullName)." }
         }
         return $destination
     } finally {
