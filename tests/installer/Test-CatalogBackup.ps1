@@ -17,14 +17,13 @@ foreach($name in @('Test-CatalogLookState','New-LookBackup','Save-CatalogBackup'
         'Read-LookRecoveryManifest','Find-CatalogLookBackup','Test-CurrentBackupLookState','Restore-DiscoveredCatalogLooks',
         'Prepare-SpektrafilmCatalog','Get-CatalogPath','Test-NetworkCatalogPath','Invoke-NetworkCatalogPathProbe',
         'Invoke-NetworkCatalogWorker','Invoke-NetworkCatalogOperation','Save-LaunchCatalogBackup','Confirm-LaunchCatalogIsIdle',
-        'Resolve-LaunchCatalogPath','New-CatalogLaunchPlan')) {
+        'Resolve-LaunchCatalogPath','New-CatalogLaunchPlan','Confirm-CatalogIsIdle')) {
     $definition=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
     . ([scriptblock]::Create($definition.Extent.Text))
 }
-# Source is synthetic and never opened by C1; bypass only the process probe in this isolated scope.
-function Confirm-CatalogIsIdle([string] $path) {
-    if(!$path.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Test attempted access outside its fixture.'}
-}
+# All catalogs in this test are disposable. Keep transaction-file checks and
+# file sharing real while isolating the workstation-wide Capture One probe.
+function Confirm-CaptureOneIsClosed {}
 $count=0
 function Assert([bool] $condition,[string] $name){if(!$condition){throw "FAIL: $name"};$script:count++}
 $db=Join-Path $root 'test.cocatalogdb'
@@ -444,11 +443,12 @@ try { $null = & $restore -BackupDatabase $legacy -DestinationDatabase $blocked -
 catch { $failure = $_.Exception.Message }
 Assert ($failure -match 'different catalog or state generation') 'Version 1 refuses a mismatched pairing even with valid ZIP and database hashes'
 
-Add-Type -TypeDefinition @'
+$catalogIdentityFixtureSource = @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 public static class CatalogIdentityFixture
 {
@@ -474,8 +474,26 @@ public static class CatalogIdentityFixture
         }
         finally { if (database != IntPtr.Zero) sqlite3_close(database); }
     }
+
+    public static void HoldCommittedWal(string path, string ready)
+    {
+        IntPtr database;
+        int status = sqlite3_open_v2(Encoding.UTF8.GetBytes(Path.GetFullPath(path) + "\0"), out database, 2, IntPtr.Zero);
+        try
+        {
+            const string edit = "PRAGMA wal_autocheckpoint=0; UPDATE ZDOCUMENTCONTENT SET ZREVISION=71;";
+            if (status != 0 || sqlite3_exec(database, Encoding.UTF8.GetBytes(edit + "\0"), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero) != 0)
+                throw new IOException("Could not commit the isolated SQLite transaction.");
+            if (new FileInfo(path + "-wal").Length <= 32 || !File.Exists(path + "-shm"))
+                throw new IOException("The isolated SQLite transaction did not leave a WAL.");
+            File.WriteAllText(ready, "committed");
+            Thread.Sleep(TimeSpan.FromSeconds(30));
+        }
+        finally { if (database != IntPtr.Zero) sqlite3_close(database); }
+    }
 }
 '@
+Add-Type -TypeDefinition $catalogIdentityFixtureSource
 $catalogSchema = @'
 CREATE TABLE ZDOCUMENTCONTENT (Z_PK INTEGER PRIMARY KEY, ZDOCUMENTUUID VARCHAR, ZREVISION INTEGER);
 CREATE TABLE ZIMAGE (Z_PK INTEGER PRIMARY KEY, ZIMAGEUUID VARCHAR);
@@ -484,6 +502,82 @@ INSERT INTO ZDOCUMENTCONTENT VALUES (1, '22222222-2222-2222-2222-222222222222', 
 INSERT INTO ZIMAGE VALUES (1, '44444444-4444-4444-4444-444444444444'), (2, '55555555-5555-5555-5555-555555555555');
 INSERT INTO ZVARIANT VALUES (1, '11111111-1111-1111-1111-111111111111', 1);
 '@
+$walCatalog = Join-Path $root 'wal.cocatalogdb'
+[CatalogIdentityFixture]::Create($walCatalog, "$catalogSchema`nPRAGMA journal_mode=WAL;")
+$walSourceHash = (Get-FileHash -LiteralPath $walCatalog).Hash
+$walLook = Join-Path (Join-Path (Join-Path $userData 'Variant looks') (Get-CatalogKey $walCatalog)) '11111111111111111111111111111111.json'
+[void][IO.Directory]::CreateDirectory((Split-Path -Parent $walLook))
+[IO.File]::WriteAllText($walLook,'{"value":70}')
+$protectedBackup = (Resolve-Path -LiteralPath (Save-CatalogBackup $walCatalog -Clock $clock)).ProviderPath
+$walWorkingCopy = Join-Path $root 'wal-working.cocatalogdb'
+[IO.File]::Copy($walCatalog, $walWorkingCopy)
+$walMarker = Join-Path $root 'wal-ready'
+$walHelper = Join-Path $root 'write-wal.ps1'
+$walHelperSource = @'
+param([string] $db, [string] $ready)
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+'@
+[IO.File]::WriteAllText($walHelper, $walHelperSource + "`r`n" + $catalogIdentityFixtureSource +
+    "`r`n'@`r`n" + '[CatalogIdentityFixture]::HoldCommittedWal($db, $ready)')
+$start = New-Object Diagnostics.ProcessStartInfo
+$start.FileName = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+$start.WorkingDirectory = $root
+$start.UseShellExecute = $false
+$start.CreateNoWindow = $true
+$start.RedirectStandardError = $true
+$start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $walHelper + '" "' +
+    $walWorkingCopy + '" "' + $walMarker + '"'
+$child = [Diagnostics.Process]::Start($start)
+try {
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while (!(Test-Path -LiteralPath $walMarker) -and !$child.WaitForExit(50) -and [DateTime]::UtcNow -lt $deadline) {}
+    if ($child.HasExited) {
+        throw "The SQLite WAL writer exited $($child.ExitCode): $($child.StandardError.ReadToEnd())"
+    }
+    Assert (Test-Path -LiteralPath $walMarker -PathType Leaf) 'A real SQLite writer committed a transaction to the backup WAL'
+    $busy = $null
+    try { $null = Save-CatalogBackup $walWorkingCopy -Clock $clock } catch { $busy = $_.Exception.Message }
+    Assert ($busy -match 'left catalog transaction files') 'Backup refuses to copy a catalog being written by SQLite'
+} finally {
+    if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
+    $child.Dispose()
+}
+Assert ((Get-FileHash -LiteralPath $walWorkingCopy).Hash -eq $walSourceHash -and
+    (Get-FileHash -LiteralPath $protectedBackup).Hash -eq $walSourceHash) 'The interrupted writer left a committed WAL with unchanged checkpointed bytes'
+# Reproduce the interrupted transaction beside the byte-identical historical backup.
+foreach ($suffix in '-wal', '-shm') {
+    [IO.File]::Copy(($walWorkingCopy + $suffix), ($protectedBackup + $suffix))
+}
+$walParts = @($protectedBackup, ($protectedBackup + '.spektrafilm.zip'), ($protectedBackup + '.manifest.json'),
+    ($protectedBackup + '-wal'), ($protectedBackup + '-shm'))
+$walHashes = @((Get-FileHash -LiteralPath $walParts).Hash)
+$walCopy = Join-Path $root 'wal-copy.cocatalogdb'
+[IO.File]::Copy($walCatalog, $walCopy)
+$walCopyBackup = Save-CatalogBackup $walCopy -Clock $clock
+Assert (@(Find-CatalogLookBackup $walCopy $walCopyBackup).Count -eq 0) 'Moved-look discovery excludes the only backup carrying an interrupted transaction'
+$newBackup = (Resolve-Path -LiteralPath (Save-CatalogBackup $walCatalog -Clock $clock)).ProviderPath
+Assert ($newBackup -cne $protectedBackup -and (Get-FileHash -LiteralPath $newBackup).Hash -eq $walSourceHash) 'Deduplication makes a clean generation instead of reusing the WAL backup'
+Assert (@(Find-CatalogLookBackup $walCopy $walCopyBackup | Where-Object Database -CEQ $newBackup).Count -eq 1) 'Moved-look discovery offers the clean generation'
+foreach ($value in 72..77) {
+    [IO.File]::WriteAllText($walLook, "{`"value`":$value}")
+    $latestWalBackup = Save-CatalogBackup $walCatalog -Clock $clock
+}
+$cleanBackups = @(Get-ChildItem -LiteralPath (Split-Path -Parent $protectedBackup) -Filter '*.cocatalogdb' -File |
+    Where-Object FullName -CNE $protectedBackup)
+Assert ($cleanBackups.Count -eq 5 -and (Test-Path -LiteralPath $latestWalBackup)) 'Rotation keeps five clean generations in addition to the interrupted WAL backup'
+Assert (@(Compare-Object $walHashes @((Get-FileHash -LiteralPath $walParts).Hash) -SyncWindow 0).Count -eq 0) 'Rotation preserves the exact backup triplet and both SQLite sidecars'
+$walRestore = Join-Path $root 'wal-restored.cocatalogdb'
+$walRestoreData = Join-Path $root 'wal-state'
+$failure = $null
+try { $null = & $restore -BackupDatabase $protectedBackup -DestinationDatabase $walRestore -UserDataRoot $walRestoreData -Apply }
+catch { $failure = $_.Exception.Message }
+Assert ($failure -match 'SQLite sidecar' -and !(Test-Path -LiteralPath $walRestore) -and !(Test-Path -LiteralPath $walRestoreData)) 'Restore refuses the backup with the committed WAL before staging or publishing anything'
+$null = & $restore -BackupDatabase $latestWalBackup -DestinationDatabase $walRestore -UserDataRoot $walRestoreData -Apply
+Assert ((Get-FileHash -LiteralPath $walRestore).Hash -eq $walSourceHash) 'The clean generation restores the selected catalog bytes'
+[ordered]@{ CatalogSha256=$walSourceHash; TransactionBackupPreserved=$true; CleanGenerations=$cleanBackups.Count; CleanRestoreVerified=$true } |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'wal-preservation.json')
+
 $catalogFixtures = [ordered]@{
     original = ''
     updated = "UPDATE ZDOCUMENTCONTENT SET ZREVISION=2; INSERT INTO ZVARIANT VALUES (2, '33333333-3333-3333-3333-333333333333', 2);"
@@ -840,6 +934,19 @@ Assert (@(Compare-Object $restoreHashes @((Get-FileHash -LiteralPath $restorePar
 $null = & $restore @faultArgs
 Assert ((Get-FileHash -LiteralPath $faultDestination -Algorithm SHA256).Hash -eq $restoreHashes[0] -and
     @(Get-CatalogLookFiles $faultData (Get-CatalogKey $faultDestination)).Count -gt 0) 'An unmodified restore retries successfully at the same destination'
+
+$lateSidecarRestore = Join-Path $crashFixture 'late-sidecar-restore.ps1'
+[IO.File]::WriteAllText($lateSidecarRestore, $instrumented.Replace($restoreCopy,
+    ($restoreCopy + '; [IO.File]::WriteAllText(($destination + "-journal"), "external journal")')))
+$lateDestination = Join-Path $crashFixture 'late-sidecar.cocatalogdb'
+$lateDataRoot = Join-Path $crashFixture 'late-sidecar-data'
+$failure = $null
+try { $null = & $lateSidecarRestore -BackupDatabase $restorable -DestinationDatabase $lateDestination -UserDataRoot $lateDataRoot -Apply }
+catch { $failure = $_.Exception.Message }
+Assert ($failure -match 'SQLite sidecar' -and !(Test-Path -LiteralPath $lateDestination) -and
+    !(Test-Path -LiteralPath (Get-CatalogRestoreReceiptPath $lateDataRoot $lateDestination)) -and
+    @(Get-CatalogLookFiles $lateDataRoot (Get-CatalogKey $lateDestination)).Count -eq 0 -and
+    [IO.File]::ReadAllText($lateDestination + '-journal') -ceq 'external journal') 'A transaction file appearing during restore staging blocks publication and is preserved'
 
 $afterScope = '[IO.Directory]::Move($staging[$scope], $targets[$scope])'
 $afterCatalog = '[IO.File]::Move($stageCatalog, $destination)'

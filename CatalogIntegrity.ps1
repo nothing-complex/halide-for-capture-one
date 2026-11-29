@@ -4,6 +4,13 @@ function Get-CatalogKey([string] $path) {
     finally { $sha.Dispose() }
 }
 
+function Test-CatalogTransactionFiles([string] $path) {
+    foreach ($suffix in '-wal', '-shm', '-journal') {
+        if (Test-Path -LiteralPath ($path + $suffix)) { return $true }
+    }
+    return $false
+}
+
 function Get-CatalogStateDigest([object[]] $records) {
     [string[]] $lines = @($records | ForEach-Object { $_.path + ':' + $_.sha256 })
     [Array]::Sort($lines, [StringComparer]::Ordinal)

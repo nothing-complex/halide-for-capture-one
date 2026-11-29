@@ -3769,7 +3769,8 @@
         "Fix read-only SQLite integrity and native catalog identification past 259 characters using the escaped Win32 path prefix and SQLite's long-path VFS. The previous PowerShell 7 failure at 269 characters now passes through the complete restore suite. A locked read-only local catalog at 285 characters containing Unicode, a literal percent escape and a hash retains its exact database bytes and creates no sidecars. Both Windows shells pass 170 joint checks.",
         "Restrict backup rotation and deduplication to generated sets with a matching catalog key, ordinary files and a verified look archive. A backup database is hashed before it can be pruned. Preserve manually placed, wrong-catalog and damaged triplets, and reject a linked backup root before staging. Both Windows PowerShell 5.1 and PowerShell 7 pass 172 joint assertions, including the actual junction, five managed generations and exact retained files after interruption.",
         "A timeout in the mandatory network catalog backup stage aborts launch and preserves the verified database, ZIP and manifest. The next backup reclaims the dedicated worker's interrupted stage. Both Windows shells pass 180 joint backup and path assertions using disposable files.",
-        "Archive and restore the exact acknowledged current look even when its predecessor checksum is damaged. Cover a matching mirror, journal-only current, restored catalog bytes and refusal when an outside mirror conflicts. The archive excludes the damaged predecessor and the source pair stays byte-identical. Both Windows shells pass 184 joint backup assertions. A bad current checksum and wrong catalog identity still refuse backup."
+        "Archive and restore the exact acknowledged current look even when its predecessor checksum is damaged. Cover a matching mirror, journal-only current, restored catalog bytes and refusal when an outside mirror conflicts. The archive excludes the damaged predecessor and the source pair stays byte-identical. Both Windows shells pass 184 joint backup assertions. A bad current checksum and wrong catalog identity still refuse backup.",
+        "Exclude saved generations that have SQLite transaction sidecars from deduplication, moved-look discovery and rotation. Recheck both databases after opening restore leases and recheck the destination at receipt and catalog publication. Windows PowerShell 5.1 and PowerShell 7 each pass 195 assertions. A real Windows SQLite child commits a WAL before termination. Preserve the byte-identical historical backup, its archive, manifest, WAL and shared-memory file while rotating to five clean generations. An active SQLite catalog refuses backup. The WAL generation refuses restore, while a clean generation restores its exact catalog bytes. A late rollback journal blocks publication and stays untouched."
       ],
       "evidence_paths": [
         "Start-Spektrafilm.ps1",
@@ -3809,10 +3810,12 @@
         ".test-results/damaged-predecessor-state-20261129.log",
         ".test-results/host-damaged-predecessor-20261129/host-smoke.log",
         "../predecessor-1129-winps/backup.log",
-        "../predecessor-1129-pwsh/backup.log"
+        "../predecessor-1129-pwsh/backup.log",
+        ".test-results/walf5/backup-33d5d29f0bbd48d8bdd04d1e6ffff3df/wal-preservation.json",
+        ".test-results/walf7/backup-15840ad5a11e436089c45344a8f3e9e4/wal-preservation.json"
       ],
       "remaining_work": [
-        "Process termination during backup staging, backup companion publication and restore publication is verified. The synthetic network backup timeout preserves its previous generation. Physical power loss and a real full volume remain open. An orphan archive from the old publication order without a manifest is preserved because its ownership cannot be verified. Verify locked/open and stale SQLite sidecar handling across the host matrix, portable catalog identity and deep paths on a live SMB share."
+        "Process termination during backup staging, backup companion publication and restore publication is verified. The synthetic network backup timeout preserves its previous generation. Physical power loss and a real full volume remain open. An orphan archive from the old publication order without a manifest is preserved because its ownership cannot be verified. Repeat the verified Windows SQLite transaction checks with newer licensed Capture One builds when available. Verify portable catalog identity and deep paths on a live SMB share."
       ],
       "original_acceptance_tests": [
         "Restore into a different directory and verify native and film state for multiple variants.",

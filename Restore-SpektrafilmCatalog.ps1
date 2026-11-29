@@ -124,10 +124,8 @@ function Move-VerifiedDeletedGrain([string] $backup, [string] $destination, [str
         $destinationStream = [IO.File]::Open($destination, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
         $databaseStream = [IO.File]::Open($backup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
         $archiveStream = [IO.File]::Open($lookArchive, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-        foreach ($suffix in '-wal', '-shm', '-journal') {
-            if ((Test-Path -LiteralPath ($destination + $suffix)) -or (Test-Path -LiteralPath ($backup + $suffix))) {
-                throw 'Close the catalog and resolve its SQLite sidecar files before archiving.'
-            }
+        if ((Test-CatalogTransactionFiles $destination) -or (Test-CatalogTransactionFiles $backup)) {
+            throw 'Close the catalog and resolve its SQLite sidecar files before archiving.'
         }
         if ((Get-FileHash -InputStream $databaseStream -Algorithm SHA256).Hash -ne $manifest.catalogSha256 -or
             (Get-FileHash -InputStream $archiveStream -Algorithm SHA256).Hash -ne $manifest.looksSha256) {
@@ -365,10 +363,8 @@ if ($SavedLooksOnly -or $ArchiveDeletedGrain) {
 } elseif (!$resuming -and (Test-Path -LiteralPath $destination)) {
     throw 'Choose a new catalog filename. Restore requires an unused destination.'
 }
-foreach ($suffix in '-wal', '-shm', '-journal') {
-    if ((Test-Path -LiteralPath ($destination + $suffix)) -or (Test-Path -LiteralPath ($backup + $suffix))) {
-        throw 'Close the catalog and resolve its SQLite sidecar files before restoring.'
-    }
+if ((Test-CatalogTransactionFiles $destination) -or (Test-CatalogTransactionFiles $backup)) {
+    throw 'Close the catalog and resolve its SQLite sidecar files before restoring.'
 }
 $manifest = Read-Manifest (Get-PlainPath ($backup + '.manifest.json'))
 $lookArchive = Get-PlainPath ($backup + '.spektrafilm.zip')
@@ -418,14 +414,12 @@ try {
             if (!$AllowUpdatedCatalog) { throw 'The existing catalog bytes differ from this backup. Choose the matching backup generation.' }
             $verifyCatalogIdentity = $true
         }
-        foreach ($suffix in '-wal', '-shm', '-journal') {
-            if (Test-Path -LiteralPath ($destination + $suffix)) {
-                throw 'Close the catalog and resolve its SQLite sidecar files before restoring.'
-            }
-        }
     }
     $databaseStream = [IO.File]::Open($backup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     try {
+        if ((Test-CatalogTransactionFiles $destination) -or (Test-CatalogTransactionFiles $backup)) {
+            throw 'Close the catalog and resolve its SQLite sidecar files before restoring.'
+        }
         if ((Get-FileHash -InputStream $databaseStream -Algorithm SHA256).Hash -ne $manifest.catalogSha256 -or
             (Get-FileHash -InputStream $archiveStream -Algorithm SHA256).Hash -ne $manifest.looksSha256) {
             throw 'Catalog or saved-look archive checksum failed.'
@@ -508,6 +502,9 @@ try {
             throw 'The staged or destination catalog changed. Existing files were preserved.'
         }
     }
+    if (Test-CatalogTransactionFiles $destination) {
+        throw 'Close the catalog and resolve its SQLite sidecar files before restoring.'
+    }
     if (!$resuming) {
         Publish-RestoreReceipt $receiptPath $job
         $journalPublished = $true
@@ -516,7 +513,12 @@ try {
         [IO.Directory]::Move($staging[$scope], $targets[$scope])
     }
     # A full restore publishes the database after its state is ready.
-    if (!$SavedLooksOnly -and !$existingCatalogStream) { [IO.File]::Move($stageCatalog, $destination) }
+    if (!$SavedLooksOnly -and !$existingCatalogStream) {
+        if (Test-CatalogTransactionFiles $destination) {
+            throw 'Close the catalog and resolve its SQLite sidecar files before restoring.'
+        }
+        [IO.File]::Move($stageCatalog, $destination)
+    }
     [IO.File]::Delete($receiptPath)
     if ($SavedLooksOnly) { Write-Output "Restored saved looks for the verified catalog: $destination" }
     else { Write-Output "Restored verified catalog and saved looks: $destination" }

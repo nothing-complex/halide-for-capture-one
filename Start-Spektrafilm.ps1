@@ -132,10 +132,8 @@ function Exit-SpektrafilmLaunch([Threading.Mutex] $Lease) {
 
 function Confirm-CatalogIsIdle([string] $path) {
     Confirm-CaptureOneIsClosed
-    foreach ($suffix in @('-wal', '-shm', '-journal')) {
-        if (Test-Path -LiteralPath "$path$suffix") {
-            throw "Capture One left catalog transaction files. Open the catalog in Capture One normally, close it, then launch $appName again."
-        }
+    if (Test-CatalogTransactionFiles $path) {
+        throw "Capture One left catalog transaction files. Open the catalog in Capture One normally, close it, then launch $appName again."
     }
 }
 
@@ -365,7 +363,8 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
         # foreign manifest, linked file, or damaged look archive stays intact.
         $existing = @(foreach ($database in Get-ChildItem -LiteralPath $folder -Filter '*.cocatalogdb' -File | Sort-Object Name -Descending) {
             if ($database.Name -notmatch ($databaseName + '$') -or
-                ($database.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+                ($database.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                (Test-CatalogTransactionFiles $database.FullName)) { continue }
             $manifestPath = $database.FullName + '.manifest.json'
             $manifest = Read-LookRecoveryManifest $manifestPath
             if (!$manifest -or $manifest.catalogKey -ine $catalogKey -or
@@ -385,7 +384,8 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
             try { $verifiedDatabase = $catalogHash -eq (Get-FileHash -LiteralPath $previous.Database.FullName -Algorithm SHA256 -ErrorAction Stop).Hash }
             catch { Write-Verbose "Could not verify the most recent backup database." }
         }
-        if ($verifiedDatabase -and $previousState.stateDigest -eq $looks.stateDigest) {
+        if ($verifiedDatabase -and $previousState.stateDigest -eq $looks.stateDigest -and
+            !(Test-CatalogTransactionFiles $previous.Database.FullName)) {
             return $previous.Database.FullName
         }
         if (!$verifiedDatabase) { Confirm-CatalogIntegrity $tempPath }
@@ -430,6 +430,7 @@ function Save-CatalogBackup([string] $path, [scriptblock] $Clock = { [DateTime]:
                     Write-Verbose "Preserved an older backup with a damaged database at $($older.Database.FullName)."
                     continue
                 }
+                if (Test-CatalogTransactionFiles $older.Database.FullName) { continue }
                 Remove-Item -LiteralPath $older.Database.FullName -ErrorAction Stop
                 Remove-Item -LiteralPath $older.Archive, $older.ManifestPath -ErrorAction Stop
             }
@@ -474,7 +475,8 @@ function Find-CatalogLookBackup([string] $path, [string] $backup) {
         if ($origin.Name -notmatch '^[0-9A-F]{20}$' -or ($origin.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
         foreach ($candidate in Get-ChildItem -LiteralPath $origin.FullName -Filter '*.cocatalogdb' -File -Force |
                 Sort-Object LastWriteTimeUtc, Name -Descending) {
-            if ($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if (($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                (Test-CatalogTransactionFiles $candidate.FullName)) { continue }
             $manifest = Read-LookRecoveryManifest ($candidate.FullName + '.manifest.json')
             if (!$manifest -or !$manifest.catalogKey.StartsWith($origin.Name, [StringComparison]::OrdinalIgnoreCase)) { continue }
             $exact = $manifest.catalogSha256 -eq $selected.catalogSha256
