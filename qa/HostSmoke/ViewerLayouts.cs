@@ -313,6 +313,17 @@ public static partial class StartupHook
             var manager = program.GetProperty("ExternalViewerWindowManager", Flags)!.GetValue(null)!;
             var open = manager.GetType().GetMethods(Flags).Single(method => method.Name == "ShowViewer"
                 && method.GetParameters().Length == 2);
+            var hook = panel.GetType().Assembly.GetType("StartupHook", true)!;
+            var palette = hook.GetField("owner", Flags)!.GetValue(null)!;
+            var previousTab = Prop(palette, "Current")!;
+            var filmTab = hook.GetField("tab", Flags)!.GetValue(null)!;
+            var otherTab = ((IEnumerable)Prop(palette, "Tabs")!).Cast<object>().First(item => !ReferenceEquals(item, filmTab));
+            var selectTab = hook.GetMethod("SelectTab", Flags)!;
+            var renderSession = Field(spatial, "renderSession")!;
+            var workspaceManager = program.GetProperty("WorkspaceManager", Flags)!.GetValue(null)!;
+            var workspace = Prop(workspaceManager, "ActiveWorkspace")!;
+            var viewerWindowSettings = Prop(workspace, "ViewerWindowSettings")!;
+            bool InFullscreen() => Prop(viewerWindowSettings, "Fullscreen") is true;
             var readings = new List<object>();
             try
             {
@@ -328,21 +339,68 @@ public static partial class StartupHook
                     "the external Viewer paints the same cached film frame and retires the main Viewer's paint callback");
                 Record("external-open", first);
 
+                var menu = Prop(external, "ViewerViewMenuCommands")!;
+                var fullscreen = Prop(menu, "FullscreenMode")!;
+                void ToggleFullscreen()
+                {
+                    Call(fullscreen, "Update");
+                    Call(fullscreen, "Execute");
+                }
+                if (InFullscreen())
+                {
+                    ToggleFullscreen();
+                    first = await WaitBound(external, candidates[0], _ => !InFullscreen());
+                }
+                var source = Prop(renderSession, "Source");
+                var openClip = GetClip(first.Attachment);
+                var initialWidth = external.ActualWidth;
+                var initialHeight = external.ActualHeight;
+                external.Width = initialWidth > external.MinWidth + 150 ? initialWidth - 120 : initialWidth + 120;
+                external.Height = initialHeight > external.MinHeight + 150 ? initialHeight - 120 : initialHeight + 120;
+                var resized = await WaitBound(external, candidates[0],
+                    attachment => Math.Abs(external.ActualWidth - initialWidth) >= 80 && GetClip(attachment) != openClip);
+                Check(ReferenceEquals(resized.Frame, first.Frame) && ReferenceEquals(Prop(renderSession, "Source"), source),
+                    "resizing the separate Viewer updates the native film clip without redeveloping the source");
+                Record("external-resize", resized);
+                var resizeClip = GetClip(resized.Attachment);
+
+                ToggleFullscreen();
+                var enlarged = await WaitBound(external, candidates[0],
+                    attachment => InFullscreen() && GetClip(attachment) != resizeClip);
+                Check(ReferenceEquals(enlarged.Frame, first.Frame) && ReferenceEquals(Prop(renderSession, "Source"), source),
+                    "the actual fullscreen command repaints the external film with new geometry and reuses the bitmap and native source");
+                Record("external-fullscreen", enlarged);
+
+                selectTab.Invoke(null, [palette, otherTab]);
+                var hiddenTool = await WaitBound(external, candidates[0],
+                    _ => ReferenceEquals(Prop(palette, "Current"), otherTab));
+                Check(ReferenceEquals(hiddenTool.Frame, enlarged.Frame),
+                    "switching away from the Spektrafilm tool keeps the fullscreen external preview");
+                Record("external-other-tab", hiddenTool);
+
                 selection.Select(candidates[1], candidates[1]);
                 var second = await WaitBound(external, candidates[1]);
                 Check(!ReferenceEquals(first.Frame, second.Frame) && Field(Prop(first.Attachment, "Layer")!, "draw") is null,
                     "the external Viewer promptly replaces the old film when the selected RAW changes");
                 Record("external-selection", second);
+                var fullscreenClip = GetClip(second.Attachment);
+                ToggleFullscreen();
+                var restoredWindow = await WaitBound(external, candidates[1],
+                    attachment => !InFullscreen() && GetClip(attachment) != fullscreenClip);
+                Check(ReferenceEquals(restoredWindow.Frame, second.Frame) && ReferenceEquals(Prop(palette, "Current"), otherTab),
+                    "leaving fullscreen keeps the selected film on the external Viewer with a different tab active");
+                Record("external-windowed", restoredWindow);
 
                 Call(manager, "CloseViewer");
                 var restored = await WaitBound(Grid(), candidates[1]);
-                Check(ReferenceEquals(restored.Frame, second.Frame) && Field(Prop(second.Attachment, "Layer")!, "draw") is null,
+                Check(ReferenceEquals(restored.Frame, restoredWindow.Frame) && Field(Prop(restoredWindow.Attachment, "Layer")!, "draw") is null,
                     "closing the external Viewer resumes the main Viewer with the same film and detaches the closed callback");
                 Record("external-close", restored);
             }
             finally
             {
                 if (Prop(manager, "IsWindowOpened") is true) Call(manager, "CloseViewer");
+                selectTab.Invoke(null, [palette, previousTab]);
                 quality.SelectedItem = previous;
                 File.WriteAllText(Path.Combine(folder, "viewer-external-window.json"), JsonSerializer.Serialize(readings,
                     new JsonSerializerOptions { WriteIndented = true }));
@@ -357,10 +415,15 @@ public static partial class StartupHook
                     width = paint.Frame.PixelWidth,
                     height = paint.Frame.PixelHeight,
                     nativeGrid = Prop(paint.Attachment, "Grid")!.GetType().FullName,
+                    fullscreen = InFullscreen(),
+                    clip = GetClip(paint.Attachment).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 });
             }
 
-            async Task<(object Attachment, BitmapSource Frame)> WaitBound(FrameworkElement surface, Guid variant)
+            static Rect GetClip(object attachment) => (Rect)Prop(Prop(attachment, "Geometry")!, "Clip")!;
+
+            async Task<(object Attachment, BitmapSource Frame)> WaitBound(FrameworkElement surface, Guid variant,
+                Func<object, bool>? geometryReady = null)
             {
                 var started = Stopwatch.GetTimestamp();
                 while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20))
@@ -371,11 +434,13 @@ public static partial class StartupHook
                         && Equals(Prop(attached, "VariantId"), variant) && Field(spatial, "viewerFrame") is BitmapSource bitmap
                         && Math.Max(bitmap.PixelWidth, bitmap.PixelHeight) == 1200
                         && ImageLayers((Visual)Prop(attached, "Painter")!).OfType<BitmapSource>().Any(image => ReferenceEquals(image, bitmap))
-                        && (!ReferenceEquals(grid, Grid()) || Prop(manager, "IsWindowOpened") is false))
+                        && (!ReferenceEquals(grid, Grid()) || Prop(manager, "IsWindowOpened") is false)
+                        && (geometryReady is null || geometryReady(attached)))
                         return (attached, bitmap);
                     await Task.Delay(75);
                 }
-                throw new TimeoutException($"The Viewer did not paint the selected film in the expected grid. State: {Prop(viewer, "UnavailableReason")}");
+                throw new TimeoutException($"The Viewer did not paint the selected film in the expected grid. "
+                    + $"Fullscreen {InFullscreen()}, status {Prop(viewer, "UnavailableReason")}.");
             }
         }
 

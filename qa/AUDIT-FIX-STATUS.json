@@ -3529,7 +3529,8 @@
         "In the native Split View Slider, draw the live film only in the selected After viewer when the host realizes separate complementary clips for the same original and document. Keep native Before, including its composition corrections. Show source continues to mean the current Capture One development before the film effect. Use the existing whole-frame render in the split and restrict film pixel readouts to the native After clip.",
         "Pass 30 licensed Capture One 16.4.6.2414 assertions on the copied four-RAW catalog. Inspect the actual WPF clips and paint tree at three split positions across DNG and NEF, measure film pixel readouts on each side, verify live exposure and selection updates, and restore the original comparison preferences. The donor catalog verifies. The Windows contracts pass 12,709 assertions with the unrelated symlink case skipped for lack of privilege.",
         "A film adjustment to the active selected variant now ends Capture One Full View Before/After through its native controller. Full View still shows the native Before during passive comparison. Split View remains active and paints the live edit only in After. The targeted 16.4.6 fixture passes 35 assertions, restores the native preferences and verifies the donor catalog without exporting images.",
-        "Move the single selected film preview to Capture One’s separate Viewer window when it has one visible grid for the active document. Track the live grid model, item, view and painter together. A 42-check licensed 16.4.6 fixture verifies cached bitmap reuse when opening and closing the window, correct selection change from DNG to NEF inside the window, and cleared native callbacks. The donor verifies and the run exports zero images. Shared discovery accommodates the different WPF container in signed 16.9.1 metadata and compiles against those references. Licensed 16.9 and a physical second monitor remain unverified."
+        "Move the single selected film preview to Capture One’s separate Viewer window when it has one visible grid for the active document. Track the live grid model, item, view and painter together. A 42-check licensed 16.4.6 fixture verifies cached bitmap reuse when opening and closing the window, correct selection change from DNG to NEF inside the window, and cleared native callbacks. The donor verifies and the run exports zero images. Shared discovery accommodates the different WPF container in signed 16.9.1 metadata and compiles against those references. Licensed 16.9 and a physical second monitor remain unverified.",
+        "Pass 46 licensed 16.4.6 layout assertions including actual external Viewer resizing, native fullscreen, switching tool tabs, changing RAWs while the tool tab is hidden, leaving fullscreen and returning to the main Viewer. Inspect the real painted clip and private native fullscreen state. The resized and fullscreen DNG retain the exact same bitmap and developed source. Switch to NEF and keep its frame through closing. The old callback is cleared, the donor verifies and the run creates zero exports."
       ],
       "evidence_paths": [
         "NativePanel/ViewerPreview.cs",
@@ -3546,11 +3547,13 @@
         ".test-results/host-external-viewer-final-20261129/viewer-external-window.json",
         ".test-results/host-external-viewer-final-20261129/host-smoke.log",
         ".test-results/external-viewer-169-reference-20261129/bindings.json",
-        ".test-results/external-viewer-169-reference-20261129/compile.log"
+        ".test-results/external-viewer-169-reference-20261129/compile.log",
+        ".test-results/host-viewer-fullscreen-state-20261129/viewer-external-window.json",
+        ".test-results/host-viewer-fullscreen-state-20261129/host-smoke.log"
       ],
       "remaining_work": [
         "Expand beyond the sole selected attachment only after a shared memory/GPU budget and per-view identity registry are verified.",
-        "Verify virtualization and replacement under Viewer layout churn, layout resize, OS fullscreen, physical secondary display, mixed DPI and tool-tab switching. Confirm layout change event ownership.",
+        "Verify additional virtualization and replacement under Viewer layout churn, main-window fullscreen, physical secondary display and mixed DPI. Confirm layout change event ownership. Separate-window resize, fullscreen and tool-tab switching are verified on the licensed workstation.",
         "Keep unverified comparison modes suspended. Test additional split layouts and simultaneous film-bearing views against original alignment and resource-budget requirements."
       ],
       "original_acceptance_tests": [
