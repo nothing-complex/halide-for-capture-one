@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Configuration;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -40,7 +43,10 @@ internal sealed class ViewerPreview : IDisposable
     private static readonly PropertyInfo? ColorProfileManager = typeof(VariantViewWpf).Assembly.GetType("P1.C1.Program")
         ?.GetProperty("ColorProfileManager", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
     private static readonly PropertyInfo? SelectedProofProfile = ColorProfileManager?.PropertyType.GetProperty("RealProofProfile", Instance);
+    private const string ProofProfileSetting = nameof(ApplicationSettings.ProofProfileFileName143);
     private readonly object window;
+    private readonly ApplicationSettings applicationSettings;
+    private bool selectedNamedProof;
     private readonly byte[] sampleBytes = new byte[4];
     private Attachment? attachment;
     private (BitmapSource Bitmap, ViewerFrameTiming Timing)? firstPaint;
@@ -52,13 +58,27 @@ internal sealed class ViewerPreview : IDisposable
     private bool inspectionEnabled;
     private bool disposed;
 
-    internal ViewerPreview(object window) => this.window = window;
+    internal ViewerPreview(object window)
+    {
+        this.window = window;
+        applicationSettings = ApplicationSettings.Default;
+        selectedNamedProof = HasSavedNamedProof();
+        applicationSettings.PropertyChanged += OnNativeProofSelectionChanged;
+    }
     internal string? UnavailableReason { get; private set; }
     internal bool IsPausedForProofing => UnavailableReason is RecipeProofing or NamedProofing;
     internal bool HasPainted => UnavailableReason is null && attachment is { HasDrawn: true } current
         && ReferenceEquals(current.PaintedBitmap, current.Bitmap) && Availability(current) is null;
     internal event Action? StatusChanged;
     internal event Action<ViewerPixel?>? PixelChanged;
+
+    internal (nint Handle, string? CaptureOneProfile) ReadDisplaySurface()
+    {
+        if (attachment is not { } current || !current.Painter.IsVisible || !current.OwnsView()
+            || PresentationSource.FromVisual(current.Painter) is not HwndSource { IsDisposed: false } source)
+            return default;
+        return (source.Handle, current.View.MonitorInfo?.ColorProfilePath);
+    }
 
     internal double? ProjectedLongEdge(Guid variant) => UnavailableReason is null && attachment is { HasDrawn: true, PaintUnavailable: null } current
         && current.VariantId == variant ? current.ProjectedLongEdge : null;
@@ -268,15 +288,34 @@ internal sealed class ViewerPreview : IDisposable
         return true;
     }
 
-    private static string? ProofingReason(ApplicationSettings settings)
+    private string? ProofingReason(ApplicationSettings settings)
     {
         if (settings.IsProofingRecipeSettings) return RecipeProofing;
-        if (settings.ProofProfileDisabled || string.IsNullOrWhiteSpace(settings.ProofProfileFileName143)) return null;
+        if (!selectedNamedProof || settings.ProofProfileDisabled || string.IsNullOrWhiteSpace(settings.ProofProfileFileName143))
+            return null;
 
-        // Capture One stores the selected profile name and may fail to resolve
-        // it later. Require the actual named profile before pausing the film.
         return ColorProfileManager?.GetValue(null) is { } manager && SelectedProofProfile?.GetValue(manager) is not null
             ? NamedProofing : null;
+    }
+
+    private static bool HasSavedNamedProof()
+    {
+        try
+        {
+            // The application defaults also name a profile. Only the user's
+            // saved value or a live selection counts as opting into this proof.
+            var configuration = ConfigurationManager.OpenExeConfiguration(ConfigurationUserLevel.PerUserRoamingAndLocal);
+            return configuration.GetSection("userSettings/P1.C1.ApplicationSettings") is ClientSettingsSection section
+                && section.Settings.Get(ProofProfileSetting) is { } entry
+                && StringComparer.OrdinalIgnoreCase.Equals(entry.ElementInformation.Source, configuration.FilePath);
+        }
+        catch (ConfigurationErrorsException) { return false; }
+    }
+
+    private void OnNativeProofSelectionChanged(object? sender, PropertyChangedEventArgs change)
+    {
+        if (change.PropertyName == ProofProfileSetting)
+            selectedNamedProof = !string.IsNullOrWhiteSpace(applicationSettings.ProofProfileFileName143);
     }
 
     internal void Suspend(string reason = InactiveDocument)
@@ -374,6 +413,7 @@ internal sealed class ViewerPreview : IDisposable
     public void Dispose()
     {
         disposed = true;
+        applicationSettings.PropertyChanged -= OnNativeProofSelectionChanged;
         DiscardUnpaintedFrame();
         Detach();
         statusNotification?.Abort();
@@ -525,7 +565,7 @@ internal sealed class ViewerPreview : IDisposable
         document is ISelectedCollectionsProvider { PrimarySelectedCollection: ISimpleCollection selection }
         && selection.PrimaryVariant is ICoreVariant variant && variant.UUID == variantId;
 
-    private static string? Availability(Attachment current)
+    private string? Availability(Attachment current)
     {
         var manager = HostDocumentAccess.Current();
         if (manager is null || !ReferenceEquals(current.Document, manager.ActiveDocument())

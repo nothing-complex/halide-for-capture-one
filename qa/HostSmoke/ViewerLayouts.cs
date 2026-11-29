@@ -4,15 +4,21 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 public static partial class StartupHook
 {
+    [DllImport("user32.dll", EntryPoint = "GetAncestor", ExactSpelling = true)]
+    private static extern nint RootWindow(nint window, uint flags);
+
     private static async Task TestViewerLayouts(object panel, object spatial, object window)
     {
         if (!File.Exists(Path.Combine(folder, "Capture One user.config.before-proofing")))
@@ -331,13 +337,19 @@ public static partial class StartupHook
                 quality.SelectedItem = quality.ItemsSource.Cast<object>().Single(item => Prop(item, "Id") is "1200");
                 await RenderLayout(1, 0);
                 var main = (BitmapSource)Field(spatial, "viewerFrame")!;
-                var oldNativeLayer = Prop(Field(viewer, "attachment")!, "Layer")!;
+                var mainAttachment = Field(viewer, "attachment")!;
+                var oldNativeLayer = Prop(mainAttachment, "Layer")!;
+                var mainHandle = ((System.Windows.Forms.Form)window).Handle;
+                CheckDisplayReport("main-before", mainAttachment, mainHandle);
                 open.Invoke(manager, new[] { window, Field(panel, "document") });
                 var external = (Window)Field(manager, "m_viewerWindow")!;
                 var first = await WaitBound(external, candidates[0]);
                 Check(ReferenceEquals(first.Frame, main) && Field(oldNativeLayer, "draw") is null,
                     "the external Viewer paints the same cached film frame and retires the main Viewer's paint callback");
                 Record("external-open", first);
+                var externalHandle = new WindowInteropHelper(external).Handle;
+                Check(externalHandle != 0 && externalHandle != mainHandle, "the separate Viewer owns a distinct native window");
+                CheckDisplayReport("external", first.Attachment, externalHandle);
 
                 var menu = Prop(external, "ViewerViewMenuCommands")!;
                 var fullscreen = Prop(menu, "FullscreenMode")!;
@@ -396,6 +408,14 @@ public static partial class StartupHook
                 Check(ReferenceEquals(restored.Frame, restoredWindow.Frame) && Field(Prop(restoredWindow.Attachment, "Layer")!, "draw") is null,
                     "closing the external Viewer resumes the main Viewer with the same film and detaches the closed callback");
                 Record("external-close", restored);
+                CheckDisplayReport("main-after", restored.Attachment, mainHandle);
+                toggle.IsChecked = false;
+                Check(Field(viewer, "attachment") is null, "the master switch detaches the live Viewer for the report fallback");
+                var fallback = DisplayReport();
+                Check(fallback.GetProperty("WindowsDisplaySource").GetString() == "MainWindow"
+                    && fallback.GetProperty("CaptureOneViewerIccSha256").ValueKind == JsonValueKind.Null,
+                    "the report marks a main-window fallback when the Viewer has no live attachment");
+                File.WriteAllText(Path.Combine(folder, "display-presentation-fallback.json"), fallback.GetRawText());
             }
             finally
             {
@@ -418,6 +438,33 @@ public static partial class StartupHook
                     fullscreen = InFullscreen(),
                     clip = GetClip(paint.Attachment).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 });
+            }
+
+            JsonElement DisplayReport()
+            {
+                using var report = JsonDocument.Parse((string)Call(panel, "BuildSupportDetails")!);
+                Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 5,
+                    "support details use the Viewer display source schema");
+                return report.RootElement.GetProperty("ViewerPresentation").Clone();
+            }
+
+            void CheckDisplayReport(string transition, object attachment, nint expectedRoot)
+            {
+                var target = Call(viewer, "ReadDisplaySurface")!;
+                var hwnd = (nint)Field(target, "Item1")!;
+                var profile = Prop(Prop(Prop(attachment, "View")!, "MonitorInfo")!, "ColorProfilePath") as string;
+                var report = DisplayReport();
+                var hash = report.GetProperty("CaptureOneViewerIccSha256").GetString();
+                var installDirectory = Path.Combine(Environment.SystemDirectory, "spool", "drivers", "color");
+                var expectedHash = profile is not null && Path.IsPathFullyQualified(profile)
+                    && StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(profile), installDirectory)
+                    && File.Exists(profile)
+                    ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(profile))).ToLowerInvariant() : null;
+                Check(hwnd != 0 && RootWindow(hwnd, 2) == expectedRoot && report.GetProperty("WindowsDisplaySource").GetString() == "Viewer"
+                    && report.GetProperty("Encoding").GetString() == "sRGB" && hash == expectedHash
+                    && (profile is null || !report.GetRawText().Contains(profile, StringComparison.OrdinalIgnoreCase)),
+                    $"the {transition} report follows the actual painter window and includes only its installed ICC fingerprint");
+                File.WriteAllText(Path.Combine(folder, $"display-presentation-{transition}.json"), report.GetRawText());
             }
 
             static Rect GetClip(object attachment) => (Rect)Prop(Prop(attachment, "Geometry")!, "Clip")!;

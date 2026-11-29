@@ -2185,9 +2185,11 @@ public static partial class StartupHook
                 "Controls", "Viewer", "ViewerPresentation", "NativeExportBridge", "NativeExportRoute", "LookStorage", "DroppedLogEntries" })
                 && report.RootElement.GetProperty("NativeExportRoute").GetString() == "Spektrafilm",
                 "support details contain only allow-listed versions and states after native Export reconnects");
-            Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 4
+            Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 5
                 && presentation.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.Ordinal)
-                    .SetEquals(new[] { "Encoding", "RecipeProofing", "WindowsDisplayColorMode", "WindowsAssociatedIccSha256", "SpektrafilmAnalysisInput", "CaptureOneAnalysisInput" })
+                    .SetEquals(new[] { "Encoding", "RecipeProofing", "WindowsDisplaySource", "WindowsDisplayColorMode", "WindowsAssociatedIccSha256",
+                        "CaptureOneViewerIccSha256", "SpektrafilmAnalysisInput", "CaptureOneAnalysisInput" })
+                && presentation.GetProperty("WindowsDisplaySource").GetString() is "Unknown" or "Viewer" or "MainWindow"
                 && presentation.GetProperty("Encoding").GetString() == "sRGB"
                 && presentation.GetProperty("WindowsDisplayColorMode").GetString() is "Unknown" or "Sdr" or "WideColor" or "Hdr" or "AdvancedColor"
                 && presentation.GetProperty("SpektrafilmAnalysisInput").GetString() == "SettledViewerPreview"

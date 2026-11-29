@@ -23,8 +23,9 @@ public static partial class StartupHook
             var report = support.RootElement;
             var presentation = report.GetProperty("ViewerPresentation");
             var mode = presentation.GetProperty("WindowsDisplayColorMode").GetString();
-            Check(report.GetProperty("SchemaVersion").GetInt32() == 4
+            Check(report.GetProperty("SchemaVersion").GetInt32() == 5
                 && presentation.GetProperty("Encoding").GetString() == "sRGB"
+                && presentation.GetProperty("WindowsDisplaySource").GetString() is "Viewer" or "MainWindow"
                 && mode is "Unknown" or "Sdr" or "WideColor" or "Hdr" or "AdvancedColor",
                 "the live report distinguishes the Windows display mode from the sRGB Viewer bitmap");
             File.WriteAllText(Path.Combine(folder, "display-presentation.json"), presentation.GetRawText());

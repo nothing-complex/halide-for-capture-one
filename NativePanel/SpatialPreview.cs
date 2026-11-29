@@ -2672,6 +2672,9 @@ internal sealed partial class SpatialPreview : IDisposable
         UpdateViewerStatus();
     }
 
+    internal DisplayProfileDiagnostic.Presentation ReadDisplayPresentation() =>
+        DisplayProfileDiagnostic.Read(window, viewer.ReadDisplaySurface());
+
     private void UpdateViewerStatus()
     {
         if (!enabled || OutputRenderActive)

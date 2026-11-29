@@ -2125,7 +2125,9 @@
         "The support report identifies the published sRGB bitmap encoding, current native Recipe Proofing status and optional SHA-256 of the Windows ICC associated with the host window. The exact host passed 344 and 348 checks across first launch and restart. On the single available display, the report matched a separate GDI probe of the associated standard sRGB profile.",
         "An offscreen WPF DrawImage fixture compares 18 patches with no ICC tag, an attached alternate ICC and an explicit color conversion. The tag alone leaves all drawn codes unchanged with both bundled alternate profiles. The explicit ProPhoto and Linear Rec.2020 transforms change 16 patches each. Independent LittleCMS comparison agrees to one code for ProPhoto and shows two out-of-gamut red differences of 18 and 3 codes for Linear Rec.2020.",
         "Query active Windows display paths for the monitor associated with the actual Viewer window. Report SDR, wide color gamut, HDR, undifferentiated Advanced Color, or Unknown separately from the sRGB bitmap encoding and optional associated profile hash. Mirrored targets must agree and a legacy negative answer on Windows 11 remains Unknown. Pass five focused mode checks and 51 licensed support diagnostics. The Windows 11 fixture reports SDR, the expected associated ICC hash, and a visible sRGB Viewer, with no display preference edits or exported images.",
-        "Pause Spektrafilm Viewer painting and render admission when Capture One resolves an enabled named proof profile independently of the Recipe Proofing toggle. The 35-check licensed 16.4.6 fixture verifies Adobe RGB (1998) and sRGB in the real native proof settings, the native-only drawing, exact cached repaint after disabling proofing and deferred edits without redeveloping the source. The verified donor and preferences are preserved and the run makes zero exports."
+        "Pause Spektrafilm Viewer painting and render admission when Capture One resolves an enabled named proof profile independently of the Recipe Proofing toggle. The 35-check licensed 16.4.6 fixture verifies Adobe RGB (1998) and sRGB in the real native proof settings, the native-only drawing, exact cached repaint after disabling proofing and deferred edits without redeveloping the source. The verified donor and preferences are preserved and the run makes zero exports.",
+        "Use the attached Viewer’s paint window for on-demand Windows display diagnostics and expose its Capture One monitor ICC fingerprint separately. Fall back to the main window only when no live surface is available. Pass 56 licensed 16.4.6 layout checks across the actual main and external HWNDs, with matching Windows and Capture One ICCs on the single SDR display and no exports. The binding compiles against signed 16.9.1 references.",
+        "Reject the implicit Adobe RGB named default as a request to pause the preview. Detect a saved user override or live selected profile. The 56-check layout proves ordinary preview startup, and 35 separate native assertions verify explicitly selected Adobe RGB and sRGB still pause and resume the live display."
       ],
       "evidence_paths": [
         "NativePanel/ViewerPreview.cs",
@@ -2144,7 +2146,11 @@
         ".test-results/host-windows-display-color-20261128/display-presentation.json",
         ".test-results/host-windows-display-color-20261128/host-smoke.log",
         ".test-results/host-named-proof-profiles-20261129/host-smoke.log",
-        ".test-results/host-named-proof-profiles-20261129/native-proofing-profiles.json"
+        ".test-results/host-named-proof-profiles-20261129/native-proofing-profiles.json",
+        ".test-results/host-viewer-display-corrected-20261129/display-presentation-external.json",
+        ".test-results/host-viewer-display-corrected-20261129/display-presentation-fallback.json",
+        ".test-results/host-explicit-proof-profiles-20261129/host-smoke.log",
+        ".test-results/viewer-display-169-reference-20261129/compile.log"
       ],
       "remaining_work": [
         "Present a calibrated chart on a real nonidentity display and measure both the native Viewer and film overlay. Measure live monitor-profile transitions separately from native source revision. Windows reported one active display in the current session. The offscreen WPF fixture establishes bitmap tag behavior before the desktop compositor.",
