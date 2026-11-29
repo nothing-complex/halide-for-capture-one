@@ -54,7 +54,7 @@ internal static class LookGenerationContracts
         File.Delete(primary); // Emulate a journal-only acknowledged edit.
         var recovered = store.ReadOutcome(variant);
         check("a damaged predecessor leaves the latest acknowledged journal look available read-only",
-            recovered is { State: LookLoadState.Recovered, ReadOnly: true, LatestGeneration: true, Look.Look.Exposure: 2.5 }
+            recovered is { State: LookLoadState.Recovered, ReadOnly: true, RecoveryKind: LookRecoveryKind.LatestGeneration, Look.Look.Exposure: 2.5 }
             && !File.Exists(primary) && File.ReadAllBytes(path).SequenceEqual(damaged));
         store.RestoreVerifiedLook(variant, recovered.Look!);
         var preserved = Path.Combine(folder, "Look recovery", store.CatalogIdentity, "Preserved originals");

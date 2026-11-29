@@ -395,6 +395,7 @@ Check("queued development immutable", snapshot.Look.Development["film_gamma"] ==
 Check("queued optics immutable", snapshot.Optics.Numbers["halation-amount"] == 0);
 
 TestPreviousGeneration(store, root, catalog, scratch);
+TestPendingLookConflict();
 
 // Real process exit after a failed primary write, without relying on static state.
 RunChild("--failed-save", root, catalog, id.ToString());
@@ -1287,6 +1288,47 @@ static Process StartChild(params string[] arguments)
         info.ArgumentList.Add(typeof(Program).Assembly.Location);
     foreach (var arg in arguments) info.ArgumentList.Add(arg);
     return Process.Start(info)!;
+}
+
+void TestPendingLookConflict()
+{
+    foreach (var journal in new[] { false, true })
+    {
+        var fixture = Path.Combine(scratch, journal ? "pending-external-journal" : "pending-external-loose");
+        var looks = Path.Combine(fixture, "Variant looks");
+        var variant = Guid.NewGuid();
+        var recoveryStore = new VariantLookStore(looks, catalog, useGenerationWriter: journal);
+        recoveryStore.Queue(variant, Sample(.6));
+        recoveryStore.FlushVariant(variant);
+        var primary = StateFile(looks, variant);
+        RunChild("--failed-save", looks, catalog, variant.ToString());
+        var checkpoint = Path.Combine(fixture, "Look recovery", recoveryStore.CatalogIdentity, $"{variant:N}.pending.json");
+        var pending = File.ReadAllBytes(checkpoint);
+        var external = PanelFiles.EncodeCompactPreset(Sample(.8));
+        File.WriteAllBytes(primary, external);
+        var recovered = recoveryStore.ReadOutcome(variant);
+        Check("a protected movement survives a process exit and remains available read-only after an outside save",
+            recovered is { State: LookLoadState.Recovered, RecoveryKind: LookRecoveryKind.PendingEdit, ReadOnly: true, Look.Look.Exposure: 2.2 }
+            && File.ReadAllBytes(primary).SequenceEqual(external) && File.ReadAllBytes(checkpoint).SequenceEqual(pending));
+        Throws<InvalidDataException>("an ordinary movement cannot replace either side of the conflict",
+            () => recoveryStore.Queue(variant, Sample(1.5)));
+        var changed = JsonNode.Parse(pending)!;
+        changed["Look"]!["Look"]!["Exposure"] = 2.4;
+        var changedBytes = Encoding.UTF8.GetBytes(changed.ToJsonString());
+        File.WriteAllBytes(checkpoint, changedBytes);
+        Throws<InvalidDataException>("explicit restore rejects a changed pending edit after review",
+            () => recoveryStore.RestoreVerifiedLook(variant, recovered.Look!));
+        Check("failed restore leaves the newer checkpoint and external look exact",
+            File.ReadAllBytes(primary).SequenceEqual(external) && File.ReadAllBytes(checkpoint).SequenceEqual(changedBytes));
+        File.WriteAllBytes(checkpoint, pending);
+        recoveryStore.RestoreVerifiedLook(variant, recovered.Look!);
+        var archives = Directory.EnumerateFiles(Path.Combine(fixture, "Look recovery", recoveryStore.CatalogIdentity, "Preserved originals"))
+            .Select(File.ReadAllBytes).ToArray();
+        Check("explicit pending recovery saves the reviewed edit and archives both original byte sequences",
+            File.ReadAllBytes(primary).SequenceEqual(PanelFiles.EncodeCompactPreset(Sample(2.2))) && !File.Exists(checkpoint)
+            && archives.Any(bytes => bytes.SequenceEqual(pending)) && archives.Any(bytes => bytes.SequenceEqual(external)));
+        RunChild("--verify", looks, catalog, variant.ToString(), "2.2");
+    }
 }
 
 void TestPreviousGeneration(VariantLookStore looks, string lookRoot, string catalogPath, string testRoot)

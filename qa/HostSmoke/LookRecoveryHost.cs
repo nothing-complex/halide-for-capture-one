@@ -26,6 +26,7 @@ public static partial class StartupHook
             TestPresetHistory(panel, window, store, variant, exposure, toggle);
             await TestLockedLook(panel, store, variant, exposure, toggle);
             TestDamagedJournalPredecessor(panel, store, variant, exposure, toggle);
+            TestConflictingPendingEdit(panel, store, variant, exposure, toggle);
             TestBlockedLookInputs(panel, store, variant, exposure, toggle);
             toggle.IsChecked = false;
             File.WriteAllText(checkpoint, JsonSerializer.Serialize(new { variant, hash = Hash() }));
@@ -43,6 +44,52 @@ public static partial class StartupHook
                 "the restarted edit session adopts the writable disabled look");
         }
         File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} native look session assertions");
+    }
+
+    private static void TestConflictingPendingEdit(object panel, object store, Guid variant, object exposure, CheckBox toggle)
+    {
+        var property = exposure.GetType().GetProperty("Value", Flags)!;
+        var current = (double)property.GetValue(exposure)!;
+        var primary = (string)Call(store, "GetPath", variant)!;
+        var pending = (string)Call(store, "GetRecoveryPath", variant)!;
+        var root = Path.GetFullPath(folder) + Path.DirectorySeparatorChar;
+        Check(new[] { primary, pending }.All(path => Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            && !File.Exists(pending), "pending-edit conflict uses only the disposable catalog's look files");
+        var before = File.ReadAllBytes(primary);
+        var backup = Path.Combine(folder, "look-before-pending-conflict.json");
+        File.WriteAllBytes(backup, before);
+        Check(File.ReadAllBytes(backup).AsSpan().SequenceEqual(before), "the disposable baseline is backed up before the conflicting edit");
+        var pendingLook = JsonNode.Parse(before)!;
+        pendingLook["Look"]!["Exposure"] = current + .4;
+        var checkpoint = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Version = 1,
+            CatalogKey = Prop(store, "CatalogIdentity"),
+            Variant = variant,
+            BaseHash = Convert.ToHexString(SHA256.HashData(before)),
+            Look = pendingLook,
+        });
+        var outside = JsonNode.Parse(before)!;
+        outside["Look"]!["Exposure"] = current - .4;
+        var outsideBytes = JsonSerializer.SerializeToUtf8Bytes(outside);
+        File.WriteAllBytes(primary, outsideBytes);
+        File.WriteAllBytes(pending, checkpoint);
+        Call(panel, "InvalidateLookSelection");
+        Call(panel, "SyncSelection");
+        var button = (Button)Field(panel, "recoverSavedLook")!;
+        var latest = Prop(Field(panel, "lookEdits")!, "VerifiedRecoveryLook");
+        Check(latest is not null && !toggle.IsEnabled && Equals(property.GetValue(exposure), current + .4)
+            && button.Visibility == Visibility.Visible && Equals(button.Content, "Restore pending edit…"),
+            "the native controls show the protected pending movement and offer an explicit restore");
+        Check(File.ReadAllBytes(primary).SequenceEqual(outsideBytes) && File.ReadAllBytes(pending).SequenceEqual(checkpoint),
+            "opening pending recovery preserves both exact files");
+        Call(panel, "RecoverSelectedLook", variant, latest);
+        var archive = Directory.EnumerateFiles(Path.Combine(folder, "Look recovery"), "*.json", SearchOption.AllDirectories)
+            .Select(File.ReadAllBytes).ToArray();
+        Check(toggle.IsEnabled && Equals(property.GetValue(exposure), current + .4) && !File.Exists(pending)
+            && archive.Any(bytes => bytes.SequenceEqual(checkpoint)) && archive.Any(bytes => bytes.SequenceEqual(outsideBytes)),
+            "native pending restore saves the reviewed movement and keeps both originals available");
+        property.SetValue(exposure, current);
     }
 
     private static void TestDamagedJournalPredecessor(object panel, object store, Guid variant, object exposure, CheckBox toggle)

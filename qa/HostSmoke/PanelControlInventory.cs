@@ -805,7 +805,7 @@ public static partial class StartupHook
                 if (string.IsNullOrWhiteSpace(label))
                     throw new InvalidOperationException($"Unnamed native {kind} in {section}.");
                 if (ReferenceEquals(node, Field(panel, "recoverSavedLook")))
-                    label = "Recover saved look / Restore latest saved look / Restore previous saved look";
+                    label = "Recover saved look / Restore pending edit / Restore latest saved look / Restore previous saved look";
                 if (!bindings.Remove(node, out var bound))
                 {
                     if (!contextual.TryGetValue(label, out var capability))

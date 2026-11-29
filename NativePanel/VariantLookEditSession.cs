@@ -11,7 +11,7 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
 
     internal Guid? Variant => variant;
     internal VariantLook? VerifiedRecoveryLook { get; private set; }
-    internal bool RecoverLatestGeneration { get; private set; }
+    internal LookRecoveryKind RecoveryKind { get; private set; }
     internal bool AwaitingRead => retryAt is not null;
 
     internal bool IsDisabled(Guid selected) => variant == selected && current is { Enabled: false };
@@ -28,7 +28,7 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
         if (outcome.ReadOnly)
         {
             VerifiedRecoveryLook = outcome.Look;
-            RecoverLatestGeneration = outcome.LatestGeneration;
+            RecoveryKind = outcome.RecoveryKind;
         }
         return outcome;
     }
@@ -43,7 +43,7 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
     {
         RequireSelection(selected);
         current = VerifiedRecoveryLook = null;
-        RecoverLatestGeneration = false;
+        RecoveryKind = LookRecoveryKind.None;
         store.ProtectUnreadable(selected, error);
     }
 
@@ -53,7 +53,7 @@ internal sealed class VariantLookEditSession(VariantLookStore store)
         current = null;
         gestureStart = null;
         VerifiedRecoveryLook = null;
-        RecoverLatestGeneration = false;
+        RecoveryKind = LookRecoveryKind.None;
         retryAt = null;
     }
 

@@ -77,6 +77,8 @@ Saved looks are associated with the catalog's path on this computer. The launche
 
 If an older journal entry is damaged and the latest entry still verifies, the panel shows the latest saved look with editing paused. Choose **Restore latest saved look** to resume editing. Spektrafilm preserves the damaged journal in `Look recovery`.
 
+If a pending slider edit conflicts with a look saved outside the panel, you can review the pending settings and choose **Restore pending edit**. Spektrafilm archives both versions before saving your choice.
+
 ## Export at 16 bits
 
 With Spektrafilm enabled, select the photo and one enabled Export Recipe, then open Capture One's **Export** dialog and click **Export**. The exported file contains the film look and the enabled optical effects. For a supported single-photo recipe with a resolved filename and existing destination folder, both **Export** and **Export with Previous Settings** write directly to the recipe destination. The recipe supplies the size, crop, print resolution and local RGB ICC profile. Spektrafilm can deliver **16-bit TIFF**, **16-bit PNG**, **16-bit PSD** and **16-bit PSB**. TIFF delivery from a TIFF recipe inherits its lossless compression setting (Uncompressed, LZW or ZIP). Spektrafilm converts its SDR film output to the destination profile at 16 bits and embeds the exact profile. Choose an RGB profile for this workflow. A recipe with no profile path uses sRGB. [Capture One recipe formats](https://support.captureone.com/hc/en-us/articles/360002646678-Specifying-file-format-in-the-Process-Recipe-tool)

@@ -19,8 +19,9 @@ internal sealed class LookReadUnavailableException(Exception inner)
     : IOException("The saved look is temporarily inaccessible. Spektrafilm will retry loading it. " + inner.Message, inner);
 
 internal enum LookLoadState { Missing, Valid, Recovered, Unsupported, Corrupt, TransientIo }
+internal enum LookRecoveryKind { None, PendingEdit, LatestGeneration, PreviousGeneration }
 internal sealed record LookLoadOutcome(LookLoadState State, VariantLook? Look, string? Detail = null, bool ReadOnly = false,
-    bool LatestGeneration = false);
+    LookRecoveryKind RecoveryKind = LookRecoveryKind.None);
 internal sealed class LookUnsupportedException(string message) : IOException(message);
 
 internal sealed partial class VariantLookStore
@@ -113,12 +114,16 @@ internal sealed partial class VariantLookStore
             }
             catch (InvalidDataException) when (blocked.TryGetValue(variant, out var issue))
             {
-                var verified = ReadVerifiedRecoveryLook(variant, issue, out var latest);
+                var verified = ReadVerifiedRecoveryLook(variant, issue, out var kind);
                 if (verified is null) return new(issue.State, null, issue.Message, ReadOnly: true);
-                var detail = latest ? "Loaded the latest verified Spektrafilm look. Its earlier journal entry is damaged. "
-                    : "Loaded the previous verified Spektrafilm look. ";
+                var detail = kind switch
+                {
+                    LookRecoveryKind.PendingEdit => "Loaded the latest Spektrafilm edit from its recovery file. It conflicts with the saved look. ",
+                    LookRecoveryKind.LatestGeneration => "Loaded the latest verified Spektrafilm look. Its earlier journal entry is damaged. ",
+                    _ => "Loaded the previous verified Spektrafilm look. ",
+                };
                 return new(LookLoadState.Recovered, verified, detail + "Choose Restore to save it again. " + issue.Message,
-                    ReadOnly: true, LatestGeneration: latest);
+                    ReadOnly: true, RecoveryKind: kind);
             }
         }
     }
@@ -147,14 +152,11 @@ internal sealed partial class VariantLookStore
                 var recoveryPath = GetRecoveryPath(variant);
                 RecoveryCheckpoint? recovery;
                 string? recoveryReceipt = null;
-                try { recovery = PanelFiles.ReadPreset<RecoveryCheckpoint>(recoveryPath, out recoveryReceipt); }
+                try { recovery = ReadRecoveryCheckpoint(recoveryPath, variant, out recoveryReceipt); }
                 catch (FileNotFoundException) { recovery = null; }
                 catch (DirectoryNotFoundException) { recovery = null; }
                 if (recovery is not null)
                 {
-                    if (recovery.Version != 1 || recovery.CatalogKey != catalogKey || recovery.Variant != variant)
-                        throw new InvalidDataException("The saved recovery checkpoint has an unsupported identity or version.");
-                    LookStateValidation.Validate(recovery.Look);
                     if (Equivalent(primary, recovery.Look))
                     {
                         // Previous commit succeeded but cleanup failed. Its content is
@@ -317,6 +319,9 @@ internal sealed partial class VariantLookStore
                         { recoveryFailure = recoveryError; }
                     }
                     session.Pending[variant] = pending;
+                    if (pending is { RecoveryDurable: true, RecoveryReceipt: { } receipt }
+                        && blocked.TryGetValue(variant, out var conflict) && conflict.State == LookLoadState.Corrupt)
+                        blocked[variant] = conflict with { PendingRecoveryReceipt = receipt };
                     var detail = checkingRecovery || recoveryFailure is null
                         ? error.Message : $"{error.Message} Recovery could not be saved either: {recoveryFailure.Message}";
                     failures.Add(pending.RecoveryDurable
@@ -358,7 +363,9 @@ internal sealed partial class VariantLookStore
 
     // Only invoked after an explicit user recovery action. Archive both alternatives
     // before replacing either with defaults; a backup failure aborts the reset.
-    internal void ResetBlocked(Guid variant, VariantLook replacement)
+    internal void ResetBlocked(Guid variant, VariantLook replacement) => ResetBlockedCore(variant, replacement, null);
+
+    private void ResetBlockedCore(Guid variant, VariantLook replacement, string? reviewedRecoveryReceipt)
     {
         LookStateValidation.Validate(replacement);
         lock (session)
@@ -378,6 +385,8 @@ internal sealed partial class VariantLookStore
                 throw new InvalidDataException("The saved look changed after it was opened for recovery. Reselect this image before trying again.");
             }
             var previousRecovery = ArchiveFile(GetRecoveryPath(variant), variant, "pending-before-reset");
+            if (reviewedRecoveryReceipt is not null && previousRecovery?.Hash != reviewedRecoveryReceipt)
+                throw new InvalidDataException("The pending edit changed after you reviewed it. Both versions were kept.");
             var edit = PrepareEdit(replacement, baseline) with
                 { KeepPrevious = false, RecoveryReceipt = previousRecovery?.Hash };
             if (journalHash is not null)
@@ -401,10 +410,10 @@ internal sealed partial class VariantLookStore
     {
         lock (session)
         {
-            if (!blocked.TryGetValue(variant, out var issue) || ReadVerifiedRecoveryLook(variant, issue, out _) is not { } latest
+            if (!blocked.TryGetValue(variant, out var issue) || ReadVerifiedRecoveryLook(variant, issue, out var kind) is not { } latest
                 || !Equivalent(latest, expected))
                 throw new InvalidDataException("The verified saved look changed or is no longer available.");
-            ResetBlocked(variant, latest);
+            ResetBlockedCore(variant, latest, kind == LookRecoveryKind.PendingEdit ? issue.PendingRecoveryReceipt : null);
         }
     }
 
@@ -443,6 +452,7 @@ internal sealed partial class VariantLookStore
         var detail = "The original saved look has not been changed.";
         (string Path, string Hash)? archived = null;
         (string Path, string Hash)? archivedJournal = null;
+        string? pendingRecoveryReceipt = null;
         var archivedPrimary = false;
         var journalChecked = false;
         try
@@ -451,7 +461,9 @@ internal sealed partial class VariantLookStore
             archivedPrimary = true;
             archivedJournal = ArchiveFile(generationJournal.PathFor(variant), variant, "unreadable-journal");
             journalChecked = true;
-            ArchiveFile(GetRecoveryPath(variant), variant, "unreadable-recovery");
+            if (ArchiveFile(GetRecoveryPath(variant), variant, "unreadable-recovery") is { } recovery
+                && error is not LookUnsupportedException && ReadMatchingRecovery(variant, recovery.Path, recovery.Hash) is not null)
+                pendingRecoveryReceipt = recovery.Hash;
             if (archived is { } copy) detail += $" A recovery copy is at {copy.Path}.";
         }
         catch (Exception backupError) when (backupError is IOException or UnauthorizedAccessException)
@@ -460,7 +472,8 @@ internal sealed partial class VariantLookStore
         }
         var message = $"{error.Message} {detail} Editing is paused for this image until you restore or reset its saved look.";
         var state = error is LookUnsupportedException ? LookLoadState.Unsupported : LookLoadState.Corrupt;
-        blocked[variant] = new(state, message, canRecoverPrevious, archived?.Hash, archivedPrimary, archivedJournal?.Hash, journalChecked);
+        blocked[variant] = new(state, message, canRecoverPrevious, archived?.Hash, archivedPrimary, archivedJournal?.Hash,
+            journalChecked, pendingRecoveryReceipt);
         return new InvalidDataException(message, error);
     }
 
@@ -510,9 +523,37 @@ internal sealed partial class VariantLookStore
         WritePreviousGeneration(variant, bytes, expectedHash);
     }
 
-    private VariantLook? ReadVerifiedRecoveryLook(Guid variant, BlockedLook issue, out bool latest)
+    private RecoveryCheckpoint ReadRecoveryCheckpoint(string path, Guid variant, out string digest)
     {
-        latest = false;
+        var checkpoint = PanelFiles.ReadPreset<RecoveryCheckpoint>(path, out digest);
+        if (checkpoint.Version != 1 || checkpoint.CatalogKey != catalogKey || checkpoint.Variant != variant
+            || checkpoint.BaseHash is { } hash && (hash.Length != 64 || !hash.All(Uri.IsHexDigit)))
+            throw new InvalidDataException("The saved recovery checkpoint has an unsupported identity, version or source hash.");
+        LookStateValidation.Validate(checkpoint.Look);
+        return checkpoint;
+    }
+
+    private VariantLook? ReadMatchingRecovery(Guid variant, string path, string receipt)
+    {
+        try
+        {
+            var checkpoint = ReadRecoveryCheckpoint(path, variant, out var actual);
+            return StringComparer.Ordinal.Equals(actual, receipt) ? checkpoint.Look : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private VariantLook? ReadVerifiedRecoveryLook(Guid variant, BlockedLook issue, out LookRecoveryKind kind)
+    {
+        if (issue.PendingRecoveryReceipt is { } pending)
+        {
+            kind = LookRecoveryKind.PendingEdit;
+            return ReadMatchingRecovery(variant, GetRecoveryPath(variant), pending);
+        }
+        kind = LookRecoveryKind.PreviousGeneration;
         if (!issue.CanRecoverPrevious) return null;
         try
         {
@@ -520,7 +561,7 @@ internal sealed partial class VariantLookStore
             {
                 var verified = PanelFiles.DecodePreset<VariantLook>(current, CheckVersion);
                 LookStateValidation.Validate(verified);
-                latest = true;
+                kind = LookRecoveryKind.LatestGeneration;
                 return verified;
             }
         }
@@ -696,7 +737,8 @@ internal sealed partial class VariantLookStore
 
     private sealed record CommittedLook(VariantLook Look, string Hash, string LookHash);
     private sealed record BlockedLook(LookLoadState State, string Message, bool CanRecoverPrevious,
-        string? ObservedHash, bool ArchivedPrimary, string? ObservedJournalHash, bool ArchivedJournal);
+        string? ObservedHash, bool ArchivedPrimary, string? ObservedJournalHash, bool ArchivedJournal,
+        string? PendingRecoveryReceipt);
     private sealed record PendingEdit(VariantLook Look, string? BaseHash, byte[] Json, string Hash,
         bool RecoveryDurable = false, bool KeepPrevious = true, string? RecoveryReceipt = null);
     private sealed record RecoveryCheckpoint([property: JsonRequired] int Version, [property: JsonRequired] string CatalogKey,

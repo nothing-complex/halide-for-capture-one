@@ -738,8 +738,13 @@ internal static class SpektraFilmTool
             if (disposed)
                 return;
             var enabled = DisplayedVariant is not null && IsSpektraFilmEnabled;
-            recoverSavedLook.Content = lookEdits.VerifiedRecoveryLook is null ? "Recover saved look…"
-                : lookEdits.RecoverLatestGeneration ? "Restore latest saved look…" : "Restore previous saved look…";
+            recoverSavedLook.Content = lookEdits.RecoveryKind switch
+            {
+                LookRecoveryKind.PendingEdit => "Restore pending edit…",
+                LookRecoveryKind.LatestGeneration => "Restore latest saved look…",
+                LookRecoveryKind.PreviousGeneration => "Restore previous saved look…",
+                _ => "Recover saved look…",
+            };
             recoverSavedLook.Visibility = DisplayedVariant is { } selected && looks.IsBlocked(selected)
                 ? Visibility.Visible : Visibility.Collapsed;
             enableSpektraFilm.IsEnabled = DisplayedVariant is { } variant && StocksReady
@@ -1641,10 +1646,20 @@ internal static class SpektraFilmTool
                 status.Text = "This image has no blocked saved look to reset.";
                 return Task.CompletedTask;
             }
+            var priorChoice = lookEdits.VerifiedRecoveryLook;
+            InvalidateLookSelection();
+            UseSelectedLook(variant);
             var verified = lookEdits.VerifiedRecoveryLook;
+            if (priorChoice is not null && verified is null)
+            {
+                ShowSaveError("The recovery file changed after it was opened. Review the available recovery options again.");
+                return Task.CompletedTask;
+            }
             var prompt = verified is null
                 ? "Reset this image’s Spektrafilm look to defaults? The original file and any recovery edit will be archived before replacement."
-                : "Restore this image’s verified Spektrafilm look? The current file, journal, and any recovery edit will be archived before replacement.";
+                : lookEdits.RecoveryKind == LookRecoveryKind.PendingEdit
+                    ? "Restore this image’s pending edit? The saved look, journal, and recovery file will be archived before replacement."
+                    : "Restore this image’s verified Spektrafilm look? The current file, journal, and any recovery edit will be archived before replacement.";
             if (System.Windows.MessageBox.Show(prompt, StartupHook.ProductName, MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes)
                 return Task.CompletedTask;

@@ -1752,7 +1752,8 @@
         "During explicit recovery, verify and retire the damaged journal through the same Windows file handle. A same-length replacement during recovery survives. The ordinary recovery-checkpoint limit remains 64 KiB, while an explicitly archived larger journal can be retired by exact digest. The retained source passes 1,129 state checks.",
         "Evaluate preserving the actual displaced file with backup-enabled Windows replacement. A real rename after the final guard and immediate process stop preserve both byte sequences. The experimental source passes 1,128 state checks, 141 joint backup checks and 109 first-launch plus 17 restart checks. Its 10,000-edit save p95 is 11.52 ms versus the earlier 3.85 ms storage sample. The replacement experiment was removed from the normal slider-save path because of the latency regression. Keep its exact source patch and measurements for a future amortized design.",
         "When the unlocked journal and mirrored look disagree, resnapshot under the existing variant lease before classifying corruption. An active publisher produces a retryable read. A stable conflict preserves both alternatives. The focused mixed-snapshot fixture holds the real file lease and verifies that the same reader sees the exact newly acknowledged look after release. Pass 1,154 state and recovery checks, including the existing separate-process publication stops.",
-        "Recover the latest independently checksummed journal entry when only the predecessor checksum is damaged and the pair's identity, ordering and record boundaries still verify. The panel presents the exact latest controls read-only. Explicit restore preserves the original pair, writes the latest exact look and resumes normal durable edits. Pass 1,158 state and recovery checks and 114 licensed 16.4.6 look-session checks on launch plus 17 on restart. Physical power and capacity checks remain open."
+        "Recover the latest independently checksummed journal entry when only the predecessor checksum is damaged and the pair's identity, ordering and record boundaries still verify. The panel presents the exact latest controls read-only. Explicit restore preserves the original pair, writes the latest exact look and resumes normal durable edits. Pass 1,158 state and recovery checks and 114 licensed 16.4.6 look-session checks on launch plus 17 on restart. Physical power and capacity checks remain open.",
+        "Offer a protected slider edit for explicit restore when a conflicting outside save prevents automatic recovery. Validate the checkpoint identity and settings and recheck its exact digest at publication. Archive the outside save and pending checkpoint. A stale decision preserves both files. Pass 1,170 state and recovery checks, including a separate process failing its write and exiting for both loose and journal storage. The licensed 16.4.6 fixture passes 119 launch and 17 restart checks, verifies the donor and creates zero photo exports."
       ],
       "evidence_paths": [
         "NativePanel/VariantLookStore.cs",
@@ -1817,6 +1818,8 @@
         ".test-results/reader-publication-20261129/state.log",
         ".test-results/damaged-predecessor-state-20261129.log",
         ".test-results/host-damaged-predecessor-20261129/host-smoke.log",
+        ".test-results/pending-edit-conflict-20261129/state-contracts.log",
+        ".test-results/host-pending-edit-conflict-20261129/host-smoke.log",
         "../predecessor-1129-winps/backup.log",
         "../predecessor-1129-pwsh/backup.log"
       ],
