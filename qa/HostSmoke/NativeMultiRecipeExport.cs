@@ -21,14 +21,14 @@ public static partial class StartupHook
     private const int SmokeExportLongEdge = 1024;
 
     private static async Task TestNativeMultiRecipeExport(object bridge, object panel, object spatial, object window, bool recover,
-        bool overwriteRecovery, bool mixedCollisions, bool smoke)
+        bool overwriteRecovery, bool mixedCollisions, bool smoke, bool stopPreparation)
     {
         var first = ReadSelectedRecipeForTest(bridge, out var suppress);
         var firstName = (string)Prop(first, "Name")!;
         var program = window.GetType().Assembly.GetType("P1.C1.Program", true)!;
         var library = program.GetProperty("DestinationManager", Flags)!.GetValue(null)!;
         var additional = ((IEnumerable)Prop(library, "Destinations")!).Cast<object>()
-            .Where(item => !Equals(Prop(item, "Name"), firstName)).Take(recover || mixedCollisions || smoke ? 1 : 3).ToArray();
+            .Where(item => !Equals(Prop(item, "Name"), firstName)).Take(recover || mixedCollisions || smoke || stopPreparation ? 1 : 3).ToArray();
         var second = additional[0];
         var secondName = (string)Prop(second, "Name")!;
         var document = Field(panel, "document")!;
@@ -74,6 +74,11 @@ public static partial class StartupHook
             {
                 if (overwriteRecovery) await RunOverwriteRecovery();
                 else await RunRecovery();
+                return;
+            }
+            if (stopPreparation)
+            {
+                await StopDuringRecipePreparation();
                 return;
             }
             if (smoke)
@@ -168,6 +173,77 @@ public static partial class StartupHook
             {
                 foreach (var (item, _) in originalValues)
                     suppress.SetValue(item, false);
+            }
+        }
+
+        async Task StopDuringRecipePreparation()
+        {
+            const string checkingSecond = "Checking recipe output 2 of 4…";
+            var output = Path.Combine(folder, "stopped-recipe-preparation");
+            Prepare(output, numberedStem, numberedStem);
+            selection.Select(variants[0], variants[0]);
+            toggle.IsChecked = true;
+            selection.Select(variants[0], variants);
+            Check(Call(bridge, "RequiresSpektrafilm", true) is true, "the two-photo export needs Spektrafilm");
+            var journal = Field(spatial, "exportJobs")!;
+            var activity = Field(spatial, "exportActivity")!;
+            var status = (TextBlock)Field(spatial, "exportStatus")!;
+            var stop = (Button)Field(spatial, "stopExportBatch")!;
+            var changed = activity.GetType().GetEvent("Changed", Flags)!;
+            var confirmed = false;
+            var stopped = false;
+            var closeFromNative = false;
+            Action stopDuringCheck = () =>
+            {
+                if (stopped || status.Text != checkingSecond) return;
+                Check(confirmed && stop.Visibility == Visibility.Visible && Equals(stop.Content, "Stop batch"),
+                    "Stop batch stays available after confirmation and before any image is accepted");
+                Check(!File.Exists((string)Prop(journal, "BatchPath")!), "checking the second output has not published a batch plan");
+                stopped = true;
+                if (closeFromNative) ((Window)Prop(bridge, "Dialog")!).Close();
+                else stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(Prop(activity, "BatchStopped") is true, "the stop action cancels preparation immediately");
+            };
+            changed.GetAddMethod(nonPublic: true)!.Invoke(activity, new object[] { stopDuringCheck });
+            try
+            {
+                await ConfirmAndStop();
+                closeFromNative = true;
+                await ConfirmAndStop();
+            }
+            finally { changed.GetRemoveMethod(nonPublic: true)!.Invoke(activity, new object[] { stopDuringCheck }); }
+            File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native recipe preparation stop assertions");
+
+            async Task ConfirmAndStop()
+            {
+                confirmed = stopped = false;
+                var action = closeFromNative ? "Closing the native dialog" : "Stop batch";
+                ShowNativeExportDialog(bridge, window, normal, () =>
+                {
+                    if (Prop(bridge, "Dialog") is not Window { IsVisible: true } owner
+                        || owner.DataContext is not { } model || Prop(model, "ExportCommand") is not ICommand confirm
+                        || !confirm.CanExecute(null)) return false;
+                    confirmed = true;
+                    confirm.Execute(null);
+                    return true;
+                }, failureAfterHandling: () =>
+                {
+                    if (!closeFromNative && stopped && Prop(activity, "BatchActive") is false
+                        && Prop(bridge, "Dialog") is Window { IsVisible: true } owner)
+                        owner.Close();
+                    return null;
+                }, multiple: true);
+                var wait = Stopwatch.StartNew();
+                while (Prop(bridge, "Busy") is true && wait.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(40);
+                Check(stopped && Prop(bridge, "Busy") is false && Prop(activity, "BatchActive") is false
+                    && stop.Visibility == Visibility.Collapsed && status.Text.Contains("Recipe export canceled.", StringComparison.Ordinal),
+                    $"{action} settles the native command and reports cancellation");
+                Check(!File.Exists((string)Prop(journal, "BatchPath")!)
+                    && !Directory.Exists(Path.Combine(folder, "Export jobs"))
+                    && !Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).Any(),
+                    $"{action} writes no journal, receipt or photo");
+                Check((int)counter.GetValue(document)! == 41 && (int)step.GetValue(document)! == 3,
+                    $"{action} leaves Capture One's Output Counter and increment unchanged");
             }
         }
 

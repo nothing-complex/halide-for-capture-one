@@ -202,6 +202,7 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
             throw new InvalidDataException("This batch is too large to save. Export a smaller selection.");
         lock (FileGate)
         {
+            stop.ThrowIfCancellationRequested();
             Directory.CreateDirectory(Path.GetDirectoryName(BatchPath)!);
             PanelFiles.WriteAtomically(BatchPath, stream => stream.Write(data),
                 beforeCommit: stop.ThrowIfCancellationRequested, discardOnProcessExit: true);

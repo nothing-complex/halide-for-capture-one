@@ -783,6 +783,7 @@ internal sealed partial class SpatialPreview : IDisposable
         string? summary = null;
         SpektraExport.RecipeDelivery? completedDelivery = null;
         var token = exportActivity.BeginBatch(lifetime.Token);
+        if (owner is not null) owner.Closed += StopBatchPreparationOnDialogClose;
         try
         {
             var confirmedRecipe = useRecipeDestination ? HostImageSource.ActiveRecipe(window)
@@ -944,6 +945,7 @@ internal sealed partial class SpatialPreview : IDisposable
             }
             var sharedRoot = hasMultipleRoots || recipeRoots is null ? null : recipeRoots.Values.Single().Identity;
             var plan = ExportBatchPlan.Create(folder, entries.ToArray(), sharedRoot, counter);
+            if (owner is not null) owner.Closed -= StopBatchPreparationOnDialogClose;
             exportJobs.SaveBatch(plan, token);
             interruptedBatch = plan;
             plan = ReserveBatchCounter(plan, token, resuming: false);
@@ -999,6 +1001,7 @@ internal sealed partial class SpatialPreview : IDisposable
         }
         finally
         {
+            if (owner is not null) owner.Closed -= StopBatchPreparationOnDialogClose;
             var deliveryNote = completedDelivery is { } completed
                 ? completed.SavedNote(SpektraExport.FormatFor(completed.Extension), batch: true) : null;
             var details = string.Join(Environment.NewLine, new[] { firstError, deliveryNote }.OfType<string>());
@@ -1009,6 +1012,8 @@ internal sealed partial class SpatialPreview : IDisposable
         // The native confirmation is complete even when every output was skipped.
         return useRecipeDestination ? saved + skipped : saved;
     }
+
+    private void StopBatchPreparationOnDialogClose(object? sender, EventArgs args) => exportActivity.StopBatch(persist: false);
 
     private void RecordBatchSkip(ExportBatchPlan plan, ExportBatchEntry entry)
     {

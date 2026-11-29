@@ -96,6 +96,7 @@ internal sealed partial class SpatialPreview
         var skipped = 0;
         string? message = null;
         ExportRuntimeFingerprint? runtime = null;
+        if (owner is not null) owner.Closed += StopBatchPreparationOnDialogClose;
         try
         {
             var first = document.OutputCounter;
@@ -146,7 +147,10 @@ internal sealed partial class SpatialPreview
             }
             token.ThrowIfCancellationRequested();
             if (disposed || owner is { IsVisible: false } || exportActivity.BatchStopped)
+            {
+                message = "Recipe export canceled.";
                 return 0;
+            }
 
             var roots = await Task.Run(() => jobs.Select(job => job.Source.Snapshot.Recipe!.Location)
                 .DistinctBy(location => location.Root, StringComparer.OrdinalIgnoreCase)
@@ -166,6 +170,7 @@ internal sealed partial class SpatialPreview
             {
                 for (var index = 0; index < total; index++)
                 {
+                    exportActivity.Report(null, $"Checking recipe output {index + 1} of {total}…");
                     token.ThrowIfCancellationRequested();
                     var (source, name) = jobs[index];
                     sourceFingerprint.ReleaseIfDifferent(source.Original);
@@ -206,12 +211,17 @@ internal sealed partial class SpatialPreview
             if (runtime is not null)
                 await Task.Run(() => runtime.VerifyPaths(Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT"), token), token);
             token.ThrowIfCancellationRequested();
-            if (disposed || owner is { IsVisible: false } || exportActivity.BatchStopped) return 0;
+            if (disposed || owner is { IsVisible: false } || exportActivity.BatchStopped)
+            {
+                message = "Recipe export canceled.";
+                return 0;
+            }
             if (needsCounter && document.OutputCounter != first)
                 throw new InvalidOperationException("Capture One’s Output Counter changed. Start Export again.");
             if (range is not null && document.OutputCounterIncrement != step)
                 throw new InvalidOperationException("Capture One’s Output Counter increment changed. Start Export again.");
             var plan = ExportBatchPlan.Create(entries[0].RecipeRoot!.Folder, entries, counter: range);
+            if (owner is not null) owner.Closed -= StopBatchPreparationOnDialogClose;
             exportJobs.SaveBatch(plan, token);
             interruptedBatch = plan;
             plan = ReserveBatchCounter(plan, token, resuming: false);
@@ -280,6 +290,7 @@ internal sealed partial class SpatialPreview
         }
         finally
         {
+            if (owner is not null) owner.Closed -= StopBatchPreparationOnDialogClose;
             runtime?.Dispose();
             var outcome = $"Saved {completed} of {total} recipe files · {skipped} skipped";
             exportActivity.EndBatch(message is null ? outcome : outcome + Environment.NewLine + message);
