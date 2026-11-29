@@ -61,6 +61,16 @@ internal sealed partial class VariantLookStore
     internal bool HasUnprotectedPending { get { lock (session) return session.Pending.Values.Any(edit => !edit.RecoveryDurable); } }
     internal bool HasCommitted(Guid variant) { lock (session) return session.KnownHash.GetValueOrDefault(variant) is not null; }
 
+    internal string? PreviewLookRevision(Guid variant)
+    {
+        lock (session)
+        {
+            if (blocked.ContainsKey(variant)) return null;
+            if (session.Pending.TryGetValue(variant, out var edit)) return edit.Hash;
+            return session.KnownLookHash.TryGetValue(variant, out var hash) ? hash ?? "" : null;
+        }
+    }
+
     internal void RecordVariantIdentity(Guid variant, Guid document, Guid image)
     {
         if (variant == Guid.Empty || document == Guid.Empty || image == Guid.Empty)

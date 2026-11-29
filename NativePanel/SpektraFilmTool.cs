@@ -594,7 +594,7 @@ internal static class SpektraFilmTool
             };
             var exports = new ExportJobJournal(Path.Combine(PanelPreferences.UserDataDirectory(), "Export jobs", looks.CatalogIdentity), StartupHook.Log);
             opticalPreview = SpatialPreview.BuildForPanel(window, document, CurrentSettings, UseSelectedLook, ReadBatchLook,
-                ReadDevelopmentNumber, exports);
+                ReadDevelopmentNumber, exports, looks.PreviewLookRevision);
             layout.Children.Insert(3, opticalPreview.ExportControls);
             opticalPreview.SettingsChanged += SaveLook;
             opticalPreview.SliderGestureActivity += UpdateHistoryGesture;

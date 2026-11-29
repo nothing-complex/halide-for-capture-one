@@ -43,13 +43,15 @@ public static partial class StartupHook
         var originalSplitter = splitter.GetValue(comparison);
         var viewer = Field(spatial, "viewer")!;
         var allFilmFrames = new HashSet<BitmapSource>(ReferenceEqualityComparer.Instance);
+        var comparedFrames = new Dictionary<Guid, BitmapSource>();
         var toggle = (CheckBox)Field(panel, "enableSpektraFilm")!;
         var originalToggle = toggle.IsChecked;
         FrameworkElement Grid() => (FrameworkElement)Prop(Prop(window, "Viewer")!, "VariantGridView")!;
 
-        async Task RenderLayout(int count, int primary)
+        async Task RenderLayout(int count, int primary, params int[] companionSlots)
         {
             var expected = candidates[primary];
+            var companions = companionSlots.ToDictionary(slot => candidates[slot], slot => comparedFrames[candidates[slot]]);
             selection.Select(expected, candidates[..count]);
             var started = Stopwatch.GetTimestamp();
             var lastSeen = "initializing";
@@ -70,11 +72,15 @@ public static partial class StartupHook
                     var expectedPaint = inspected.Single(view => view.Id == expected);
                     var layers = inspected.Select(view => (view.Id, Film: ImageLayers(view.Painter)
                         .OfType<BitmapSource>().Where(allFilmFrames.Contains).ToArray())).ToArray();
+                    lastSeen += $", painted {string.Join(", ", layers.Where(layer => layer.Film.Length > 0).Select(layer => layer.Id))}";
                     if (ReferenceEquals(expectedPaint.Painter, painter) && layers.Single(layer => layer.Id == expected)
                             .Film is [var film] && ReferenceEquals(film, bitmap) &&
-                        layers.Where(layer => layer.Id != expected).All(layer => layer.Film.Length == 0))
+                        layers.Where(layer => layer.Id != expected).All(layer => companions.TryGetValue(layer.Id, out var prior)
+                            ? layer.Film is [var companion] && ReferenceEquals(companion, prior) && !ReferenceEquals(companion, bitmap)
+                            : layer.Film.Length == 0))
                     {
-                        Check(true, $"{count}-image native layout paints only selected variant {primary + 1}, with no stale film layers");
+                        comparedFrames[expected] = bitmap;
+                        Check(true, $"{count}-image native layout routes the active film frame and {companions.Count} retained frame(s) to their own photos");
                         return;
                     }
                 }
@@ -114,7 +120,7 @@ public static partial class StartupHook
                 var before = notices;
                 await RenderLayout(2, 0);
                 Check(notices > before, "adding a second real Capture One view reaches the native collection subscription");
-                await RenderLayout(2, 1);
+                await RenderLayout(2, 1, 0);
                 await Grid().Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                 before = notices;
                 Call(current, "OnViewedVariantsChanged", collection, reset);
@@ -127,6 +133,24 @@ public static partial class StartupHook
                 layoutChanged.GetRemoveMethod(nonPublic: true)!.Invoke(viewer, new object[] { count });
                 deadline.SetValue(spatial, 0L);
             }
+        }
+
+        async Task TestComparisonRevision()
+        {
+            var surfaces = (IDictionary)Field(viewer, "comparisonSurfaces")!;
+            var compared = surfaces[candidates[0]]!;
+            var unchanged = surfaces[candidates[1]]!;
+            var layer = Prop(compared, "Layer")!;
+            var view = Prop(compared, "View")!;
+            var native = Prop(view, "Variant")!;
+            var painter = (Visual)Prop(compared, "Painter")!;
+            Call(Prop(native, "Settings")!, "IncrementHighResCounter");
+            var started = Stopwatch.GetTimestamp();
+            while ((surfaces.Contains(candidates[0]) || ImageLayers(painter).Contains(comparedFrames[candidates[0]]))
+                && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(5)) await Task.Delay(100);
+            Check(!surfaces.Contains(candidates[0]) && ReferenceEquals(surfaces[candidates[1]], unchanged)
+                && Field(layer, "draw") is null && !ImageLayers(painter).Contains(comparedFrames[candidates[0]]),
+                "an inactive photo's native adjustment revision retires only its own cached film surface and callback");
         }
 
         async Task TestSplitComparison()
@@ -590,9 +614,13 @@ public static partial class StartupHook
             toggle.IsChecked = true;
             await RenderLayout(1, 0);
             await TestLayoutSignals();
-            await RenderLayout(4, 1);
-            await RenderLayout(4, 3);
+            await RenderLayout(4, 1, 0);
+            await RenderLayout(4, 3, 0, 1);
+            await TestComparisonRevision();
             await RenderLayout(1, 0);
+            Check(((IDictionary)Field(viewer, "comparisonFrames")!).Count == 0
+                && ((IDictionary)Field(viewer, "comparisonSurfaces")!).Count == 0,
+                "returning to a single image releases comparison frames and their paint callbacks");
             await TestNativeComparison();
             await TestSplitComparison();
             await TestAutoMemoryRefusal();

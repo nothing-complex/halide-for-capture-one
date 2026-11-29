@@ -469,7 +469,7 @@ internal static class HostImageSource
         throw new OperationCanceledException(message);
     }
 
-    private static NativeImageRevision ReadRevision(ICoreVariant variant)
+    internal static NativeImageRevision ReadRevision(ICoreVariant variant)
     {
         var counters = variant.Settings.VariantProcessCounters;
         return new NativeImageRevision(counters.HighResCounter, counters.LowResCounter, counters.SyncCounter);

@@ -142,7 +142,7 @@ internal sealed partial class SpatialPreview : IDisposable
 
     private SpatialPreview(object window, ICaptureOneDocument document, Func<LookSettings?> getSettings, Func<Guid, bool> useSelectedLook,
         Func<Guid, VariantLook> readBatchLook, Func<string, double> readFilmNumber,
-        ExportJobJournal exportJobs)
+        ExportJobJournal exportJobs, Func<Guid, string?> readPreviewLookRevision)
     {
         this.window = window;
         this.document = document;
@@ -152,7 +152,7 @@ internal sealed partial class SpatialPreview : IDisposable
         this.useSelectedLook = useSelectedLook;
         this.exportJobs = exportJobs;
         exportActivity = ExportActivities.GetValue(document, static _ => new ExportActivity());
-        viewer = new ViewerPreview(window);
+        viewer = new ViewerPreview(window, readPreviewLookRevision);
         viewer.StatusChanged += UpdateViewerStatus;
         viewer.LayoutChanged += OnViewerLayoutChanged;
         viewer.PixelChanged += histogram.SetSample;
@@ -288,8 +288,8 @@ internal sealed partial class SpatialPreview : IDisposable
 
     internal static SpatialPreview BuildForPanel(object window, ICaptureOneDocument document, Func<LookSettings?> getSettings,
         Func<Guid, bool> useSelectedLook, Func<Guid, VariantLook> readBatchLook, Func<string, double> readFilmNumber,
-        ExportJobJournal exportJobs) =>
-        new(window, document, getSettings, useSelectedLook, readBatchLook, readFilmNumber, exportJobs);
+        ExportJobJournal exportJobs, Func<Guid, string?> readPreviewLookRevision) =>
+        new(window, document, getSettings, useSelectedLook, readBatchLook, readFilmNumber, exportJobs, readPreviewLookRevision);
 
     internal void VerifyRendererOptions(RendererParameters renderer)
     {
@@ -2114,7 +2114,7 @@ internal sealed partial class SpatialPreview : IDisposable
         var newSelection = activeVariant != selectedVariant;
         if (newSelection)
         {
-            viewer.Clear();
+            viewer.Clear(keepComparisonFrames: true);
             if (renderSession.Pending is not null)
             {
                 renderSession.Pending.Cancel();
@@ -2673,7 +2673,10 @@ internal sealed partial class SpatialPreview : IDisposable
     private void ShowFrame(Guid variant, BitmapSource frame, bool refreshPresentation = false)
     {
         nextViewerCheck = Environment.TickCount64 + 350;
-        viewer.Show(variant, frame, refreshPresentation);
+        var showSource = CompareSource;
+        viewer.Show(variant, frame, refreshPresentation, showSource);
+        if (frameCurrent && !showSource && renderSession.Source?.Description?.Source is { } source && source.VariantId == variant)
+            viewer.RememberComparisonFrame(variant, frame, source.AdjustmentKey);
         UpdateViewerStatus();
     }
 
