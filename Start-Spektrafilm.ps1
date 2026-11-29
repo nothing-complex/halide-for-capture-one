@@ -10,7 +10,8 @@ param(
     [string] $UserDataDirectory,
     [switch] $SkipCatalogLookRecovery,
     [switch] $RecoverUpdatedCatalogLooks,
-    [string[]] $AdditionalCatalogPath
+    [string[]] $AdditionalCatalogPath,
+    [Parameter(DontShow)][ValidateSet('Backup', 'Idle', 'Identity')][string] $NetworkCatalogOperation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ReferencePython.ps1')
 $appName = 'Spektrafilm for Capture One'
 $userData = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'FilmToolsForCaptureOne'
+$networkCatalogLauncher = $PSCommandPath
 
 function Get-CaptureOneExecutable {
     if ($CaptureOnePath) {
@@ -157,6 +159,15 @@ try {
 '@
     $resolver = (Get-Item -LiteralPath 'Function:Get-CatalogPath').ScriptBlock
     $script = 'function Get-CatalogPath {' + $resolver.ToString() + "}`n" + $body
+    $remote = @{SPEKTRAFILM_CATALOG_PROBE_PATH=$path}
+    $result = Invoke-NetworkCatalogWorker $script $remote $TimeoutMilliseconds 'The network catalog did not respond.'
+    if ($result.error) { throw "Could not open the network catalog. $($result.error)" }
+    if (!$result.catalog) { throw 'Spektrafilm could not resolve the network catalog.' }
+    return [string]$result.catalog
+}
+
+function Invoke-NetworkCatalogWorker([string] $script, [hashtable] $variables,
+    [int] $TimeoutMilliseconds, [string] $timeoutMessage) {
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } else { 'pwsh.exe' })
@@ -164,20 +175,21 @@ try {
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8
-    $start.EnvironmentVariables['SPEKTRAFILM_CATALOG_PROBE_PATH'] = $path
+    foreach ($name in $variables.Keys) { $start.EnvironmentVariables[$name] = $variables[$name] }
     [void]$start.EnvironmentVariables.Remove('DOTNET_STARTUP_HOOKS')
     $process = [Diagnostics.Process]::Start($start)
     try {
         $output = $process.StandardOutput.ReadToEndAsync()
+        $errorOutput = $process.StandardError.ReadToEndAsync()
         if (!$process.WaitForExit($TimeoutMilliseconds)) {
-            throw 'The network catalog did not respond. Check the connection and launch Spektrafilm again.'
+            throw "$timeoutMessage Check the connection and launch Spektrafilm again."
         }
-        if ($process.ExitCode -ne 0) { throw 'Spektrafilm could not check the network catalog.' }
-        $result = $output.GetAwaiter().GetResult() | ConvertFrom-Json
-        if ($result.error) { throw "Could not open the network catalog. $($result.error)" }
-        if (!$result.catalog) { throw 'Spektrafilm could not resolve the network catalog.' }
-        return [string]$result.catalog
+        if ($process.ExitCode -ne 0) {
+            throw "Spektrafilm could not check the network catalog. $($errorOutput.GetAwaiter().GetResult().Trim())"
+        }
+        return ($output.GetAwaiter().GetResult() | ConvertFrom-Json)
     } finally {
         try {
             if (!$process.HasExited) { $process.Kill() }
@@ -185,6 +197,47 @@ try {
             if (!$process.HasExited) { throw }
         } finally { $process.Dispose() }
     }
+}
+
+function Invoke-NetworkCatalogOperation([string] $path, [string] $operation, [int] $TimeoutMilliseconds) {
+    $body = @'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+    $output = @(& $env:SPEKTRAFILM_NETWORK_CATALOG_LAUNCHER -NetworkCatalogOperation $env:SPEKTRAFILM_NETWORK_CATALOG_OPERATION `
+        -CatalogPath $env:SPEKTRAFILM_NETWORK_CATALOG_PATH -UserDataDirectory $env:SPEKTRAFILM_NETWORK_CATALOG_DATA 3>&1)
+    $value = @($output | Where-Object { $_ -isnot [Management.Automation.WarningRecord] })
+    if ($value.Count -ne 1) { throw 'The catalog worker did not return a result.' }
+    $warnings = @($output | Where-Object { $_ -is [Management.Automation.WarningRecord] } | ForEach-Object Message)
+    [Console]::Out.WriteLine((@{value=$value[0]; warnings=$warnings} | ConvertTo-Json -Compress))
+} catch {
+    [Console]::Out.WriteLine((@{error=$_.Exception.Message} | ConvertTo-Json -Compress))
+}
+'@
+    $remote = @{
+        SPEKTRAFILM_NETWORK_CATALOG_LAUNCHER = $networkCatalogLauncher
+        SPEKTRAFILM_NETWORK_CATALOG_PATH = $path
+        SPEKTRAFILM_NETWORK_CATALOG_DATA = $userData
+        SPEKTRAFILM_NETWORK_CATALOG_OPERATION = $operation
+    }
+    $timeoutMessage = if ($operation -eq 'Backup') { 'The network catalog backup did not finish in time.' }
+        else { 'The network catalog safety check did not respond.' }
+    $result = Invoke-NetworkCatalogWorker $body $remote $TimeoutMilliseconds $timeoutMessage
+    if ($result.error) { throw $result.error }
+    if (!$result.value) { throw 'Spektrafilm could not prepare the network catalog.' }
+    foreach ($warning in $result.warnings) { Write-Warning $warning }
+    return $result.value
+}
+
+function Save-LaunchCatalogBackup([string] $path) {
+    if (Test-NetworkCatalogPath $path) { Invoke-NetworkCatalogOperation $path 'Backup' 120000 }
+    else { Save-CatalogBackup $path }
+}
+
+function Confirm-LaunchCatalogIsIdle([string] $path) {
+    if (Test-NetworkCatalogPath $path) { $null = Invoke-NetworkCatalogOperation $path 'Idle' 8000 }
+    else { Confirm-CatalogIsIdle $path }
 }
 
 function Test-CatalogLookState([string] $key) {
@@ -490,7 +543,7 @@ function Restore-DiscoveredCatalogLooks {
                 [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
             if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
         }
-        Confirm-CatalogIsIdle $path
+        Confirm-LaunchCatalogIsIdle $path
         $null = & $restoreScript @options -Apply
         if ($newerLocal) { Write-Host "Restored newer local Spektrafilm looks verified against $($match.Database)" }
         else { Write-Host "Restored Spektrafilm looks from $($match.Database)" }
@@ -506,7 +559,7 @@ function Prepare-SpektrafilmCatalog([string] $path, [string] $restoreScript, [sw
     $receipt = Get-CatalogRestoreReceiptPath $userData $path
     $pending = Read-CatalogRestoreReceipt $receipt
     if ($pending) {
-        Confirm-CatalogIsIdle $path
+        Confirm-LaunchCatalogIsIdle $path
         $options = @{
             BackupDatabase=$pending.BackupDatabase; DestinationDatabase=$path; UserDataRoot=$userData
             SavedLooksOnly=$pending.SavedLooksOnly; AllowUpdatedCatalog=$pending.AllowUpdatedCatalog
@@ -515,11 +568,11 @@ function Prepare-SpektrafilmCatalog([string] $path, [string] $restoreScript, [sw
         $null = & $restoreScript @options -Apply
         Write-Host 'Resumed an interrupted Spektrafilm catalog restore.'
     }
-    $backup = Save-CatalogBackup $path
+    $backup = Save-LaunchCatalogBackup $path
     if (!$SkipRecovery) {
         $recovered = Restore-DiscoveredCatalogLooks $path $backup $restoreScript -AcceptUpdated:$AcceptUpdated -AskAboutUpdated:$AskAboutUpdated
         if (Test-Path -LiteralPath $receipt) { throw 'The saved-look restore was interrupted. Close Capture One and launch Spektrafilm again to resume.' }
-        if ($recovered) { $backup = Save-CatalogBackup $path }
+        if ($recovered) { $backup = Save-LaunchCatalogBackup $path }
     }
     return $backup
 }
@@ -541,8 +594,9 @@ function New-CatalogLaunchPlan([string] $primary, [string[]] $additional, [strin
         if ($extraJson.Length -gt 16384) { throw 'The additional catalog paths are too long for one launch.' }
         $identities = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($path in $paths) {
-            Confirm-CatalogIsIdle $path
-            if (!$identities.Add((Get-CatalogStorageIdentity $path))) {
+            $identity = if (Test-NetworkCatalogPath $path) { Invoke-NetworkCatalogOperation $path 'Identity' 8000 }
+                else { Confirm-CatalogIsIdle $path; Get-CatalogStorageIdentity $path }
+            if (!$identities.Add($identity)) {
                 throw 'Select separate catalog files. The same database was selected more than once.'
             }
         }
@@ -551,7 +605,7 @@ function New-CatalogLaunchPlan([string] $primary, [string[]] $additional, [strin
     # looks scoped to each path when the user approves a group of catalogs.
     $options = @{SkipRecovery=($SkipRecovery -or $multiple); AcceptUpdated=$AcceptUpdated; AskAboutUpdated=$AskAboutUpdated}
     $backups = @(foreach ($path in $paths) { Prepare-SpektrafilmCatalog $path $restoreScript @options })
-    foreach ($path in $paths) { Confirm-CatalogIsIdle $path }
+    foreach ($path in $paths) { Confirm-LaunchCatalogIsIdle $path }
     [pscustomobject]@{Primary=$paths[0]; AdditionalJson=$extraJson; Backups=$backups}
 }
 
@@ -598,6 +652,21 @@ function Confirm-VulkanRenderer([string] $renderer) {
         if (!$process.HasExited) { $process.Kill() }
         $process.Dispose()
     }
+}
+
+if ($NetworkCatalogOperation) {
+    if (!$CatalogPath -or !$UserDataDirectory) { throw 'The catalog worker requires a catalog and data directory.' }
+    $userData = $UserDataDirectory
+    if ($NetworkCatalogOperation -eq 'Backup') { Save-CatalogBackup $CatalogPath }
+    else {
+        Confirm-CatalogIsIdle $CatalogPath
+        if ($NetworkCatalogOperation -eq 'Identity') { Get-CatalogStorageIdentity $CatalogPath }
+        else {
+            if (!(Test-Path -LiteralPath $CatalogPath -PathType Leaf)) { throw 'The network catalog is no longer available.' }
+            return $true
+        }
+    }
+    return
 }
 
 try {

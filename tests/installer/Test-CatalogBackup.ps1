@@ -16,6 +16,7 @@ if($errors.Count){throw 'Launcher syntax failed.'}
 foreach($name in @('Test-CatalogLookState','New-LookBackup','Save-CatalogBackup',
         'Read-LookRecoveryManifest','Find-CatalogLookBackup','Test-CurrentBackupLookState','Restore-DiscoveredCatalogLooks',
         'Prepare-SpektrafilmCatalog','Get-CatalogPath','Test-NetworkCatalogPath','Invoke-NetworkCatalogPathProbe',
+        'Invoke-NetworkCatalogWorker','Invoke-NetworkCatalogOperation','Save-LaunchCatalogBackup','Confirm-LaunchCatalogIsIdle',
         'Resolve-LaunchCatalogPath','New-CatalogLaunchPlan')) {
     $definition=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
     . ([scriptblock]::Create($definition.Extent.Text))
@@ -1088,4 +1089,62 @@ finally { if ($child) { $child.Dispose() } }
 Assert ((Invoke-NetworkCatalogPathProbe $probeCatalog) -ceq $probeCatalog -and (Get-FileHash -LiteralPath $probeCatalog).Hash -eq $probeHash) 'Retry after an interrupted lookup reopens the same unchanged database'
 [ordered]@{ loopbackMs=$shareClock.ElapsedMilliseconds; timeoutMs=$timeoutClock.ElapsedMilliseconds; retryVerified=$true; catalogSha256=$probeHash } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'network-catalog-probe.json')
+
+$networkCatalogLauncher = Join-Path $repo 'Start-Spektrafilm.ps1'
+$networkBackup = Invoke-NetworkCatalogOperation $probeCatalog 'Backup' 15000
+$networkParts = @($networkBackup, ($networkBackup + '.spektrafilm.zip'), ($networkBackup + '.manifest.json'))
+$networkHashes = @((Get-FileHash -LiteralPath $networkParts -Algorithm SHA256).Hash)
+Assert ($networkHashes.Count -eq 3 -and $networkHashes[0] -eq $probeHash) 'The catalog worker publishes a verified joint backup for a literal Unicode path'
+Assert ((Invoke-NetworkCatalogOperation $probeCatalog 'Idle' 8000) -and
+    (Invoke-NetworkCatalogOperation $probeCatalog 'Identity' 8000) -eq (Get-CatalogStorageIdentity $probeCatalog)) 'Final and duplicate-file guards use the worker and preserve identity'
+$sidecar = $probeCatalog + '-journal'
+[IO.File]::WriteAllText($sidecar, 'test transaction sidecar')
+try {
+    $guardFailure = $null
+    try { $null = Invoke-NetworkCatalogOperation $probeCatalog 'Idle' 8000 } catch { $guardFailure = $_.Exception.Message }
+    Assert ($guardFailure -match 'left catalog transaction files') 'A sidecar appearing after backup aborts the final catalog check'
+} finally { Remove-Item -LiteralPath $sidecar }
+
+$workerFixture = Join-Path $root 'network-stall'
+[void][IO.Directory]::CreateDirectory($workerFixture)
+Copy-Item -LiteralPath (Join-Path $repo 'CatalogIntegrity.ps1'), (Join-Path $repo 'ReferencePython.ps1') -Destination $workerFixture
+$stallLauncher = Join-Path $workerFixture 'Start-Spektrafilm.ps1'
+$launcherSource = [IO.File]::ReadAllText($networkCatalogLauncher)
+Assert ($launcherSource.Contains($copyDatabase)) 'Network backup fixture found the copy checkpoint'
+$pause = '[IO.File]::WriteAllText($path + ".backup-started", "$PID|${tempPath}"); [Threading.Thread]::Sleep(30000)'
+[IO.File]::WriteAllText($stallLauncher, $launcherSource.Replace($copyDatabase, "$copyDatabase`n            $pause"))
+$networkClassifier = (Get-Item -LiteralPath 'Function:Test-NetworkCatalogPath').ScriptBlock
+$workerRunner = (Get-Item -LiteralPath 'Function:Invoke-NetworkCatalogWorker').ScriptBlock
+$realNetworkLauncher = $networkCatalogLauncher
+$planFailure = $null
+$planResult = $null
+$stallClock = [Diagnostics.Stopwatch]::StartNew()
+try {
+    $networkCatalogLauncher = $stallLauncher
+    Set-Item -Path Function:Test-NetworkCatalogPath -Value { param($path) return $path -ceq $probeCatalog }
+    Set-Item -Path Function:Invoke-NetworkCatalogWorker -Value {
+        param($script, $variables, $TimeoutMilliseconds, $timeoutMessage)
+        if ($variables.SPEKTRAFILM_NETWORK_CATALOG_OPERATION -eq 'Backup') { $TimeoutMilliseconds = 3000 }
+        & $workerRunner $script $variables $TimeoutMilliseconds $timeoutMessage
+    }
+    try { $planResult = New-CatalogLaunchPlan $probeCatalog @() (Join-Path $repo 'Restore-SpektrafilmCatalog.ps1') -SkipRecovery }
+    catch { $planFailure = $_.Exception.Message }
+} finally {
+    Set-Item -Path Function:Test-NetworkCatalogPath -Value $networkClassifier
+    Set-Item -Path Function:Invoke-NetworkCatalogWorker -Value $workerRunner
+    $networkCatalogLauncher = $realNetworkLauncher
+}
+$stallClock.Stop()
+Assert (!$planResult -and $planFailure -match 'backup did not finish in time' -and $stallClock.Elapsed.TotalSeconds -lt 10) 'A stalled network backup aborts the launch plan in bounded time'
+$stallMarker = [IO.File]::ReadAllText($probeCatalog + '.backup-started').Split('|', 2)
+$workerProcess = Get-Process -Id ([int]$stallMarker[0]) -ErrorAction SilentlyContinue
+try { Assert (!$workerProcess -or $workerProcess.WaitForExit(1000)) 'A stalled backup releases the catalog worker' }
+finally { if ($workerProcess) { $workerProcess.Dispose() } }
+$staged = $stallMarker[1]
+Assert ((Test-Path -LiteralPath $staged -PathType Leaf) -and
+    @(Compare-Object $networkHashes @((Get-FileHash -LiteralPath $networkParts -Algorithm SHA256).Hash)).Count -eq 0) 'A stall after staging leaves the previous backup triplet intact'
+Assert ((Invoke-NetworkCatalogOperation $probeCatalog 'Backup' 15000) -ceq $networkBackup -and
+    !(Test-Path -LiteralPath $staged) -and (Get-FileHash -LiteralPath $probeCatalog).Hash -eq $probeHash) 'Retry reclaims owned staging and reuses the verified backup with the source unchanged'
+[ordered]@{ planTimeoutMs=$stallClock.ElapsedMilliseconds; previousTripletVerified=$true; stagingReclaimed=$true } |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'network-catalog-backup.json')
 Write-Output "PASS: $count joint backup assertions. Evidence: $root"

@@ -2691,7 +2691,8 @@
         "The licensed host passes 74 native workspace assertions. A handleless form and disposed form are skipped. Explicit removal of the temporary tab from the live palette restores one Spektrafilm tool and one replacement Export binding while respecting native tab selection. Two real custom workspace transitions restore floating placement and both native export commands produce 16-bit effects output. The two workspace files and original catalog verify.",
         "Pass 85 Capture One 16.4 checks including its actual WinForms Window > Workspace > Default command. The native workspace event fires, one Spektrafilm tab stays attached, the same variant and 1.37 EV look are available, and both native export commands deliver 16-bit output with stacked film and optics. Both original workspace files and the donor catalog verify.",
         "Run the exact extracted audit.35 launcher in Windows PowerShell 5.1 against a unique nonexistent loopback UNC share with an explicit installed host path. It returns the missing-catalog error in 699 ms, with no Capture One process or user-data directory created.",
-        "Bound the launcher's initial UNC and mapped-drive catalog resolution and first read in a dedicated read-only child process. Recognize remembered disconnected mappings and use the existing local and remote backup flow after a successful check. Pass 138 joint and probe checks in each supported PowerShell shell. A simulated 20-second lookup stops at its three-second test deadline and retries against the exact unchanged Unicode path. The full Windows PowerShell 5.1 launcher reports the nonexistent loopback share in 911 ms without starting Capture One or creating its backup root."
+        "Bound the launcher's initial UNC and mapped-drive catalog resolution and first read in a dedicated read-only child process. Recognize remembered disconnected mappings and use the existing local and remote backup flow after a successful check. Pass 138 joint and probe checks in each supported PowerShell shell. A simulated 20-second lookup stops at its three-second test deadline and retries against the exact unchanged Unicode path. The full Windows PowerShell 5.1 launcher reports the nonexistent loopback share in 911 ms without starting Capture One or creating its backup root.",
+        "Bound mandatory network backup to two minutes and post-probe duplicate-file and final idle checks to eight seconds in a dedicated worker. A missing catalog or a transaction sidecar at the final check stops launch. Both Windows PowerShell 5.1 and PowerShell 7 pass 180 assertions. The stalled-copy fixture reaches the stage, stops the launch plan after roughly 3.3 seconds at its test deadline, preserves the previous verified triplet and retries with the source unchanged."
       ],
       "evidence_paths": [
         "NativePanel/HostDocumentAccess.cs",
@@ -2713,10 +2714,14 @@
         "tests/installer/Test-CatalogBackup.ps1",
         ".test-results/net5/backup-5d5d48cbfe24452c9dc50905e8c02dad/network-catalog-probe.json",
         ".test-results/net7/backup-976d5437d284484fabd8c5ea62ed4321/network-catalog-probe.json",
-        ".test-results/launcher-network-20261128/verification.json"
+        ".test-results/launcher-network-20261128/verification.json",
+        "../network-backup-1129-winps/backup.log",
+        "../network-backup-1129-pwsh/backup.log",
+        "../network-backup-1129-winps/backup-8f95713f09b447b98d412d14ae01ba7e/network-catalog-backup.json",
+        "../network-backup-1129-pwsh/backup-31177b25e02049998f574293314bb32f/network-catalog-backup.json"
       ],
       "remaining_work": [
-        "Measure launcher and native host behavior when a reachable share drops after the initial check, during backup or while Capture One owns the catalog. Verify actual SMB reconnect and a real remembered disconnected mapping. Initial remote resolution has an eight-second deadline and the startup hook compares paths lexically without contacting the server."
+        "Measure launcher behavior against an actual SMB transfer when a share drops after lookup, including reconnect from a remembered mapping. Measure native behavior when Capture One already owns the catalog. Saved-look restore retains its approval and existing resume flow, so its own network I/O still needs coverage."
       ],
       "original_acceptance_tests": [
         "measure idle UI thread cost/IO and zero-change work",
@@ -3665,7 +3670,8 @@
         "Reclaim reserved GUID-named backup staging files under the catalog's exclusive backup lock, leaving complete generations, unrelated files and links alone. Terminate a real backup child after it flushes its staged database. The next backup cleans that staging file and reuses the byte-exact database, archive and manifest of its last complete generation. Inject the Windows disk-full error after a partial database write in backup and restore. The test verifies the original error, clean staging, exact prior generation and successful unmodified retry. Pass 149 joint checks each on Windows PowerShell 5.1 and PowerShell 7.",
         "Publish the backup manifest first and the catalog database last. During the next backup, reclaim an uncommitted manifest for the same catalog and any archive matching its SHA-256, while holding the backup lock. Kill a real backup child after both companions are visible and before the catalog rename. Recovery removes its staging and both companions, preserves the previous generation byte-for-byte, and leaves a mismatched archive and manifest alone. Both Windows PowerShell 5.1 and PowerShell 7 pass 167 joint checks.",
         "Fix read-only SQLite integrity and native catalog identification past 259 characters using the escaped Win32 path prefix and SQLite's long-path VFS. The previous PowerShell 7 failure at 269 characters now passes through the complete restore suite. A locked read-only local catalog at 285 characters containing Unicode, a literal percent escape and a hash retains its exact database bytes and creates no sidecars. Both Windows shells pass 170 joint checks.",
-        "Restrict backup rotation and deduplication to generated sets with a matching catalog key, ordinary files and a verified look archive. A backup database is hashed before it can be pruned. Preserve manually placed, wrong-catalog and damaged triplets, and reject a linked backup root before staging. Both Windows PowerShell 5.1 and PowerShell 7 pass 172 joint assertions, including the actual junction, five managed generations and exact retained files after interruption."
+        "Restrict backup rotation and deduplication to generated sets with a matching catalog key, ordinary files and a verified look archive. A backup database is hashed before it can be pruned. Preserve manually placed, wrong-catalog and damaged triplets, and reject a linked backup root before staging. Both Windows PowerShell 5.1 and PowerShell 7 pass 172 joint assertions, including the actual junction, five managed generations and exact retained files after interruption.",
+        "A timeout in the mandatory network catalog backup stage aborts launch and preserves the verified database, ZIP and manifest. The next backup reclaims the dedicated worker's interrupted stage. Both Windows shells pass 180 joint backup and path assertions using disposable files."
       ],
       "evidence_paths": [
         "Start-Spektrafilm.ps1",
@@ -3697,10 +3703,14 @@
         ".test-results/backup-publication-recovery/deep-ps51/catalog-backup.log",
         ".test-results/backup-publication-recovery/deep-ps7/catalog-backup.log",
         "../backup-rotation-1129-winps/backup.log",
-        "../backup-rotation-1129-pwsh/backup.log"
+        "../backup-rotation-1129-pwsh/backup.log",
+        "../network-backup-1129-winps/backup.log",
+        "../network-backup-1129-pwsh/backup.log",
+        "../network-backup-1129-winps/backup-8f95713f09b447b98d412d14ae01ba7e/network-catalog-backup.json",
+        "../network-backup-1129-pwsh/backup-31177b25e02049998f574293314bb32f/network-catalog-backup.json"
       ],
       "remaining_work": [
-        "Process termination during backup staging, backup companion publication and restore publication is verified. A physical power cut and a real full volume remain open. An orphan archive from the old publication order without a manifest is preserved because its ownership cannot be verified. Verify locked/open and stale SQLite sidecar handling across the host matrix, portable catalog identity and deep paths on a live SMB share."
+        "Process termination during backup staging, backup companion publication and restore publication is verified. The synthetic network backup timeout preserves its previous generation. Physical power loss and a real full volume remain open. An orphan archive from the old publication order without a manifest is preserved because its ownership cannot be verified. Verify locked/open and stale SQLite sidecar handling across the host matrix, portable catalog identity and deep paths on a live SMB share."
       ],
       "original_acceptance_tests": [
         "Restore into a different directory and verify native and film state for multiple variants.",
