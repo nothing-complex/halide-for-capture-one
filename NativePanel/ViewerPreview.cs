@@ -49,6 +49,9 @@ internal sealed class ViewerPreview : IDisposable
     private bool selectedNamedProof;
     private readonly byte[] sampleBytes = new byte[4];
     private Attachment? attachment;
+    private Attachment? mirroredAttachment;
+    private IDisposable? mirroredSurfaceLease;
+    private string? lastMirrorError;
     private (BitmapSource Bitmap, ViewerFrameTiming Timing)? firstPaint;
     private (BitmapSource Bitmap, SourceRectangle Bounds, int Width, int Height)? region;
     private IDisposable? regionLease;
@@ -132,7 +135,7 @@ internal sealed class ViewerPreview : IDisposable
             if (ProofingReason(ApplicationSettings.Default) is not null) return null;
             var manager = HostDocumentAccess.Current();
             if (manager?.ActiveDocument() is not { } document || !ApprovedCatalog.IsApproved(manager.ActivePath(), document.Path)
-                || !IsSelected(document, variant) || ReadGrid(document) is not { IsVisible: true } grid
+                || !IsSelected(document, variant) || ReadGrid(document, out _) is not { IsVisible: true } grid
                 || FindVisibleItems(grid, document, variant) is not [{ Item: var item, View: var view }]
                 || !CanPaintAfterView(item, view)
                 || !view.IsEnabled || view.IsMovie || view.BlackWhiteMode
@@ -152,16 +155,21 @@ internal sealed class ViewerPreview : IDisposable
         }
     }
 
-    private FrameworkElement? ReadGrid(ICaptureOneDocument document)
+    private FrameworkElement? ReadGrid(ICaptureOneDocument document, out FrameworkElement? mirror)
     {
-        // The separate Viewer has its own grid. Prefer it only when its live
-        // model belongs to the active document, and keep a single attachment.
+        var main = Get(window, "Viewer") is { } view ? Get(view, "VariantGridView") as FrameworkElement : null;
+        mirror = null;
+        // Keep the separate Viewer as the sizing and regional preview target.
+        // The main Viewer can show the same bitmap on its own native geometry.
         if (ExternalViewerManager?.GetValue(null) is IViewerWindowManager { IsWindowOpened: true } manager
             && ExternalViewerWindow?.DeclaringType?.IsInstanceOfType(manager) == true
             && ExternalViewerWindow.GetValue(manager) is Window { IsVisible: true, WindowState: not WindowState.Minimized } external
             && ReadExternalGrid(external, document) is { } grid)
+        {
+            if (!ReferenceEquals(main, grid)) mirror = main;
             return grid;
-        return Get(window, "Viewer") is { } view ? Get(view, "VariantGridView") as FrameworkElement : null;
+        }
+        return main;
     }
 
     private static VariantGridViewWpf? ReadExternalGrid(Window window, ICaptureOneDocument document)
@@ -213,14 +221,12 @@ internal sealed class ViewerPreview : IDisposable
             var manager = HostDocumentAccess.Current();
             if (manager?.ActiveDocument() is not { } document || !IsSelected(document, variantId))
                 return Unavailable("The selected image changed.");
-            if (ReadGrid(document) is not { IsVisible: true } grid)
+            if (ReadGrid(document, out var mirror) is not { IsVisible: true } grid)
                 return Unavailable(ShowViewer);
             if (GridModelField?.GetValue(grid) is not { } gridModel)
                 return Unavailable("Capture One did not expose its Viewer image list.");
 
-            if (attachment is { } current && current.Grid == grid && current.VariantId == variantId
-                && ReferenceEquals(current.Document, document) && current.View.Variant?.UUID == variantId
-                && current.OwnsView())
+            if (attachment is { } current && Owns(current, grid, document, variantId))
             {
                 var reason = Availability(current) ?? current.PaintUnavailable;
                 var changed = UnavailableReason != reason;
@@ -232,6 +238,7 @@ internal sealed class ViewerPreview : IDisposable
                     current.Bitmap = bitmap;
                     Invalidate(current.View);
                 }
+                RefreshMirror(mirror, document, variantId, bitmap, refreshPresentation || changed);
                 return UnavailableReason is null;
             }
 
@@ -241,28 +248,14 @@ internal sealed class ViewerPreview : IDisposable
                     StartupHook.Log($"Selected Viewer image control unavailable under {DescribeVisuals(grid)}");
                 return Unavailable(UniqueViewRequired);
             }
-            var painter = view.WpfViewer;
-            if (painter is null)
-                return Unavailable("Capture One did not expose the selected image’s Viewer renderer.");
-
             Detach();
-            var readGridDocument = BindGetter<ICaptureOneDocument?>(gridModel, "Document");
-            var readViewedVariants = BindGetter<IReadOnlyList<GridViewItemData>>(gridModel, "ViewedVariants");
-            var attached = new Attachment(this, variantId, document, grid, gridModel, item, view, readGridDocument, readViewedVariants, painter)
-            {
-                Bitmap = bitmap,
-                PaintUnavailable = WaitingForGeometry,
-            };
-            attachment = attached;
-            attached.Layer = NativeViewerFilmLayer.Attach(view, attached.OnPaint);
-            if (attached.Layer is null)
+            if (Attach(grid, gridModel, document, variantId, item, view, bitmap) is not { } attached)
                 return Unavailable("Capture One did not expose a safe paint layer for the live film image.");
-            painter.AddHandler(UIElement.MouseMoveEvent, new MouseEventHandler(OnPointerMoved), handledEventsToo: true);
-            painter.MouseLeave += OnPointerLeft;
-            view.Unloaded += OnViewUnloaded;
+            attachment = attached;
             var unavailable = Availability(attached) ?? attached.PaintUnavailable;
             SetStatus(unavailable);
             Invalidate(view);
+            RefreshMirror(mirror, document, variantId, bitmap, refreshPresentation);
             return unavailable is null;
         }
         catch (Exception error)
@@ -271,6 +264,75 @@ internal sealed class ViewerPreview : IDisposable
             if (UnavailableReason != reason)
                 StartupHook.Log(ErrorMessage(error));
             return Unavailable(reason);
+        }
+    }
+
+    private static bool Owns(Attachment current, FrameworkElement grid, ICaptureOneDocument document, Guid variant) =>
+        ReferenceEquals(current.Grid, grid) && ReferenceEquals(current.Document, document) && current.VariantId == variant
+        && current.View.Variant?.UUID == variant && current.OwnsView();
+
+    private Attachment? Attach(FrameworkElement grid, object gridModel, ICaptureOneDocument document, Guid variant,
+        CompareCapableVariantGridItem item, VariantViewWpf view, BitmapSource bitmap)
+    {
+        if (view.WpfViewer is not { } painter) return null;
+        var readGridDocument = BindGetter<ICaptureOneDocument?>(gridModel, "Document");
+        var readViewedVariants = BindGetter<IReadOnlyList<GridViewItemData>>(gridModel, "ViewedVariants");
+        var attached = new Attachment(this, variant, document, grid, gridModel, item, view, readGridDocument, readViewedVariants, painter)
+        {
+            Bitmap = bitmap,
+            PaintUnavailable = WaitingForGeometry,
+        };
+        attached.Layer = NativeViewerFilmLayer.Attach(view, attached.OnPaint);
+        if (attached.Layer is null) return null;
+        painter.AddHandler(UIElement.MouseMoveEvent, new MouseEventHandler(OnPointerMoved), handledEventsToo: true);
+        painter.MouseLeave += OnPointerLeft;
+        view.Unloaded += OnViewUnloaded;
+        return attached;
+    }
+
+    private void RefreshMirror(FrameworkElement? grid, ICaptureOneDocument document, Guid variant, BitmapSource bitmap, bool refresh)
+    {
+        if (grid is not { IsVisible: true })
+        {
+            DetachMirror();
+            return;
+        }
+        try
+        {
+            if (mirroredAttachment is { } current && Owns(current, grid, document, variant)
+                && current.Bitmap.PixelWidth == bitmap.PixelWidth && current.Bitmap.PixelHeight == bitmap.PixelHeight)
+            {
+                if (refresh || !ReferenceEquals(current.Bitmap, bitmap))
+                {
+                    current.Bitmap = bitmap;
+                    Invalidate(current.View);
+                }
+                return;
+            }
+            DetachMirror();
+            if (GridModelField?.GetValue(grid) is not { } gridModel
+                || FindVisibleItems(grid, document, variant) is not [{ Item: var item, View: var view }])
+                return;
+            // The source and bitmap are shared. Budget one extra packed
+            // surface for WPF to present them in a different native window.
+            mirroredSurfaceLease = ViewerCacheBudget.Shared.TryRetain((long)bitmap.PixelWidth * bitmap.PixelHeight * 4);
+            if (mirroredSurfaceLease is null) return;
+            mirroredAttachment = Attach(grid, gridModel, document, variant, item, view, bitmap);
+            if (mirroredAttachment is null)
+                DetachMirror();
+            else
+            {
+                Invalidate(view);
+                lastMirrorError = null;
+            }
+        }
+        catch (Exception error)
+        {
+            DetachMirror();
+            var reason = ErrorMessage(error);
+            if (lastMirrorError != reason)
+                StartupHook.Log("Could not attach the second Spektrafilm Viewer surface: " + reason);
+            lastMirrorError = reason;
         }
     }
 
@@ -284,6 +346,7 @@ internal sealed class ViewerPreview : IDisposable
         {
             SetStatus(reason);
             if (attachment is { } current) Invalidate(current.View);
+            if (mirroredAttachment is { } mirror) Invalidate(mirror.View);
         }
         return true;
     }
@@ -369,6 +432,8 @@ internal sealed class ViewerPreview : IDisposable
         clippingMask = mask;
         if (attachment is { } current)
             Invalidate(current.View);
+        if (mirroredAttachment is { } mirror)
+            Invalidate(mirror.View);
     }
 
     private void Detach()
@@ -378,6 +443,21 @@ internal sealed class ViewerPreview : IDisposable
         region = null;
         regionLease?.Dispose();
         regionLease = null;
+        DetachMirror();
+        ReleaseAttachment(previous);
+    }
+
+    private void DetachMirror()
+    {
+        var previous = mirroredAttachment;
+        mirroredAttachment = null;
+        mirroredSurfaceLease?.Dispose();
+        mirroredSurfaceLease = null;
+        ReleaseAttachment(previous);
+    }
+
+    private void ReleaseAttachment(Attachment? previous)
+    {
         if (previous is null)
             return;
 
@@ -408,6 +488,8 @@ internal sealed class ViewerPreview : IDisposable
     {
         if (ReferenceEquals(attachment?.View, sender))
             Suspend(ShowViewer);
+        else if (ReferenceEquals(mirroredAttachment?.View, sender))
+            DetachMirror();
     }
 
     public void Dispose()
@@ -425,19 +507,24 @@ internal sealed class ViewerPreview : IDisposable
 
     private void OnPointerMoved(object sender, MouseEventArgs args)
     {
-        if (inspectionEnabled && attachment is { } current && ReferenceEquals(sender, current.Painter))
-            PixelChanged?.Invoke(ReadPixel(args.GetPosition(current.Painter)));
+        if (!inspectionEnabled) return;
+        var current = ReferenceEquals(sender, attachment?.Painter) ? attachment : mirroredAttachment;
+        if (current is not null && ReferenceEquals(sender, current.Painter))
+            PixelChanged?.Invoke(ReadPixelAt(current, args.GetPosition(current.Painter)));
     }
 
     private void OnPointerLeft(object sender, MouseEventArgs args)
     {
-        if (inspectionEnabled && ReferenceEquals(sender, attachment?.Painter))
+        if (inspectionEnabled && (ReferenceEquals(sender, attachment?.Painter) || ReferenceEquals(sender, mirroredAttachment?.Painter)))
             PixelChanged?.Invoke(null);
     }
 
-    internal ViewerPixel? ReadPixel(Point position)
+    internal ViewerPixel? ReadPixel(Point position) =>
+        UnavailableReason is null && attachment is { } current ? ReadPixelAt(current, position) : null;
+
+    private ViewerPixel? ReadPixelAt(Attachment current, Point position)
     {
-        if (UnavailableReason is not null || attachment is not { Geometry: { } geometry } current
+        if (current.PaintUnavailable is not null || current.Geometry is not { } geometry
             || !ReferenceEquals(current.PaintedBitmap, current.Bitmap)
             || current.PaintedRegion is not null
             || current.Bitmap.Format != PixelFormats.Bgra32 || Availability(current) is not null)
@@ -456,14 +543,15 @@ internal sealed class ViewerPreview : IDisposable
 
     private void Paint(Attachment current, PaintEventArgs args)
     {
-        if (!ReferenceEquals(attachment, current))
+        var primary = ReferenceEquals(attachment, current);
+        if (!primary && !ReferenceEquals(mirroredAttachment, current))
             return;
 
         try
         {
             if (Availability(current) is { } reason)
             {
-                SetStatus(reason);
+                if (primary) SetStatus(reason);
                 return;
             }
 
@@ -474,7 +562,8 @@ internal sealed class ViewerPreview : IDisposable
             // full-image corners TL, TR, BR, BL and use its pan/zoom/crop clip.
             if (drawing is null || !TryReadGeometry(current, width, height, out var geometry))
             {
-                SetStatus(current.PaintUnavailable = WaitingForGeometry);
+                current.PaintUnavailable = WaitingForGeometry;
+                if (primary) SetStatus(current.PaintUnavailable);
                 return;
             }
 
@@ -495,7 +584,7 @@ internal sealed class ViewerPreview : IDisposable
             BitmapSource? paintedRegion = null;
             try
             {
-                if (current.Item.BeforeAfterLabelsViewModel is { HasBeforeView: false } && region is { } patch
+                if (primary && current.Item.BeforeAfterLabelsViewModel is { HasBeforeView: false } && region is { } patch
                     && TryReadGeometry(current, patch.Width, patch.Height, out var regionGeometry)
                     && regionGeometry.CanPaintRegion(patch.Width, patch.Height, patch.Bounds))
                 {
@@ -526,19 +615,20 @@ internal sealed class ViewerPreview : IDisposable
             current.PaintedBitmap = current.Bitmap;
             current.PaintedRegion = paintedRegion;
             var painted = paintedRegion ?? current.Bitmap;
-            if (firstPaint is { } pending && ReferenceEquals(pending.Bitmap, painted))
+            if (primary && firstPaint is { } pending && ReferenceEquals(pending.Bitmap, painted))
             {
                 firstPaint = null;
                 pending.Timing.Log(painted.PixelWidth, painted.PixelHeight);
             }
-            SetStatus(null);
+            if (primary) SetStatus(null);
         }
         catch (Exception error)
         {
             const string reason = "Capture One’s Viewer could not draw the live preview.";
-            if (UnavailableReason != reason)
+            if (current.PaintUnavailable != reason)
                 StartupHook.Log(ErrorMessage(error));
-            SetStatus(current.PaintUnavailable = reason);
+            current.PaintUnavailable = reason;
+            if (primary) SetStatus(current.PaintUnavailable);
         }
     }
 

@@ -2576,7 +2576,8 @@
         "Pass 42 licensed assertions for the same 12-visit DNG, NEF, CR3 and ARW sequence at 24–60 MP and three strengths. After drain there were no retained native source objects. The 60 MP strength-only edit exceeded the float-cache limit and took 196 ms in the worker without developing or uploading the source again. In separate matching workloads, sampled combined private memory was 19,918,835,712 bytes in the earlier build and 17,855,168,512 bytes in the current build. The original catalog hash verified.",
         "Release retained Viewer resources when the selection stays unavailable for 1.5 seconds. Cancel the superseded render immediately. A short switch between two licensed 16.4.6 catalog windows reuses the same source, bitmap and worker. A sustained switch makes the 384 MB RGB float input and 96 MB BGRA bitmap collectible while both catalogs are open, clears optional retention and exits the Viewer worker. A cold return re-develops and paints 6000 by 4000 film from native 16-bit input in a new worker. The sampled paint hashes differ after redevelopment, so exact cold-return output stays open. Pass 12,741 Windows Viewer and export assertions.",
         "Coalesce Viewer histogram scans into the running scan and the latest pending frame. Earlier requests no longer retain bitmaps through a linked queue of tasks. The licensed 16.4.6 regression replaces 12 frozen 1024 by 768 images while the dispatcher is busy. After forced collection, only the one in-flight image remains. The latest actual film bitmap publishes matching histogram bins. Pass 57 native Viewer checks including clipping, Show source and compare, without photo exports or donor catalog changes.",
-        "A regional drag on a resident source can fit under a system memory budget below the full-frame transport allowance. The licensed 16.4.6 run paints a 1144 by 765 patch from the existing 2048 by 1365 RGB16 source with 408,982,089 bytes of simulated OS headroom. The previous and new modeled allowances for that request are 402,587,648 and 320,132,288 bytes before the test, respectively. Eight patch cases match settled pixels exactly and preserve alpha. The donor catalog verifies."
+        "A regional drag on a resident source can fit under a system memory budget below the full-frame transport allowance. The licensed 16.4.6 run paints a 1144 by 765 patch from the existing 2048 by 1365 RGB16 source with 408,982,089 bytes of simulated OS headroom. The previous and new modeled allowances for that request are 402,587,648 and 320,132,288 bytes before the test, respectively. Eight patch cases match settled pixels exactly and preserve alpha. The donor catalog verifies.",
+        "Treat a second native display surface as optional and charge its packed footprint to the shared Viewer cache allowance. A scoped full allowance leaves the external Viewer using the exact cached bitmap. Releasing that allowance lets the main Viewer paint the same frame without a new source or worker. Closing the separate window releases the allowance and callback. The licensed 60-check fixture verifies the donor with zero exports."
       ],
       "evidence_paths": [
         "NativePanel/RenderMemoryBudget.cs",
@@ -2620,7 +2621,10 @@
         ".test-results/host-viewer-histogram-residency-20261129/host-smoke.log",
         ".test-results/viewer-regional-memory-20261129.log",
         ".test-results/host-viewer-region-verified-20261129/regional-drag.json",
-        ".test-results/host-viewer-region-verified-20261129/host-smoke.log"
+        ".test-results/host-viewer-region-verified-20261129/host-smoke.log",
+        ".test-results/host-mirrored-viewer-verified-20261129/host-smoke.log",
+        ".test-results/host-mirrored-viewer-verified-20261129/viewer-external-window.json",
+        ".test-results/mirrored-viewer-169-reference-20261129/compile.log"
       ],
       "remaining_work": [
         "Measure simultaneous active licensed Viewer contexts, including separate processes and export overlap. The inactive-window fixture proves parked source, display and worker release, while the existing 100-visit native-resolution workload proves single-Viewer collection.",
@@ -3583,7 +3587,8 @@
         "Pass 30 licensed Capture One 16.4.6.2414 assertions on the copied four-RAW catalog. Inspect the actual WPF clips and paint tree at three split positions across DNG and NEF, measure film pixel readouts on each side, verify live exposure and selection updates, and restore the original comparison preferences. The donor catalog verifies. The Windows contracts pass 12,709 assertions with the unrelated symlink case skipped for lack of privilege.",
         "A film adjustment to the active selected variant now ends Capture One Full View Before/After through its native controller. Full View still shows the native Before during passive comparison. Split View remains active and paints the live edit only in After. The targeted 16.4.6 fixture passes 35 assertions, restores the native preferences and verifies the donor catalog without exporting images.",
         "Move the single selected film preview to Capture One’s separate Viewer window when it has one visible grid for the active document. Track the live grid model, item, view and painter together. A 42-check licensed 16.4.6 fixture verifies cached bitmap reuse when opening and closing the window, correct selection change from DNG to NEF inside the window, and cleared native callbacks. The donor verifies and the run exports zero images. Shared discovery accommodates the different WPF container in signed 16.9.1 metadata and compiles against those references. Licensed 16.9 and a physical second monitor remain unverified.",
-        "Pass 46 licensed 16.4.6 layout assertions including actual external Viewer resizing, native fullscreen, switching tool tabs, changing RAWs while the tool tab is hidden, leaving fullscreen and returning to the main Viewer. Inspect the real painted clip and private native fullscreen state. The resized and fullscreen DNG retain the exact same bitmap and developed source. Switch to NEF and keep its frame through closing. The old callback is cleared, the donor verifies and the run creates zero exports."
+        "Pass 46 licensed 16.4.6 layout assertions including actual external Viewer resizing, native fullscreen, switching tool tabs, changing RAWs while the tool tab is hidden, leaving fullscreen and returning to the main Viewer. Inspect the real painted clip and private native fullscreen state. The resized and fullscreen DNG retain the exact same bitmap and developed source. Switch to NEF and keep its frame through closing. The old callback is cleared, the donor verifies and the run creates zero exports.",
+        "Paint the selected film frame in the main Viewer and separate Viewer at the same time when each grid independently exposes one eligible view of the selected variant. Share one developed source, one worker and one frozen bitmap. The two native surfaces retain separate geometry and pixel sampling. The separate Viewer remains the Auto and regional preview target. Licensed Capture One 16.4.6 passes 60 layout checks including independently painted clips, change of RAW, fullscreen, hidden tool tabs, exact callback teardown and no image exports. The panel also compiles against signed 16.9.1 references."
       ],
       "evidence_paths": [
         "NativePanel/ViewerPreview.cs",
@@ -3602,10 +3607,13 @@
         ".test-results/external-viewer-169-reference-20261129/bindings.json",
         ".test-results/external-viewer-169-reference-20261129/compile.log",
         ".test-results/host-viewer-fullscreen-state-20261129/viewer-external-window.json",
-        ".test-results/host-viewer-fullscreen-state-20261129/host-smoke.log"
+        ".test-results/host-viewer-fullscreen-state-20261129/host-smoke.log",
+        ".test-results/host-mirrored-viewer-verified-20261129/host-smoke.log",
+        ".test-results/host-mirrored-viewer-verified-20261129/viewer-external-window.json",
+        ".test-results/mirrored-viewer-169-reference-20261129/compile.log"
       ],
       "remaining_work": [
-        "Expand beyond the sole selected attachment only after a shared memory/GPU budget and per-view identity registry are verified.",
+        "The two native windows can already show the same selected film frame under a shared surface allowance. Independently rendering different film-bearing variants at once still requires a bounded source and GPU render registry keyed by native view and variant.",
         "Verify additional virtualization and replacement under Viewer layout churn, main-window fullscreen, physical secondary display and mixed DPI. Confirm layout change event ownership. Separate-window resize, fullscreen and tool-tab switching are verified on the licensed workstation.",
         "Keep unverified comparison modes suspended. Test additional split layouts and simultaneous film-bearing views against original alignment and resource-budget requirements."
       ],

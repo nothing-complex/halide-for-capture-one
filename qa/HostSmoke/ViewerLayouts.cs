@@ -341,11 +341,34 @@ public static partial class StartupHook
                 var oldNativeLayer = Prop(mainAttachment, "Layer")!;
                 var mainHandle = ((System.Windows.Forms.Form)window).Handle;
                 CheckDisplayReport("main-before", mainAttachment, mainHandle);
-                open.Invoke(manager, new[] { window, Field(panel, "document") });
-                var external = (Window)Field(manager, "m_viewerWindow")!;
-                var first = await WaitBound(external, candidates[0]);
-                Check(ReferenceEquals(first.Frame, main) && Field(oldNativeLayer, "draw") is null,
-                    "the external Viewer paints the same cached film frame and retires the main Viewer's paint callback");
+                var cacheType = viewer.GetType().Assembly.GetType("ViewerCacheBudget", true)!;
+                var cache = cacheType.GetProperty("Shared", Flags)!.GetValue(null)!;
+                var limit = (long)cacheType.GetField("SharedByteLimit", Flags)!.GetRawConstantValue()!;
+                var nativeSource = Prop(renderSession, "Source");
+                var worker = Prop(renderSession, "Renderer");
+                Window external;
+                (object Attachment, BitmapSource Frame) first;
+                using (var pressure = (IDisposable)Call(cache, "TryRetain", limit - (long)Prop(cache, "RetainedBytes")!)!)
+                {
+                    open.Invoke(manager, new[] { window, Field(panel, "document") });
+                    external = (Window)Field(manager, "m_viewerWindow")!;
+                    first = await WaitBound(external, candidates[0]);
+                    Check(ReferenceEquals(first.Frame, main) && Field(oldNativeLayer, "draw") is null
+                        && Field(viewer, "mirroredAttachment") is null,
+                        "a full optional surface budget keeps the preferred external Viewer on the same cached frame");
+                }
+                var firstMirror = await WaitMirrored(candidates[0], first.Frame);
+                Check(!ReferenceEquals(Prop(firstMirror, "Painter"), Prop(first.Attachment, "Painter"))
+                    && GetClip(firstMirror) != GetClip(first.Attachment) && Field(viewer, "mirroredSurfaceLease") is not null
+                    && ReferenceEquals(Prop(renderSession, "Source"), nativeSource) && ReferenceEquals(Prop(renderSession, "Renderer"), worker),
+                    "both native windows paint one bitmap using separate geometry under the shared surface budget");
+                var mirrorPainter = (Visual)Prop(firstMirror, "Painter")!;
+                var mirrorDpi = VisualTreeHelper.GetDpi(mirrorPainter);
+                var mirrorClip = GetClip(firstMirror);
+                var center = new Point((mirrorClip.Left + mirrorClip.Width / 2) / mirrorDpi.DpiScaleX,
+                    (mirrorClip.Top + mirrorClip.Height / 2) / mirrorDpi.DpiScaleY);
+                Check(Call(viewer, "ReadPixelAt", firstMirror, center) is { } sample && ReferenceEquals(Prop(sample, "Frame"), first.Frame),
+                    "the main Viewer samples the shared bitmap through its own native transform");
                 Record("external-open", first);
                 var externalHandle = new WindowInteropHelper(external).Handle;
                 Check(externalHandle != 0 && externalHandle != mainHandle, "the separate Viewer owns a distinct native window");
@@ -402,11 +425,17 @@ public static partial class StartupHook
                 Check(ReferenceEquals(restoredWindow.Frame, second.Frame) && ReferenceEquals(Prop(palette, "Current"), otherTab),
                     "leaving fullscreen keeps the selected film on the external Viewer with a different tab active");
                 Record("external-windowed", restoredWindow);
+                var secondMirror = await WaitMirrored(candidates[1], restoredWindow.Frame);
+                Check(!ReferenceEquals(firstMirror, secondMirror) && Field(Prop(firstMirror, "Layer")!, "draw") is null,
+                    "the main Viewer replaces its old paint callback and shares only the newly selected RAW's bitmap");
 
                 Call(manager, "CloseViewer");
                 var restored = await WaitBound(Grid(), candidates[1]);
                 Check(ReferenceEquals(restored.Frame, restoredWindow.Frame) && Field(Prop(restoredWindow.Attachment, "Layer")!, "draw") is null,
                     "closing the external Viewer resumes the main Viewer with the same film and detaches the closed callback");
+                Check(Field(viewer, "mirroredAttachment") is null && Field(viewer, "mirroredSurfaceLease") is null
+                    && Field(Prop(secondMirror, "Layer")!, "draw") is null,
+                    "closing the external Viewer retires the second surface's callback and storage allowance");
                 Record("external-close", restored);
                 CheckDisplayReport("main-after", restored.Attachment, mainHandle);
                 toggle.IsChecked = false;
@@ -468,6 +497,21 @@ public static partial class StartupHook
             }
 
             static Rect GetClip(object attachment) => (Rect)Prop(Prop(attachment, "Geometry")!, "Clip")!;
+
+            async Task<object> WaitMirrored(Guid variant, BitmapSource bitmap)
+            {
+                var started = Stopwatch.GetTimestamp();
+                while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(15))
+                {
+                    if (Field(viewer, "mirroredAttachment") is { } current && ReferenceEquals(Prop(current, "Grid"), Grid())
+                        && Equals(Prop(current, "VariantId"), variant) && ReferenceEquals(Prop(current, "PaintedBitmap"), bitmap)
+                        && ImageLayers((Visual)Prop(current, "Painter")!).OfType<BitmapSource>().Any(layer => ReferenceEquals(layer, bitmap)))
+                        return current;
+                    await Task.Delay(75);
+                }
+                throw new TimeoutException($"The main Viewer did not paint the shared film while the separate Viewer was open. "
+                    + $"Grid visible {Grid().IsVisible}, attached {Field(viewer, "mirroredAttachment") is not null}.");
+            }
 
             async Task<(object Attachment, BitmapSource Frame)> WaitBound(FrameworkElement surface, Guid variant,
                 Func<object, bool>? geometryReady = null)
