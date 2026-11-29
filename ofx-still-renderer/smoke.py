@@ -720,35 +720,42 @@ def check_scanner_cache(exe, frame, base):
     stacked = f"{optics} {post}"
     radius = f"{stacked} --scanner-unsharp-radius 55"
     scan = f"{base} --mode scan_inverted --grain-model off {sharpen} --scanner-mtf 40"
+    mtf = (f"{base} --grain-model off --halation-amount 0 --scatter-amount 0 "
+           "--scanner-enabled true --scanner-glare 0 --scanner-unsharp-amount 0 --scanner-mtf 40")
     cases = (
-        (chart, stacked, False, False),
-        (None, f"{stacked} --scanner-unsharp-amount 1.4", True, True),
-        (None, radius, True, False),
-        (None, f"{radius} --color-output-chroma-compression false", True, True),
-        (None, f"{radius} --scanner-unsharp-amount 0", True, False),
-        (None, f"{radius} --scanner-unsharp-amount 1.2", True, True),
-        (None, f"{radius} --scanner-mtf 70", False, False),
-        (None, f"{radius} --scanner-glare .11", False, False),
-        (None, f"{radius} --scanner-white true --scanner-white-level .8", False, False),
-        (None, f"{radius} --print-exposure .2", False, False),
-        (None, f"{radius} --print-diffusion-strength .6", False, False),
-        (None, f"{radius} --grain-seed 391", False, False),
-        (None, f"{radius} --output-color linear_rec709", False, False),
-        (None, f"{radius} --paper kodak_2383", False, False),
-        (None, f"{radius} --input-color prophoto", False, False),
-        (None, f"{radius} --stock fujifilm_provia_100f", False, False),
-        (changed, stacked, False, False),
-        (None, f"{stacked} --scanner-unsharp-amount 1.4", True, True),
-        (changed[:, :-13].copy(), stacked, False, False),
-        (None, f"{stacked} --scanner-unsharp-amount 2.0", True, True),
-        (None, scan, False, False),
-        (None, f"{scan} --scanner-unsharp-amount 1.2", True, True),
-        (None, f"{base} --grain-model off {sharpen} --scanner-glare .11", False, False),
-        (None, f"{base} --grain-model off {sharpen} --scanner-glare .11 --scanner-unsharp-amount 1.4", True, True),
-        (None, f"{base} --grain-model off {sharpen}", False, False),
-        (None, f"{base} --grain-model off {sharpen} --scanner-unsharp-amount 1.4", True, True),
-        (None, f"{base} --grain-model off", False, False),
-        (None, f"{base} --grain-model off {sharpen}", False, False),
+        (chart, stacked, False, False, False),
+        (None, f"{stacked} --scanner-unsharp-amount 1.4", True, True, True),
+        (None, radius, True, False, True),
+        (None, f"{radius} --color-output-chroma-compression false", True, True, True),
+        (None, f"{radius} --scanner-unsharp-amount 0", True, False, True),
+        (None, f"{radius} --scanner-unsharp-amount 1.2", True, True, True),
+        (None, f"{radius} --scanner-mtf 70", False, False, True),
+        (None, f"{radius} --scanner-glare .11", False, False, True),
+        (None, f"{radius} --scanner-glare-blur 0 --scanner-glare-roughness .5", False, False, True),
+        (None, f"{radius} --scanner-white true --scanner-white-level .8", False, False, False),
+        (None, f"{radius} --print-exposure .2", False, False, False),
+        (None, f"{radius} --print-diffusion-strength .6", False, False, False),
+        (None, f"{radius} --grain-seed 391", False, False, False),
+        (None, f"{radius} --output-color linear_rec709", False, False, False),
+        (None, f"{radius} --paper kodak_2383", False, False, False),
+        (None, f"{radius} --input-color prophoto", False, False, False),
+        (None, f"{radius} --stock fujifilm_provia_100f", False, False, False),
+        (changed, stacked, False, False, False),
+        (None, f"{stacked} --scanner-unsharp-amount 1.4", True, True, True),
+        (changed[:, :-13].copy(), stacked, False, False, False),
+        (None, f"{stacked} --scanner-unsharp-amount 2.0", True, True, True),
+        (None, scan, False, False, False),
+        (None, f"{scan} --scanner-unsharp-amount 1.2", True, True, None),
+        (None, f"{base} --grain-model off {sharpen} --scanner-glare .11", False, False, False),
+        (None, f"{base} --grain-model off {sharpen} --scanner-glare .11 --scanner-unsharp-amount 1.4", True, True, True),
+        (None, f"{base} --grain-model off {sharpen}", False, False, True),
+        (None, f"{base} --grain-model off {sharpen} --scanner-unsharp-amount 1.4", True, True, True),
+        (None, f"{base} --grain-model off", False, False, False),
+        (None, f"{base} --grain-model off {sharpen}", False, False, False),
+        (chart, mtf, False, False, False),
+        (None, f"{mtf} --scanner-mtf 60", False, False, True),
+        (None, f"{mtf} --scanner-unsharp-radius 90 --scanner-unsharp-amount .5", False, False, False),
+        (None, f"{mtf} --scanner-unsharp-radius 90 --scanner-unsharp-amount 1.4", True, True, False),
     )
     clean = {key: value for key, value in os.environ.items() if not key.upper().startswith("SPEKTRAFILM_")}
     for tiled, packed in ((False, False), (False, True), (True, True)):
@@ -760,12 +767,12 @@ def check_scanner_cache(exe, frame, base):
         frame_verb, reuse_verb = ("FRAME8", "REUSE8") if packed else ("FRAME", "REUSE")
         packet = b"".join(
             (frame_request(src, options, frame_verb) if src is not None else f"{reuse_verb} {options}\n".encode("ascii"))
-            + b"METRICS\n" for src, options, _, _ in matrix
+            + b"METRICS\n" for src, options, _, _, _ in matrix
         )
         active = run_stream(exe, packet, mode="--native-preview-stream", env=env, timeout=80)
         reference = run_stream(exe, packet, mode="--native-preview-stream", env=forced, timeout=80)
         assert len(active) == len(reference) == len(matrix) * 2
-        for index, (_, options, base_hit, blur_hit) in enumerate(matrix):
+        for index, (_, options, base_hit, blur_hit, print_hit) in enumerate(matrix):
             pixels, metrics = active[2 * index:2 * index + 2]
             expected, full_metrics = reference[2 * index:2 * index + 2]
             assert pixels[0] == metrics[0] == full_metrics[0] == 0, (index, options, pixels[1][:400])
@@ -773,10 +780,12 @@ def check_scanner_cache(exe, frame, base):
             stats, uncached = json.loads(metrics[1]), json.loads(full_metrics[1])
             assert stats["scannerBaseCacheHit"] == (base_hit and not tiled), (index, options, stats)
             assert stats["scannerUnsharpCacheHit"] == (blur_hit and not tiled), (index, options, stats)
-            assert not uncached["scannerBaseCacheHit"] and not uncached["scannerUnsharpCacheHit"]
+            if tiled or print_hit is not None:
+                assert stats["postPrintCacheHit"] == (not tiled and print_hit), (index, options, stats)
+            assert not (uncached["scannerBaseCacheHit"] or uncached["scannerUnsharpCacheHit"] or uncached["postPrintCacheHit"])
             assert stats["transientCachedBytes"] == uncached["transientCachedBytes"], (index, options)
             saved = uncached["passCount"] - stats["passCount"]
-            assert saved >= 2 + 2 * blur_hit if base_hit and not tiled else saved == 0, (index, options, saved)
+            assert saved >= 2 + 2 * blur_hit if not tiled and (base_hit or print_hit) else saved == 0, (index, options, saved)
         print(f"Scanner cache: {len(matrix)} exact {'packed' if packed else 'float'} replies "
               f"with {'tiled' if tiled else 'full-frame'} development and unchanged scratch bytes")
 

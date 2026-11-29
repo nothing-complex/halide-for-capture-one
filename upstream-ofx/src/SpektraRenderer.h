@@ -46,6 +46,7 @@ struct RendererDiagnostics {
   bool meteringCacheHit = false;
   bool negativeDensityCacheHit = false;
   bool grainDensityCacheHit = false;
+  bool postPrintCacheHit = false;
   bool scannerBaseCacheHit = false;
   bool scannerUnsharpCacheHit = false;
   double tiledHalationBoostMs = 0.0;

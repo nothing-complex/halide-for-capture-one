@@ -227,8 +227,12 @@ def run_case(executable, shape, scene, route, repetitions, timeout, simulated_ca
             send_source = iteration == 0 or (source_change_interval > 0 and iteration % source_change_interval == 0)
             mode = ("FRAME8" if packed else "FRAME") if send_source else ("REUSE8" if packed else "REUSE")
             command = (mode, str(width), str(height)) if send_source else (mode,)
-            slider = (("--scanner-unsharp-amount", f"{.5 + iteration % 5 * .3:.2f}") if edit == "scanner-unsharp"
-                      else (f"--{edit}-exposure", f"{iteration % 5 / 10:.1f}"))
+            if edit == "scanner-mtf":
+                slider = ("--scanner-mtf", str(30 + iteration % 5 * 10))
+            elif edit == "scanner-unsharp":
+                slider = ("--scanner-unsharp-amount", f"{.5 + iteration % 5 * .3:.2f}")
+            else:
+                slider = (f"--{edit}-exposure", f"{iteration % 5 / 10:.1f}")
             options = SCENES[scene] + slider
             if before_request is not None:
                 before_request()
@@ -364,7 +368,7 @@ def main():
     parser.add_argument("--size", action="append", type=dimensions)
     parser.add_argument("--route", action="append", choices=("viewer", "export"))
     parser.add_argument("--scene", action="append", choices=SCENES)
-    parser.add_argument("--edit", choices=("film", "print", "scanner-unsharp"), default="film",
+    parser.add_argument("--edit", choices=("film", "print", "scanner-unsharp", "scanner-mtf"), default="film",
                         help="Choose the slider to sweep between requests.")
     parser.add_argument("--repetitions", type=int, default=5)
     parser.add_argument("--case-timeout", type=int, default=180)
@@ -377,7 +381,7 @@ def main():
     parser.add_argument("--disable-grain-density-cache", action="store_true",
                         help="Recompute full-frame grain on every request for comparison.")
     parser.add_argument("--disable-scanner-cache", action="store_true",
-                        help="Recompute the scanner base and sharpening blur for comparison.")
+                        help="Recompute the print image, scanner base and sharpening blur for comparison.")
     parser.add_argument("--source-change-interval", type=int, default=0,
                         help="Alternate two source charts every N requests. Zero uploads only the first source.")
     parser.add_argument("--overlap-preview", type=dimensions,

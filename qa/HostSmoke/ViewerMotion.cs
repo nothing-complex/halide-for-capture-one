@@ -543,7 +543,7 @@ public static partial class StartupHook
         {
             var enabled = (CheckBox)((IDictionary)Field(spatial, "toggles")!)["scanner-enabled"]!;
             var values = (IDictionary)Field(spatial, "values")!;
-            var ids = new[] { "scanner-mtf", "scanner-unsharp-radius", "scanner-unsharp-amount" };
+            var ids = new[] { "scanner-mtf", "scanner-unsharp-radius", "scanner-unsharp-amount", "scanner-glare" };
             var sliders = ids.Select(id => values[id]!).Select(control => (Control: control,
                 Property: control.GetType().GetProperty("Value", Flags)!, Previous: Prop(control, "Value"))).ToArray();
             var previousEnabled = enabled.IsChecked;
@@ -557,6 +557,7 @@ public static partial class StartupHook
                     Set(0, 15d);
                     Set(1, 60d);
                     Set(2, .45d);
+                    Set(3, .03d);
                 });
                 var source = Field(spatial, "source")!;
                 var worker = Field(spatial, "renderer")!;
@@ -564,6 +565,8 @@ public static partial class StartupHook
                 var returned = await Edit(() => Set(2, .45d));
                 var radius = await Edit(() => Set(1, 48d));
                 var mtf = await Edit(() => Set(0, 50d));
+                var hasPostPrintCache = mtf.Metrics.TryGetProperty("postPrintCacheHit", out _);
+                var glare = hasPostPrintCache ? await Edit(() => Set(3, .07d)) : mtf;
                 Check(Prop(source, "BitDepth") is 16 && ReferenceEquals(source, Field(spatial, "source"))
                     && ReferenceEquals(worker, Field(spatial, "renderer")), "native scanner edits use one developed RGB16 source and worker");
                 Check(new[] { amount, returned }.All(frame => Hit(frame.Metrics, "scannerBaseCacheHit")
@@ -575,6 +578,13 @@ public static partial class StartupHook
                 Check(!original.AsSpan().SequenceEqual(RegionPixels(amount.Bitmap, area))
                     && original.AsSpan().SequenceEqual(RegionPixels(returned.Bitmap, area)),
                     "the actual scanner edit changes the painted image and restores it pixel for pixel");
+                if (hasPostPrintCache)
+                {
+                    Check(Hit(mtf.Metrics, "postPrintCacheHit") && Hit(glare.Metrics, "postPrintCacheHit")
+                        && !Hit(glare.Metrics, "scannerBaseCacheHit")
+                        && !RegionPixels(mtf.Bitmap, area).AsSpan().SequenceEqual(RegionPixels(glare.Bitmap, area)),
+                        "native MTF and glare edits reuse the print image and paint the changed optical result");
+                }
                 File.WriteAllText(Path.Combine(folder, "native-scanner-cache.json"), JsonSerializer.Serialize(new
                 {
                     area.Width, area.Height, SourceBitDepth = 16,
@@ -583,6 +593,7 @@ public static partial class StartupHook
                     Return = new { returned.PaintMs, returned.Metrics },
                     Radius = new { radius.PaintMs, radius.Metrics },
                     Mtf = new { mtf.PaintMs, mtf.Metrics },
+                    Glare = new { glare.PaintMs, glare.Metrics },
                 }, new JsonSerializerOptions { WriteIndented = true }));
             }
             finally
