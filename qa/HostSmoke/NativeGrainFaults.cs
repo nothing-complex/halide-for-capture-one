@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using System.Windows.Controls;
 
 public static partial class StartupHook
@@ -90,7 +91,7 @@ public static partial class StartupHook
         }
     }
 
-    private static void TestNativeGrainOutsideEditRestart(Type grain, object window, object panel, object store,
+    private static async Task TestNativeGrainOutsideEditRestart(Type grain, object window, object panel, object store,
         Guid primary, bool restart)
     {
         var selection = new FixtureSelection(panel);
@@ -119,12 +120,27 @@ public static partial class StartupHook
             var core = native.GetType().GetInterface("P1.C1.Core.ICoreVariant")!;
             var amount = core.GetProperty("FilmGrainAmount")!;
             var applied = reads.Invoke(null, new[] { window })!;
-            amount.SetValue(native, 63f);
-            amount.SetValue(native, 43f);
+            var key = (string)Prop(store, "CatalogIdentity")!;
+            var path = Path.Combine(folder, "Look recovery", key, $"{variant:N}.grain.json");
+            var before = File.ReadAllBytes(path);
+            using (var locked = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                amount.SetValue(native, 63f);
+                amount.SetValue(native, 43f);
+            }
+            Check(before.SequenceEqual(File.ReadAllBytes(path))
+                && hasApplied.Invoke(null, new[] { window, store, (object)variant }) is false,
+                "an exclusive Windows lock leaves the receipt bytes intact and denies Restore immediately");
+            // Leave the variant while its recovery write is still pending.
+            selection.Select(primary, primary);
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (!Equals(Prop(Call(receiptStore, "Read", variant)!, "Version"), 3) && DateTime.UtcNow < deadline)
+                await Task.Delay(50);
+            selection.Select(variant, variant);
             Check(Equals(Prop(Call(receiptStore, "Read", variant)!, "Version"), 3)
                 && Serialize(reads.Invoke(null, new[] { window })!) == Serialize(applied)
                 && hasApplied.Invoke(null, new[] { window, store, (object)variant }) is false,
-                "two external grain setters without a panel refresh durably revoke the restore receipt");
+                "the queued restriction retries after unlock even when another variant is selected");
             File.WriteAllText(evidence, Serialize(applied));
         }
         finally { selection.Select(primary, primary); }

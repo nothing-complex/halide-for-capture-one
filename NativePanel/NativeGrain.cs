@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
+using System.Windows.Threading;
 using P1.C1.Core;
 using P1.C1.ModelEntities.UndoInterfaces;
 
@@ -52,7 +53,7 @@ internal static class NativeGrain
         var observation = Observe(target, looks.GrainReceipts);
         var receipt = looks.GrainReceipts.Prepare(expectedVariantId, ReadTarget(target), current.Values, next.Values,
             retainOriginal: !observation.RevokedInProcess);
-        observation.RevokedInProcess = false;
+        observation.BeginOwnership(receipt);
         CommitChange(window, target, looks.GrainReceipts, receipt, observation, current, next, "Spektrafilm: Capture One Grain");
     }
 
@@ -64,17 +65,21 @@ internal static class NativeGrain
         var target = SelectedTarget(window, expectedVariantId);
         var current = ReadValues(target.Variant);
         var receipt = looks.GrainReceipts.Read(expectedVariantId);
-        var state = receipt switch
+        if (receipt is null)
+            return new GrainStatus(current, ReceiptState.None);
+        if (!receipt.IsFor(ReadTarget(target)))
+            return new GrainStatus(current, ReceiptState.DifferentTarget);
+        if (receipt.OwnershipRevoked)
+            return new GrainStatus(current, ReceiptState.OutsideEdit);
+        var observation = Observe(target, looks.GrainReceipts);
+        observation.RememberReceipt(receipt);
+        return new GrainStatus(current, receipt switch
         {
-            null => ReceiptState.None,
-            _ when !receipt.IsFor(ReadTarget(target)) => ReceiptState.DifferentTarget,
-            _ when receipt.OwnershipRevoked || Observe(target, looks.GrainReceipts).RevokedInProcess
-                => ReceiptState.OutsideEdit,
+            _ when observation.RevokedInProcess => ReceiptState.OutsideEdit,
             _ when receipt.Matches(current.Values) => ReceiptState.MatchesApplied,
             _ when receipt.Original == current.Values => ReceiptState.MatchesOriginal,
             _ => ReceiptState.Changed,
-        };
-        return new GrainStatus(current, state);
+        });
     }
 
     internal static void Restore(object window, VariantLookStore looks, Guid expectedVariantId)
@@ -87,6 +92,7 @@ internal static class NativeGrain
         if (!receipt.IsFor(ReadTarget(target)))
             throw new InvalidOperationException("The saved grain record belongs to a different Capture One catalog or source image.");
         var observation = Observe(target, looks.GrainReceipts);
+        observation.RememberReceipt(receipt);
         if (receipt.OwnershipRevoked || observation.RevokedInProcess)
             throw new InvalidOperationException("Capture One Grain changed outside Spektrafilm. Apply different grain settings to set a new baseline.");
         if (current.Values == receipt.Original)
@@ -113,7 +119,7 @@ internal static class NativeGrain
             if (!ReferenceEquals(selected.Document, target.Document) || !receipt.IsFor(ReadTarget(selected)))
                 throw new InvalidOperationException("The selected catalog changed. Choose the grain settings again.");
         }
-        observation.RunOwned(() => ChangeWithReceipt(variant, store, receipt, after,
+        observation.RunOwned(() => ChangeWithReceipt(variant, store, receipt, observation, after,
             () => SetValues(variant, scopes, after, before, operation, VerifySelection)));
         // Only a verified transaction contributes an item to the native Undo history.
         try { undo.Do(new GrainHistoryAction(variant, scopes, observation, before, after, operation)); }
@@ -124,7 +130,7 @@ internal static class NativeGrain
     }
 
     private static void ChangeWithReceipt(ICoreVariant target, GrainReceiptStore store,
-        GrainReceipt receipt, GrainSettings requested, Action change)
+        GrainReceipt receipt, ObservedOwnership observation, GrainSettings requested, Action change)
     {
         Exception? failure = null;
         try { change(); }
@@ -137,7 +143,11 @@ internal static class NativeGrain
                 if (failure is null)
                     failure = new InvalidOperationException("Capture One did not accept all grain settings.");
                 if (actual.Values != receipt.Original && !receipt.Matches(actual.Values))
-                    store.Save(receipt with { Applied = actual.Values, PreviousApplied = receipt.Applied });
+                {
+                    var partial = receipt with { Applied = actual.Values, PreviousApplied = receipt.Applied };
+                    store.Save(partial);
+                    observation.RememberReceipt(partial);
+                }
             }
         }
         catch (Exception verificationError)
@@ -169,7 +179,7 @@ internal static class NativeGrain
         try
         {
             if (store.Read(selection.Variant.UUID) is { Version: 2 } receipt && receipt.IsFor(ReadTarget(selection)))
-                _ = Observe(selection, store);
+                Observe(selection, store).RememberReceipt(receipt);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
@@ -187,6 +197,10 @@ internal static class NativeGrain
         private readonly Guid variant;
         private readonly GrainTarget target;
         private readonly GrainReceiptStore store;
+        private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+        private GrainReceipt? activeReceipt;
+        private DispatcherTimer? retryTimer;
+        private int retriesLeft;
         private int ownedChanges;
 
         internal ObservedOwnership(ICoreVariant source, GrainTarget target, GrainReceiptStore store)
@@ -197,7 +211,20 @@ internal static class NativeGrain
             source.PropertyChangedOldNewVal += Changed;
         }
 
-        internal bool RevokedInProcess { get; set; }
+        internal bool RevokedInProcess { get; private set; }
+
+        internal void RememberReceipt(GrainReceipt receipt)
+        {
+            if (!RevokedInProcess)
+                activeReceipt = receipt.Version == 2 ? receipt : null;
+        }
+
+        internal void BeginOwnership(GrainReceipt receipt)
+        {
+            StopRetry();
+            RevokedInProcess = false;
+            RememberReceipt(receipt);
+        }
 
         internal void RunOwned(Action change)
         {
@@ -212,14 +239,43 @@ internal static class NativeGrain
                 || name is not (nameof(ICoreVariant.FilmGrainType) or nameof(ICoreVariant.FilmGrainAmount) or nameof(ICoreVariant.FilmGrainGranularity)))
                 return;
             RevokedInProcess = true;
+            if (activeReceipt is not null && !PersistRevocation(logFailure: true))
+            {
+                retriesLeft = 20;
+                retryTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background,
+                    RetryRevocation, dispatcher);
+            }
+        }
+
+        private void RetryRevocation(object? sender, EventArgs args)
+        {
+            retriesLeft--;
+            if (PersistRevocation(logFailure: retriesLeft == 0) || retriesLeft == 0)
+                StopRetry();
+        }
+
+        private void StopRetry()
+        {
+            retryTimer?.Stop();
+            retryTimer = null;
+        }
+
+        private bool PersistRevocation(bool logFailure)
+        {
             try
             {
-                if (store.Read(variant) is not { Version: 2 } receipt || !receipt.IsFor(target))
-                    return;
-                // Keep the exact baseline and applied values for recovery and backups.
-                store.Save(receipt with { Version = 3 });
+                // An older retry must never revoke a replacement receipt.
+                if (store.Read(variant) is { Version: 2 } receipt && receipt == activeReceipt && receipt.IsFor(target))
+                    store.Save(receipt with { Version = 3 });
+                activeReceipt = null;
+                return true;
             }
-            catch (Exception error) { StartupHook.Log("Spektrafilm Grain ownership: " + error.GetBaseException().Message); }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            {
+                if (logFailure)
+                    StartupHook.Log("Could not persist the Capture One Grain restore restriction: " + error.GetBaseException().Message);
+                return false;
+            }
         }
     }
 

@@ -407,7 +407,7 @@ public static partial class StartupHook
                     ProbeNativeGrainNotifications(nativeGrain.Assembly, window, variant);
                 TestNativeGrain(nativeGrain, window, panel, store, variant, toggle, phase == "restart");
                 TestNativeGrainFaultBoundaries(nativeGrain, window, panel, store, variant);
-                TestNativeGrainOutsideEditRestart(nativeGrain, window, panel, store, variant, phase == "restart");
+                await TestNativeGrainOutsideEditRestart(nativeGrain, window, panel, store, variant, phase == "restart");
                 TestCollapsedGrainObservation(nativeGrain, window, panel, store, variant, phase == "restart");
                 if (phase == "first")
                     SaveGrainFixtureImages(panel);
