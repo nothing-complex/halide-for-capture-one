@@ -25,7 +25,38 @@ internal static class LookGenerationContracts
     {
         CheckStoreBoundary(scratch, "previous", check, startChild, sample);
         CheckStoreBoundary(scratch, "primary", check, startChild, sample);
+        CheckReadDuringPublication(scratch, check, sample);
         if (OperatingSystem.IsWindows()) CheckFirstSave(scratch, check, startChild, sample);
+    }
+
+    private static void CheckReadDuringPublication(string scratch, Action<string, bool> check, Func<double, VariantLook> sample)
+    {
+        var folder = Path.Combine(scratch, "generation-read-during-publication");
+        var root = Path.Combine(folder, "Variant looks");
+        var catalog = Path.Combine(folder, "Fixture.cocatalogdb");
+        var variant = Guid.NewGuid();
+        var store = new VariantLookStore(root, catalog, useGenerationWriter: true);
+        store.Queue(variant, sample(.4));
+        store.FlushVariant(variant);
+        var journal = new VariantLookGenerationJournal(Path.Combine(folder, "Look generations", store.CatalogIdentity), store.CatalogIdentity);
+        var primary = Path.Combine(root, store.CatalogIdentity, variant.ToString("N") + ".json");
+        var next = PanelFiles.EncodeCompactPreset(sample(1.25));
+        using (var publisher = journal.OpenWriter(variant))
+        {
+            var old = publisher.Read()!;
+            // Reproduce the combination an unlocked reader can observe when
+            // reading the older journal and the newer mirror across publication.
+            File.WriteAllBytes(primary, next);
+            var busy = store.ReadOutcome(variant);
+            check("a disputed mirror during publication is a retryable read and never blocks the variant",
+                busy is { State: LookLoadState.TransientIo, ReadOnly: true } && !store.IsBlocked(variant)
+                && journal.Read(variant)?.Receipt == old.Receipt && File.ReadAllBytes(primary).SequenceEqual(next));
+            check("a busy observation does not archive a false corruption conflict",
+                !Directory.Exists(Path.Combine(folder, "Look recovery")));
+            publisher.Commit(old.Receipt, next);
+        }
+        check("after publisher release the same reader loads the acknowledged new look",
+            store.ReadOutcome(variant) is { State: LookLoadState.Valid, Look.Look.Exposure: 1.25 });
     }
 
     [SupportedOSPlatform("windows")]

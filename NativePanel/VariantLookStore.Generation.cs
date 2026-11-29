@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text.Json;
 
 internal sealed partial class VariantLookStore
 {
@@ -12,7 +13,21 @@ internal sealed partial class VariantLookStore
         var loose = ReadLooseLook(variant);
         journalOnly = false;
         if (generation is null) return loose;
-        journalOnly = !ValidateLooseGeneration(variant, generation, loose);
+        try
+        {
+            journalOnly = !ValidateLooseGeneration(variant, generation, loose);
+        }
+        catch (Exception error) when (error is InvalidDataException or JsonException or LookUnsupportedException)
+        {
+            // Two individually valid files may have been sampled on opposite
+            // sides of a publication. Confirm the conflict after the publisher
+            // releases its lease. A sharing violation remains a retryable read.
+            using var stableRead = generationJournal.OpenReadBarrier(variant);
+            generation = generationJournal.Read(variant);
+            loose = ReadLooseLook(variant);
+            if (generation is null) return loose;
+            journalOnly = !ValidateLooseGeneration(variant, generation, loose);
+        }
         return generation.Current;
     }
 

@@ -59,6 +59,14 @@ internal sealed class VariantLookGenerationJournal(string directory, string cata
         return new(this, variant, path, new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
     }
 
+    internal IDisposable? OpenReadBarrier(Guid variant)
+    {
+        // Use the same permanent lease as the publisher. The uncontended read
+        // path needs no lease, and checking a legacy copy creates no lock file.
+        try { return File.Open(PathFor(variant) + ".lock", FileMode.Open, FileAccess.Read, FileShare.Read); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
+
     internal string PathFor(Guid variant) => Path.Combine(directory, variant.ToString("N") + ".generations");
 
     private byte[] Encode(Guid variant, long generation, byte[] current, byte[]? previous)
