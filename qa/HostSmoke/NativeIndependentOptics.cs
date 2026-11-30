@@ -19,7 +19,7 @@ public static partial class StartupHook
     {
         var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
         var selection = new FixtureSelection(panel);
-        var ids = selection.Variants;
+        var ids = selection.Variants.OrderByDescending(id => selection.Format(id) == "RAF").ToArray();
         Check(ids.Length == 4, "the optics catalog contains four private variants");
         selection.Select(ids[0], new[] { ids[0] });
         var film = (CheckBox)Field(panel, "enableSpektraFilm")!;
@@ -32,7 +32,8 @@ public static partial class StartupHook
         var opticsOutput = (ComboBox)Field(spatial, "opticsOutputSpace")!;
         var viewer = Field(spatial, "viewer")!;
         var quality = (ComboBox)Field(spatial, "previewSize")!;
-        quality.SelectedItem = quality.ItemsSource.Cast<object>().Single(item => Prop(item, "Id") is "1200");
+        const int testEdge = 720;
+        quality.SelectedItem = quality.ItemsSource.Cast<object>().Single(item => Prop(item, "Id") is "720");
         var profile = panel.GetType().Assembly.GetType("HostProfile", true)!;
         var selected = Prop(profile.GetMethod("ReadSelection", Flags)!.Invoke(null, new[] { window })!, "Variant")!;
         var keywordMethods = AppDomain.CurrentDomain.GetAssemblies().Single(assembly => assembly.GetName().Name == "P1.C1.Core")
@@ -56,14 +57,38 @@ public static partial class StartupHook
 
         void SetSlider(string key, double value)
         {
-            var slider = sliders[key]!;
-            slider.GetType().GetProperty("Value", Flags)!.SetValue(slider, value);
+            var slider = (FrameworkElement)Field(sliders[key]!, "control")!;
+            Check(slider.IsEnabled, key + " is enabled in the host tool");
+            slider.GetType().GetProperty("Value", Flags)!.SetValue(slider, (decimal)value);
         }
+
+        async Task<byte[]> ViewerPixels()
+        {
+            await WaitFor(() => Prop(viewer, "HasPainted") is true && Field(spatial, "frameCurrent") is true,
+                "the adjusted Viewer frame settled");
+            var frame = (BitmapSource)Field(spatial, "viewerFrame")!;
+            var pixels = new byte[frame.PixelWidth * frame.PixelHeight * 4];
+            frame.CopyPixels(pixels, frame.PixelWidth * 4, 0);
+            return pixels;
+        }
+
+        void CheckNativeOnly(string label) => Check(Prop(viewer, "HasPainted") is false
+            && Prop(hosted, "IsSpektraExportActive") is false && Call(bridge, "RequiresSpektrafilm", false) is false, label);
 
         if (phase == "first")
         {
             Check(film.IsChecked is false && diffuse.IsChecked is false && lens.IsChecked is false
                 && Prop(hosted, "IsSpektraExportActive") is false, "all three effects default off");
+            lens.IsChecked = true;
+            CheckNativeOnly("neutral Lens leaves the native Viewer and Export in control");
+            SetSlider("lens-vignette", .5);
+            var mildLens = await ViewerPixels();
+            SetSlider("lens-vignette", 2);
+            var strongLens = await ViewerPixels();
+            Check(!strongLens.SequenceEqual(mildLens), "changing just the Lens dial changes the displayed pixels");
+            SetSlider("lens-vignette", 0);
+            CheckNativeOnly("zeroing the last Lens dial immediately restores native pixels");
+            lens.IsChecked = false;
             diffuse.IsChecked = true;
             Check(film.IsChecked is false && lens.IsChecked is false && Prop(hosted, "IsSpektraExportActive") is true,
                 "Diffuse alone connects the existing export route");
@@ -82,7 +107,18 @@ public static partial class StartupHook
                 && Prop(Prop(Prop(Prop(Field(spatial, "renderSession")!, "Source")!, "Description")!, "Source")!, "InputEncoding")?.ToString() == "ProPhotoRgb",
                 "the manual override requests the chosen native ICC development");
             overrideColor.IsChecked = false;
-
+            var mildDiffuse = await ViewerPixels();
+            SetSlider("standalone-diffusion-strength", 2);
+            var strongDiffuse = await ViewerPixels();
+            Check(!strongDiffuse.SequenceEqual(mildDiffuse), "changing just the Diffuse dial changes the displayed pixels");
+            SetSlider("standalone-diffusion-strength", 0);
+            CheckNativeOnly("zero diffusion strength restores the native Viewer and Export");
+            SetSlider("standalone-diffusion-strength", .5);
+            var family = (ComboBox)((IDictionary)Field(spatial, "choices")!)["standalone-diffusion-family"]!;
+            var originalFamily = family.SelectedItem;
+            family.SelectedItem = OpticalOption(family, "off");
+            CheckNativeOnly("the Off filter restores native pixels with a saved nonzero strength");
+            family.SelectedItem = originalFamily;
 
             lens.IsChecked = true;
             SetSlider("lens-distortion", -.12);
@@ -129,7 +165,7 @@ public static partial class StartupHook
             diffuse.IsChecked = false;
             Check(Prop(hosted, "IsSpektraExportActive") is true && lens.IsChecked is true, "turning Diffuse off leaves Lens active");
             lens.IsChecked = false;
-            Check(Prop(hosted, "IsSpektraExportActive") is false && film.IsChecked is false, "turning the last effect off returns to ordinary Capture One export");
+            CheckNativeOnly("turning off the last saved effect removes the Viewer frame and restores native Export");
         }
         File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} independent optics assertions");
 
@@ -139,23 +175,26 @@ public static partial class StartupHook
             var saved = new[] { "FileType", "TiffBits", "DestinationRootFolder", "DestinationCustomRootFolder",
                     "DestinationSubFolder", "DestinationFilename", "FileOverwriteAction", "CropExportMethod",
                     "WatermarkType", "SharpeningOutputControl", "IncludeAnnotations", "IncludeOverlay", "IncludeGuides",
-                    "ScaleType", "ScaleUnit", "ScaleLongEdge" }
+                    "ScaleType", "ScaleUnit", "ScaleLongEdge", "ColorProfilePath" }
                 .Select(name => recipe.GetType().GetProperty(name, Flags)!)
                 .ToDictionary(property => property.Name, property => (Property: property, Value: property.GetValue(recipe)));
             void Set(string name, object value) => saved[name].Property.SetValue(recipe, value);
             void Choose(string name, string value) => Set(name, Enum.Parse(saved[name].Property.PropertyType, value));
-            var strength = Field(panel, "strength")!;
-            var strengthValue = strength.GetType().GetProperty("Value", Flags)!;
+            var document = Field(panel, "document")!;
+            var originalRecipes = SnapshotOutputRecipes(document);
             var journal = Field(spatial, "exportJobs")!;
             var priorNotification = notifications.GetValue(recipe);
             notifications.SetValue(recipe, true);
             try
             {
+                SetOutputRecipes(document, (string)Prop(recipe, "Name")!);
+                var program = window.GetType().Assembly.GetType("P1.C1.Program", true)!;
+                Set("ColorProfilePath", Prop(program.GetProperty("ColorProfileLibrary", Flags)!.GetValue(null)!, "SRGBProfilePath")!);
                 Choose("FileType", "Tiff");
                 Set("TiffBits", 16);
                 Choose("ScaleType", "LongEdge");
                 Choose("ScaleUnit", "Pixel");
-                Set("ScaleLongEdge", Convert.ChangeType(768, saved["ScaleLongEdge"].Property.PropertyType));
+                Set("ScaleLongEdge", Convert.ChangeType(testEdge, saved["ScaleLongEdge"].Property.PropertyType));
                 Choose("DestinationRootFolder", "CustomPath");
                 Set("DestinationCustomRootFolder", folder);
                 Set("DestinationSubFolder", "");
@@ -168,9 +207,31 @@ public static partial class StartupHook
                 Set("IncludeGuides", false);
                 var normal = Field(Field(bridge, "normal")!, "command")!;
                 var previous = Field(Field(bridge, "previous")!, "command")!;
-                const string control = "Optics baseline", result = "Independent optics";
-                strengthValue.SetValue(strength, 0d);
-                Set("DestinationFilename", control);
+                async Task<BitmapFrame> NativeTiff(string name)
+                {
+                    Set("DestinationFilename", name);
+                    ExecuteNativeExportCommand(previous);
+                    BitmapFrame? frame = null;
+                    await WaitFor(() =>
+                    {
+                        try { frame = Read(Path.Combine(folder, name + ".tif")); return true; }
+                        catch (Exception error) when (error is IOException or System.IO.FileFormatException or NotSupportedException)
+                        { return false; }
+                    }, "Capture One wrote " + name);
+                    return frame!;
+                }
+                diffuse.IsChecked = lens.IsChecked = false;
+                var before = await NativeTiff("Native optics reference");
+                lens.IsChecked = true;
+                SetSlider("lens-distortion", 0);
+                SetSlider("lens-vignette", 0);
+                SetSlider("lens-fringe", 0);
+                var neutral = await NativeTiff("Neutral lens");
+                Check(Pixels(before).SequenceEqual(Pixels(neutral)), "neutral Lens is pixel-identical to the host's own 16-bit TIFF");
+                SetSlider("lens-vignette", 2);
+                var displayed = await ViewerPixels();
+                const string result = "Lens only";
+                Set("DestinationFilename", result);
                 ShowNativeExportDialog(bridge, window, normal, () =>
                 {
                     if (Prop(bridge, "Dialog") is not Window { IsVisible: true, DataContext: { } model }
@@ -179,20 +240,16 @@ public static partial class StartupHook
                     confirm.Execute(null);
                     return true;
                 });
-                strengthValue.SetValue(strength, 100d);
-                Set("DestinationFilename", result);
-                ExecuteNativeExportCommand(previous);
                 var outputPath = Path.Combine(folder, result + ".tif");
                 await WaitFor(() => Call(journal, "ReadLatest") is { } job &&
                     Equals(Prop(job, "Destination"), outputPath) && Prop(job, "Stage")?.ToString() == "Completed",
-                    "native Export with Previous Settings completes the Diffuse and Lens TIFF");
+                    "native Export dialog completes the Lens-only TIFF");
                 BitmapFrame Read(string path)
                 {
                     using var stream = File.OpenRead(path);
                     return BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
                         BitmapCacheOption.OnLoad).Frames.Single();
                 }
-                var before = Read(Path.Combine(folder, control + ".tif"));
                 var after = Read(outputPath);
                 byte[] Pixels(BitmapFrame frame)
                 {
@@ -202,13 +259,64 @@ public static partial class StartupHook
                     return bytes;
                 }
                 Check(before.Format == PixelFormats.Rgb48 && after.Format == PixelFormats.Rgb48 &&
-                    Math.Max(after.PixelWidth, after.PixelHeight) == 768 && after.PixelWidth == before.PixelWidth && after.PixelHeight == before.PixelHeight
+                    Math.Max(after.PixelWidth, after.PixelHeight) == testEdge && after.PixelWidth == before.PixelWidth && after.PixelHeight == before.PixelHeight
                     && !Pixels(before).AsSpan().SequenceEqual(Pixels(after)),
                     "native recipe export delivers changed 16-bit RGB pixels with Film off");
+                var native = Pixels(before);
+                var vignette = Pixels(after);
+                var width = after.PixelWidth;
+                var height = after.PixelHeight;
+                Check(displayed.Length == width * height * 4, "the test RAF's Viewer and native export canvases align");
+                double MeanChange(byte[] pixels, int channel, bool centre)
+                {
+                    long total = 0;
+                    int count = 0;
+                    for (int y = 0; y < height; y++)
+                    for (int x = 0; x < width; x++)
+                    {
+                        var dx = Math.Abs(x - width * .5) / width;
+                        var dy = Math.Abs(y - height * .5) / height;
+                        if (centre ? dx > .04 || dy > .04 : dx < .35 || dy < .35) continue;
+                        var i = (y * width + x) * 6 + 2 * channel;
+                        total += BitConverter.ToUInt16(pixels, i) - BitConverter.ToUInt16(native, i);
+                        count++;
+                    }
+                    return total / (count * 257.0); // Display-code equivalents for the sRGB recipe.
+                }
+                var centre = Enumerable.Range(0, 3).Select(c => MeanChange(vignette, c, true)).ToArray();
+                var corners = Enumerable.Range(0, 3).Select(c => MeanChange(vignette, c, false)).ToArray();
+                var viewerRgb = Enumerable.Range(0, 3).Select(c =>
+                {
+                    var delta = 0d;
+                    var count = 0;
+                    for (int y = height * 46 / 100; y < height * 54 / 100; y++)
+                    for (int x = width * 46 / 100; x < width * 54 / 100; x++)
+                    {
+                        var pixel = y * width + x;
+                        delta += displayed[pixel * 4 + 2 - c] - BitConverter.ToUInt16(native, pixel * 6 + c * 2) / 257d;
+                        count++;
+                    }
+                    return delta / count;
+                }).ToArray();
+                File.WriteAllText(Path.Combine(folder, "optics-pixel-check.json"), JsonSerializer.Serialize(new { centre, corners, viewerRgb }));
+                lens.IsChecked = false;
+                diffuse.IsChecked = true;
+                var diffused = await NativeTiff("Diffuse only");
+                var diffusionPixels = Pixels(diffused);
+                Check(diffused.Format == PixelFormats.Rgb48 && !native.SequenceEqual(diffusionPixels)
+                    && !vignette.SequenceEqual(diffusionPixels), "the Diffuse-only 16-bit export has its own spatial effect");
+                lens.IsChecked = true;
+                SetSlider("lens-distortion", -.12);
+                SetSlider("lens-vignette", 1.4);
+                SetSlider("lens-fringe", .01);
+                Check(centre.All(c => Math.Abs(c) < 2) && corners.All(c => c < -2),
+                    "vignette preserves the central RGB values and darkens the corners against a genuine native TIFF");
+                Check(viewerRgb.All(c => Math.Abs(c) < 2), "the settled Viewer also preserves the native central RGB values");
             }
             finally
             {
                 foreach (var (property, value) in saved.Values) property.SetValue(recipe, value);
+                Call(document, "ResetOutputRecipes", (object)originalRecipes);
                 notifications.SetValue(recipe, priorNotification);
             }
         }

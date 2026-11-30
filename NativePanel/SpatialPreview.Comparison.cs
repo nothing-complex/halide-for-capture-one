@@ -44,7 +44,7 @@ internal sealed partial class SpatialPreview
             {
                 var saved = readBatchLook(id);
                 attempt = attempt with { Look = viewer.ComparisonLookRevision(target) };
-                if (!saved.HasActiveEffects || saved.Look.Strength <= 0 || attempt.Look is not { } look)
+                if (!saved.RequiresRender || saved.Look.Strength <= 0 || attempt.Look is not { } look)
                 {
                     comparisonAttempts[id] = attempt;
                     continue;

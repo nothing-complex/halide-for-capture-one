@@ -176,7 +176,7 @@
   {"Section": "Tool / Spektrafilm optics / Spektrafilm Lens", "Label": "Corner darkening (EV)", "Kind": "slider", "Capability": "vulkan", "Option": "lens-vignette"},
   {"Section": "Tool / Spektrafilm optics / Spektrafilm Lens", "Label": "Lateral chromatic aberration", "Kind": "slider", "Capability": "vulkan", "Option": "lens-fringe"},
   {"Section": "Tool / Spektrafilm optics / Spektrafilm Lens", "Label": "Radial distortion", "Kind": "slider", "Capability": "vulkan", "Option": "lens-distortion"},
-  {"Section": "Tool / Spektrafilm optics / Spektrafilm grain", "Label": "Film format", "Kind": "select", "Capability": "vulkan", "Option": "film-format"},
+  {"Section": "Tool / Spektrafilm optics", "Label": "Film format", "Kind": "select", "Capability": "vulkan", "Option": "film-format"},
   {"Section": "Tool / Spektrafilm optics / Spektrafilm grain", "Label": "Final blur (µm)", "Kind": "slider", "Capability": "vulkan", "Option": "grain-final-blur"},
   {"Section": "Tool / Spektrafilm optics / Spektrafilm grain", "Label": "Grain amount", "Kind": "slider", "Capability": "vulkan", "Option": "grain-amount"},
   {"Section": "Tool / Spektrafilm optics / Spektrafilm grain", "Label": "Grain model", "Kind": "select", "Capability": "vulkan", "Option": "grain-model"},

@@ -14,8 +14,10 @@ internal sealed record VariantLook([property: JsonRequired] LookSettings Look, [
     [property: JsonRequired] bool Enabled, [property: JsonRequired] int Version = 1, GrainControls? Grain = null)
 {
     [JsonIgnore]
-    internal bool HasActiveEffects => Enabled || Optics.Switches.GetValueOrDefault(OpticalControls.DiffuseEnabled)
-        || Optics.Switches.GetValueOrDefault(OpticalControls.LensEnabled);
+    internal bool RequiresRender => Enabled || Look.Strength > 0 && OpticalControls.ChangesStandalonePixels(
+        key => Optics.Switches.GetValueOrDefault(key),
+        key => Optics.Selections.GetValueOrDefault(key, ((OpticalChoice)OpticalControls.Parameters[key].Parameter).Default),
+        key => ((OpticalSlider)OpticalControls.Parameters[key].Parameter).ReadSavedValue(Optics.Numbers));
 
     [JsonIgnore]
     internal LookSettings RenderLook => Enabled ? Look : Look with { Mode = "optics_only" };

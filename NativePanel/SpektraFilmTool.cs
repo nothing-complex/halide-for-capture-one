@@ -661,7 +661,9 @@ internal static class SpektraFilmTool
             strength = AddSlider(controls, FilmControls.Strength);
             strength.ValueChanged += (_, _) =>
             {
-                if (!settingValues)
+                if (!settingValues && opticalPreview is not null && RequiresRender != opticalPreview.EffectsEnabled)
+                    UpdateEnabledState();
+                else if (!settingValues)
                     UpdateExportRouteStatus();
             };
             var exports = new ExportJobJournal(Path.Combine(PanelPreferences.UserDataDirectory(), "Export jobs", looks.CatalogIdentity), StartupHook.Log);
@@ -788,6 +790,9 @@ internal static class SpektraFilmTool
             (!disposed && !lookEdits.AwaitingRead && DisplayedVariant is { } variant &&
              !looks.IsBlocked(variant) && opticalPreview.IndependentOpticsEnabled);
 
+        private bool RequiresRender => IsSpektraFilmEnabled || HasActiveEffects && strength.Value > 0
+            && opticalPreview.IndependentOpticsChangePixels;
+
         private LookSettings? CurrentRenderSettings() => CurrentSettings() is { } look
             ? (IsSpektraFilmEnabled ? look : look with { Mode = "optics_only" })
             : null;
@@ -795,7 +800,7 @@ internal static class SpektraFilmTool
         private void OnOpticsChanged()
         {
             if (settingValues) return;
-            if ((DisplayedVariant is not null && HasActiveEffects) != opticalPreview.EffectsEnabled)
+            if (HasActiveEffects != controls.IsEnabled || RequiresRender != opticalPreview.EffectsEnabled)
                 UpdateEnabledState();
             SaveLook();
         }
@@ -851,7 +856,7 @@ internal static class SpektraFilmTool
             fileControls.IsEnabled = enableSpektraFilm.IsEnabled;
             saveEffectKeywords.IsEnabled = enabled && enableSpektraFilm.IsEnabled;
             exportButtons.IsEnabled = enabled && StocksReady;
-            opticalPreview.SetEnabled(enabled);
+            opticalPreview.SetEnabled(enabled && RequiresRender);
             UpdateExportRouteStatus();
             RefreshNativeGrain(force: false);
         }
@@ -1303,7 +1308,7 @@ internal static class SpektraFilmTool
             return committed.Count;
         }
 
-        internal bool IsSpektraExportActive => SyncSelection() && HasActiveEffects;
+        internal bool IsSpektraExportActive => SyncSelection() && RequiresRender;
 
         internal Task<int> ExportRecipeSetAsync(Window? owner, bool multiple, IDestinationProcessingSettings[] recipes)
         {
@@ -1373,12 +1378,12 @@ internal static class SpektraFilmTool
             if (DisplayedVariant == variant && lookEdits.IsDisabled(variant) && !looks.IsBlocked(variant))
                 return false;
             var outcome = looks.ReadOutcome(variant);
-            return outcome.ReadOnly || outcome.Look?.HasActiveEffects == true;
+            return outcome.ReadOnly || outcome.Look?.RequiresRender == true;
         }
         internal bool NeedsBatchLook(Guid variant)
         {
             var outcome = looks.ReadOutcome(variant);
-            return outcome.ReadOnly || outcome.Look?.HasActiveEffects == true;
+            return outcome.ReadOnly || outcome.Look?.RequiresRender == true;
         }
         internal Task<bool> ExportAsync(Window? owner) =>
             IsSpektraExportActive ? opticalPreview.ExportAsync(owner) : Task.FromResult(false);
@@ -1467,7 +1472,7 @@ internal static class SpektraFilmTool
         {
             if (!StocksReady || DisplayedVariant is null) return "Waiting";
             if (storage is "ReadUnavailable" or "RecoveryRequired") return "LookUnavailable";
-            if (!HasActiveEffects) return "CaptureOne";
+            if (!RequiresRender) return "CaptureOne";
             return ExportBridgeStatus switch
             {
                 ExportBridgeState.Connected => "Spektrafilm",

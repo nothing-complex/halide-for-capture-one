@@ -99,6 +99,7 @@ internal sealed partial class SpatialPreview : IDisposable
     private readonly StackPanel filmColorControls = new();
     private readonly StackPanel opticsColorControls = new();
     private readonly StackPanel opticsManualColorControls = new();
+    private readonly List<(string? Key, FrameworkElement View)> opticsSections = new();
     private bool opticsOnly;
     private readonly ComboBox previewSize = new() { DisplayMemberPath = nameof(Choice.Label), ItemsSource = PreviewSizes, SelectedIndex = 0 };
     private readonly ComboBox dragPreviewSize = new()
@@ -242,6 +243,8 @@ internal sealed partial class SpatialPreview : IDisposable
     internal bool EffectsEnabled => enabled;
     internal bool IndependentOpticsEnabled =>
         OpticalToggleEnabled(OpticalControls.DiffuseEnabled) || OpticalToggleEnabled(OpticalControls.LensEnabled);
+    internal bool IndependentOpticsChangePixels =>
+        OpticalControls.ChangesStandalonePixels(OpticalToggleEnabled, SelectedOpticalChoice, ReadNumber);
     internal FrameworkElement LiveControls { get; }
     internal FrameworkElement ExportControls { get; }
 
@@ -250,6 +253,26 @@ internal sealed partial class SpatialPreview : IDisposable
         opticsOnly = !filmEnabled;
         filmColorControls.Visibility = filmEnabled ? Visibility.Visible : Visibility.Collapsed;
         opticsColorControls.Visibility = opticsOnly ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSectionVisibility();
+    }
+
+    private void UpdateSectionVisibility()
+    {
+        var diffuse = OpticalToggleEnabled(OpticalControls.DiffuseEnabled);
+        var lens = OpticalToggleEnabled(OpticalControls.LensEnabled);
+        var standalone = opticsOnly && (diffuse || lens);
+        foreach (var (key, view) in opticsSections)
+        {
+            var visible = key switch
+            {
+                "optics-standalone-diffusion" => !standalone || diffuse,
+                "optics-lens" => !standalone || lens,
+                null => !standalone || diffuse, // film format sets the physical diffusion scale
+                "optics-camera-diffusion" => !standalone && !diffuse,
+                _ => !standalone,
+            };
+            view.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private OpticalColorEncoding CurrentColor() => OpticalControls.ResolveColor(opticsOnly,
@@ -449,7 +472,11 @@ internal sealed partial class SpatialPreview : IDisposable
         foreach (var toggle in OpticalControls.EffectSwitches)
             AddToggle(EffectControls, toggle);
         foreach (var group in OpticalControls.Sections)
-            body.Children.Add(BuildSection(group));
+        {
+            var view = BuildSection(group);
+            opticsSections.Add((group.Key, view));
+            body.Children.Add(view);
+        }
         choices["film-format"].ToolTip = "Film format sets the physical scale of grain, diffusion and other optical effects.";
         values["enlarger-scale"].ToolTip = "1.0 keeps the original framing. Higher values magnify the image inside the frame.";
         return Section("optics", "Spektrafilm optics", body);
@@ -634,6 +661,7 @@ internal sealed partial class SpatialPreview : IDisposable
             return;
         RefreshOpticalAvailability();
         RefreshOpticsColorControls();
+        UpdateSectionVisibility();
         OnSettingsChanged();
     }
 
@@ -818,7 +846,7 @@ internal sealed partial class SpatialPreview : IDisposable
     {
         var target = HostProfile.TargetFor(item.Variant);
         var saved = readBatchLook(target.VariantId);
-        var strength = saved.HasActiveEffects ? saved.Look.Strength : 0;
+        var strength = saved.RequiresRender ? saved.Look.Strength : 0;
         var (input, output) = strength == 0
             ? new OpticalColorEncoding(OpticalControls.Inputs[0], OpticalControls.Outputs[0])
             : OpticalControls.ResolveColor(!saved.Enabled, saved.Optics.Selections, saved.Optics.Switches);

@@ -12,6 +12,10 @@ The Windows Server 2022 contract caught an in-place destination rewrite that kep
 
 ### Windows 16.9 trial and 16.4 regression, November 30
 
+The dual.3 changes keep neutral standalone optics on the native Viewer and Export route. A checked switch still enables the controls, keyword and saved look. Active standalone editing hides film-only optical sections. The physical GPU checks cover flat-colour preservation, textured inputs, film bypass, alpha and tiling. The licensed test now changes the actual native slider and compares separate Lens and Diffuse results with a genuine native 16-bit TIFF.
+
+The two hosts passed the neutral Lens pixel comparison and live slider checks. The 16.4.6 Fujifilm RAF also exposed an active-optics source discrepancy of roughly 4–5 code values at the centre of a vignette. The 16.9.1 result was within one code. Working-profile changes and an alternate host settings factory did not repair the 16.4 discrepancy. The factory experiment was dropped. Preserve the failing acceptance check and use the small native reference and optical TIFFs in `.test-results/standalone-neutrality` to investigate the 16.4 bitmap development path. Avoid further profile-selection trials.
+
 The dual.2 launcher styles the version field and its popup to match the sidebar. Escape dismisses the open menu. The 33-check launcher fixture covers both host versions and checks popup width, active selection and keyboard dismissal. The open menu render is in `.test-results/version-picker/version-picker.png`.
 
 Capture One 16.9.1.3943 and 16.4.6.2414 are installed side by side. The current source builds separate .NET 10 and .NET 8 panels against their respective host assemblies. The launcher picks the matching panel and stores recent projects separately for each version. Use a copy of a 16.4 catalog for 16.9. The public `v0.2.2-preview.1` package predates this work.

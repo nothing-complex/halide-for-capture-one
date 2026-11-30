@@ -108,6 +108,16 @@ internal static class OpticalControls
 
     internal static bool IsStandaloneDiffusion(string key) =>
         key.StartsWith(StandaloneDiffusionPrefix, StringComparison.Ordinal);
+
+    // Use the same physical prerequisites as the renderer. The switch still
+    // belongs to the saved look when the selected module contributes no pixels.
+    internal static bool ChangesStandalonePixels(Func<string, bool> isOn, Func<string, string> choice,
+        Func<string, double> number) =>
+        isOn(LensEnabled) && (number("lens-distortion") != 0 || number("lens-vignette") != 0 || number("lens-fringe") != 0)
+        || isOn(DiffuseEnabled) && choice("standalone-diffusion-family") != "off"
+            && number("standalone-diffusion-strength") > 0 && number("standalone-diffusion-scale") > 0
+            && (number("standalone-diffusion-core-intensity") > 0 || number("standalone-diffusion-halo-intensity") > 0
+                || number("standalone-diffusion-bloom-intensity") > 0);
     internal static string WorkerKey(string key) => key switch
     {
         OpticsInput => "input-color",
@@ -157,6 +167,12 @@ internal static class OpticalControls
             new OpticalSlider("lens-vignette", "Corner darkening (EV)", 0, 4, 0, .05),
             new OpticalSlider("lens-fringe", "Lateral chromatic aberration", -.03, .03, 0, .0005),
         ], Requires: new("Enable Spektrafilm Lens to adjust these settings.", new(LensEnabled))),
+        new(null, "", [
+            new OpticalChoice("film-format", "Film format", [
+                new("8", "8 mm"), new("super8", "Super 8"), new("16", "16 mm"), new("super16", "Super 16"),
+                new("35", "35 mm"), new("super35", "Super 35"), new("65", "65 mm"), new("70", "IMAX 70"),
+            ], "35"),
+        ]),
         DiffusionSection("camera", "Camera diffusion"),
         DiffusionSection("print", "Print diffusion", printOnly: true),
         new("optics-grain", "Spektrafilm grain", [
@@ -170,10 +186,6 @@ internal static class OpticalControls
                 ], Requires: ParticleModel),
                 new OpticalSlider("grain-final-blur", "Final blur (µm)", 0, 25, 7.17, .01),
             ], Requires: GrainOn),
-            new OpticalChoice("film-format", "Film format", [
-                new("8", "8 mm"), new("super8", "Super 8"), new("16", "16 mm"), new("super16", "Super 16"),
-                new("35", "35 mm"), new("super35", "Super 35"), new("65", "65 mm"), new("70", "IMAX 70"),
-            ], "35"),
             new OpticalSection(null, "", [
                 new OpticalSection(null, "", [
                     new OpticalSlider("grain-seed", "Seed", 0, 32767, 1, 1, Integer: true),

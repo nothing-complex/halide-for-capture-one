@@ -170,6 +170,13 @@ def check_independent_optics(exe, validation=False):
 
     diffuse = "--camera-diffusion-family pro_mist --camera-diffusion-strength 1.5"
     lens = "--lens-distortion -0.18 --lens-vignette 1 --lens-fringe 0.02"
+    flat = frame.copy()
+    flat[..., :3] = (0.62, 0.37, 0.81)
+    for options in (diffuse, "--lens-distortion -0.18", "--lens-fringe 0.02"):
+        uniform, _ = render(exe, flat, base + " " + options)
+        np.testing.assert_allclose(uniform[..., :3], flat[..., :3], rtol=1e-4, atol=2e-5)
+        textured, _ = render(exe, frame, base + " " + options)
+        assert np.max(np.abs(neutral[..., :3] - textured[..., :3])) > 1e-4, options
     outputs = [neutral]
     for options in (diffuse, lens, diffuse + " " + lens):
         effect, _ = render(exe, frame, base + " " + options)
