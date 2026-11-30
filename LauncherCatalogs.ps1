@@ -278,15 +278,15 @@ function Show-LauncherCatalogs([string] $Root, [string] $HistoryFile, [string[]]
     })
     $window.Add_PreviewKeyDown({
         param($sender, $event)
-        if ($event.Key -eq 'Escape') { $window.Close(); $event.Handled = $true }
+        if ($event.Key -eq 'Escape' -and !$picker.IsDropDownOpen) { $window.Close(); $event.Handled = $true }
         if ($event.Key -eq 'F' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') {
             [void]$search.Focus()
             $search.SelectAll()
             $event.Handled = $true
         }
     })
+    $picker = $window.FindName('HostVersion')
     if ($HostChoice -and $HostChoice.Options.Count -gt 1) {
-        $picker = $window.FindName('HostVersion')
         $picker.ItemsSource = $HostChoice.Options
         $picker.SelectedItem = $HostChoice.Current
         $picker.Add_SelectionChanged({

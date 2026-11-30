@@ -6,6 +6,12 @@
   "source_plan": "../Audit-2026-11-16/IMPLEMENTATION-PLAN.json",
   "scope": "Incremental implementation and testing of the 70-task audit in the isolated audit worktree.",
   "full_audit_complete": false,
+  "launcher_version_picker": {
+    "date": "2026-11-30",
+    "change": "Dark sidebar field and popup with a selected build checkmark and keyboard dismissal.",
+    "verification": "33 launcher assertions passed, including popup alignment, selected row and Escape.",
+    "evidence": ".test-results/version-picker"
+  },
   "desktop_shortcut_checkpoint": {
     "date": "2026-11-30",
     "delivery": "The desktop shortcut opens the catalog manager and the locally tested default-off and quick-look panel. The installed legacy and public builds predate the manager and this panel.",

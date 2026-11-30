@@ -12,6 +12,8 @@ The Windows Server 2022 contract caught an in-place destination rewrite that kep
 
 ### Windows 16.9 trial and 16.4 regression, November 30
 
+The dual.2 launcher styles the version field and its popup to match the sidebar. Escape dismisses the open menu. The 33-check launcher fixture covers both host versions and checks popup width, active selection and keyboard dismissal. The open menu render is in `.test-results/version-picker/version-picker.png`.
+
 Capture One 16.9.1.3943 and 16.4.6.2414 are installed side by side. The current source builds separate .NET 10 and .NET 8 panels against their respective host assemblies. The launcher picks the matching panel and stores recent projects separately for each version. Use a copy of a 16.4 catalog for 16.9. The public `v0.2.2-preview.1` package predates this work.
 
 The 16.9 selection notification is a struct. Export and Clone moved to per-window command objects. The adapter checks the command owner's identity, and disposal restores the original callback. The native recipe fixture now preserves grouped recipe identifiers. The candidate compatibility work builds on ThomCoffee/tkawecki’s findings about the factory-owned Export dialog.

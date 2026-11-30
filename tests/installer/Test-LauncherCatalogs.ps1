@@ -90,6 +90,20 @@ if ($Ui) {
             $search = $window.FindName('SearchCatalogs')
             $open = $window.FindName('OpenCatalog')
             $versionPicker = $window.FindName('HostVersion')
+            $versionPicker.Focus() | Out-Null
+            $versionPicker.IsDropDownOpen = $true
+            $window.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+            $menu = $versionPicker.Template.FindName('PART_Popup', $versionPicker)
+            Assert ($menu.IsOpen -and [Math]::Abs($menu.Child.ActualWidth - $versionPicker.ActualWidth) -lt 1) 'Version menu aligns with the full width of the sidebar field'
+            $selectedRow = $versionPicker.ItemContainerGenerator.ContainerFromIndex(0)
+            Assert ($selectedRow.Template.FindName('Check', $selectedRow).IsVisible) 'The open menu marks the current build'
+            $escape = [Windows.Input.KeyEventArgs]::new([Windows.Input.Keyboard]::PrimaryDevice,
+                [Windows.PresentationSource]::FromVisual($versionPicker), 0, [Windows.Input.Key]::Escape)
+            $escape.RoutedEvent = [Windows.Input.Keyboard]::PreviewKeyDownEvent
+            $versionPicker.RaiseEvent($escape)
+            $escape.RoutedEvent = [Windows.Input.Keyboard]::KeyDownEvent
+            $versionPicker.RaiseEvent($escape)
+            Assert (!$versionPicker.IsDropDownOpen -and $window.IsVisible) 'Escape dismisses the version menu and keeps the launcher open'
             $versionPicker.SelectedIndex = 1
             Assert ($hostChoice.Current.Version -eq '16.9.1.3943' -and $list.Items.Count -eq 1 -and $list.SelectedItem.Row['Path'] -eq $second) 'Trial picker reads its own project list'
             $versionPicker.SelectedIndex = 0

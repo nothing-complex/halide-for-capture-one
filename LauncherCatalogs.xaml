@@ -13,6 +13,77 @@
         <SolidColorBrush x:Key="Accent" Color="#F2B282" />
         <SolidColorBrush x:Key="Muted" Color="#AAAAB0" />
         <SolidColorBrush x:Key="Outline" Color="#393A41" />
+        <Style x:Key="VersionOption" TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="#F3F0E9" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Row" Background="Transparent" CornerRadius="4" Padding="8,6">
+                            <DockPanel>
+                                <Path x:Name="Check" DockPanel.Dock="Right" Width="11" VerticalAlignment="Center"
+                                      Data="M 1,5 L 4,8 L 10,2" Stroke="{StaticResource Accent}" StrokeThickness="1.5"
+                                      StrokeLineJoin="Round" Visibility="Hidden" />
+                                <ContentPresenter VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource Accent}" />
+                                <Setter TargetName="Check" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#38383F" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <ControlTemplate x:Key="VersionPicker" TargetType="ComboBox">
+            <Grid>
+                <Border x:Name="Field" Background="#2A2B31" BorderBrush="{StaticResource Outline}"
+                        BorderThickness="1" CornerRadius="5" />
+                <ToggleButton Focusable="False" ClickMode="Press"
+                              IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                    <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border Background="Transparent" Cursor="Hand" />
+                        </ControlTemplate>
+                    </ToggleButton.Template>
+                </ToggleButton>
+                <DockPanel IsHitTestVisible="False" Margin="12,0" VerticalAlignment="Center">
+                    <Path x:Name="Chevron" DockPanel.Dock="Right" VerticalAlignment="Center"
+                          Data="M 1,1 L 5,5 L 9,1" Stroke="{StaticResource Muted}" StrokeThickness="1.4"
+                          StrokeLineJoin="Round" RenderTransformOrigin=".5,.5" />
+                    <TextBlock Text="{Binding SelectedItem.Version, RelativeSource={RelativeSource TemplatedParent}}"
+                               Foreground="#F3F0E9" FontWeight="SemiBold" />
+                </DockPanel>
+                <Popup x:Name="PART_Popup" Placement="Bottom" Focusable="False" AllowsTransparency="True"
+                       VerticalOffset="3" IsOpen="{TemplateBinding IsDropDownOpen}">
+                    <Border Background="#292A30" BorderBrush="#484950" BorderThickness="1" CornerRadius="5"
+                            Width="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" Padding="3">
+                        <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled" CanContentScroll="True">
+                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
+                        </ScrollViewer>
+                    </Border>
+                </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Field" Property="BorderBrush" Value="#62636C" />
+                </Trigger>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                    <Setter TargetName="Field" Property="BorderBrush" Value="{StaticResource Accent}" />
+                </Trigger>
+                <Trigger Property="IsDropDownOpen" Value="True">
+                    <Setter TargetName="Field" Property="BorderBrush" Value="{StaticResource Accent}" />
+                    <Setter TargetName="Chevron" Property="RenderTransform">
+                        <Setter.Value><RotateTransform Angle="180" /></Setter.Value>
+                    </Setter>
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
         <Style TargetType="Button">
             <Setter Property="Foreground" Value="#F3F0E9" />
             <Setter Property="Background" Value="#2A2B31" />
@@ -104,8 +175,9 @@
             <Border Background="#202126" BorderBrush="{StaticResource Outline}" BorderThickness="0,0,1,0" Padding="15,18">
                 <StackPanel>
                     <StackPanel x:Name="HostOptions" Visibility="Collapsed" Margin="0,0,0,18">
-                        <TextBlock Text="Capture One version" Foreground="{StaticResource Muted}" Margin="0,0,0,6" />
-                        <ComboBox x:Name="HostVersion" DisplayMemberPath="Version" Padding="5,4"
+                        <TextBlock Text="Capture One version" Foreground="{StaticResource Muted}" FontSize="12" Margin="12,0,0,5" />
+                        <ComboBox x:Name="HostVersion" DisplayMemberPath="Version" MinHeight="32"
+                                  Template="{StaticResource VersionPicker}" ItemContainerStyle="{StaticResource VersionOption}"
                                   AutomationProperties.Name="Capture One version" />
                     </StackPanel>
                     <RadioButton x:Name="AllCatalogs" Content="All projects" GroupName="CatalogFilter" IsChecked="True" />
