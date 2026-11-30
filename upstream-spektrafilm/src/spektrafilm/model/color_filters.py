@@ -1,3 +1,5 @@
+from functools import cached_property
+
 import numpy as np
 import scipy
 import colour
@@ -27,11 +29,13 @@ class DichroicFilters():
     def __init__(self,
                  brand='thorlabs'):
         self.wavelengths = SPECTRAL_SHAPE.wavelengths
-        self.filters = np.zeros((np.size(self.wavelengths), 3))
+        self.brand = brand
         if brand == 'custom':
             self.create_custom_filters()
-        else:
-            self.filters = load_dichroic_filters(self.wavelengths, brand)
+
+    @cached_property
+    def filters(self):
+        return load_dichroic_filters(self.wavelengths, self.brand)
             
     def plot(self):
         colors = ['tab:cyan', 'tab:pink', 'gold']
@@ -72,10 +76,15 @@ class GenericFilter():
         self.wavelengths = SPECTRAL_SHAPE.wavelengths
         self.type = type
         self.brand = brand
-        self.transmittance = np.zeros_like(self.wavelengths)
-        if load_from_database:
-            self.transmittance = load_filter(self.wavelengths, name, brand, type,
-                                             percent_transmittance=data_in_percentage)
+        self.name = name
+        self.data_in_percentage = data_in_percentage
+        if not load_from_database:
+            self.transmittance = np.zeros_like(self.wavelengths)
+
+    @cached_property
+    def transmittance(self):
+        return load_filter(self.wavelengths, self.name, self.brand, self.type,
+                           percent_transmittance=self.data_in_percentage)
     
     def apply(self, illuminant, value=1.0):
         dimmed_filter = 1 - (1-self.transmittance)*value

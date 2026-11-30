@@ -123,13 +123,6 @@ class _FilterSet:
 _SPECTRAL_WAVELENGTHS = np.asarray(SPECTRAL_SHAPE.wavelengths, dtype=float)
 custom_dichroic_filters = _FilterSet(_create_combined_dichroic_filter(_SPECTRAL_WAVELENGTHS))
 _SCHOTT_KG3_HEAT_FILTER = _load_filter(_SPECTRAL_WAVELENGTHS, name="KG3", filter_type="heat_absorbing", brand="schott")
-_GENERIC_LENS_TRANSMISSION = _load_filter(
-    _SPECTRAL_WAVELENGTHS,
-    name="canon_24_f28_is",
-    filter_type="lens_transmission",
-    brand="canon",
-    percent_transmittance=True,
-)
 
 
 def _apply_filter(illuminant: np.ndarray, transmittance: np.ndarray, value: float = 1.0) -> np.ndarray:
@@ -154,7 +147,9 @@ def standard_illuminant(illuminant_type: str = "D65", return_class: bool = False
     elif illuminant_type == "TH-KG3-L":
         spectral_intensity = _black_body_spectrum(3400)
         spectral_intensity.values = _apply_filter(spectral_intensity.values, _SCHOTT_KG3_HEAT_FILTER)
-        spectral_intensity.values = _apply_filter(spectral_intensity.values, _GENERIC_LENS_TRANSMISSION)
+        lens = _load_filter(_SPECTRAL_WAVELENGTHS, name="canon_24_f28_is", filter_type="lens_transmission",
+                            brand="canon", percent_transmittance=True)
+        spectral_intensity.values = _apply_filter(spectral_intensity.values, lens)
     else:
         spectral_intensity = colour.SDS_ILLUMINANTS[illuminant_type].copy().align(SPECTRAL_SHAPE)
 

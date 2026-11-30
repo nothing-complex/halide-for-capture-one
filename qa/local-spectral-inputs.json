@@ -1,17 +1,4 @@
 {
-  "filters/dichroics/durst_digital_light/filter_c.csv": "d462d257d1345248f6d134cb00254a713b54cc9125d822f191942c577f15f070",
-  "filters/dichroics/durst_digital_light/filter_m.csv": "891f2fcad2df32a1d7b3ddc222cae1c61f005126ef6656d01463f3022b9c2b66",
-  "filters/dichroics/durst_digital_light/filter_y.csv": "f8631b4868630db366d1b7d52473d371419d250101d8ffab94878cc8862c593f",
-  "filters/dichroics/edmund_optics/filter_c.csv": "f72dc5b7ae571d8f5539756ac7951036639ed77f135fdf21e8a18d48f41b2ad2",
-  "filters/dichroics/edmund_optics/filter_m.csv": "40c42c1feed00cf0cb76781f83ab5de0e8c0d90cca9ba7670bb8dbda05cc5612",
-  "filters/dichroics/edmund_optics/filter_y.csv": "21607355113717a854f8e61e78dd9784a7a1e91bfbd79dd1704293b9f58d9da9",
-  "filters/dichroics/thorlabs/filter_c.csv": "114a7afdc772b7ab2561c9ca54872dcac04c71bd8c20295774f45325c44b200b",
-  "filters/dichroics/thorlabs/filter_m.csv": "6bbb5491980138d0a3b3e691da552497363e483ca10a87b5b03a2684734d2f24",
-  "filters/dichroics/thorlabs/filter_y.csv": "ba50c8d55b94a8ea98b406a34f45783dd5719d6dcb220c0c3528fdb825a60ad0",
-  "filters/heat_absorbing/schott/KG1.csv": "211761b6203796b091c09a597bea110bb4c3687551c9ff03fe2221478bbe9555",
   "filters/heat_absorbing/schott/KG3.csv": "7654aa57fa8e42ae280e8d679ae9ebf8cef48ed5cbe6c2ab43eba1c6608f3d1f",
-  "filters/heat_absorbing/schott/KG5.csv": "254ab420a9f296adca669f6130b1b7512d402c945c25542b420d3ecf32fc8665",
-  "filters/lens_transmission/canon/canon_24_f28_is.csv": "6edc1be37bc22ef4e36b98981c09c45ff0e9b3a3ce80e00c62906d8ec941df3a",
-  "luts/spectral_upsampling/hanatos_irradiance_xy_coeffs_250304.lut": "6bfb031761bd5a68975030d61426351a58bd15a3254ff42f384e09d7d3d1e40f",
   "luts/spectral_upsampling/irradiance_xy_tc.npy": "52f90c724811f5fab80769f8548bf24d08a521eb09e65ab6e016893258d2a783"
 }

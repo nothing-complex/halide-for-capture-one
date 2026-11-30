@@ -4,9 +4,11 @@ Spektrafilm for Capture One is an independent project for a separately installed
 
 ## Windows distribution status
 
-Windows packages are paused while we verify redistribution terms for optical measurements and spectral tables. Both pinned source trees credit other authors for these inputs. Some files cite manufacturer or Lensrentals measurements, and the renderer embeds values calculated from the Canon 24 mm transmission and Schott KG3 curves. Removing the CSVs from a ZIP alone would still leave those values in the executable. The historical source tags include the original inputs. [Windows release status](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v1.0.0)
+Windows downloads are paused. Two local inputs still contribute to the renderer. The Schott KG3 curve sets the enlarger light used by all eight print stocks. The Hanatos spectral array supplies the Hanatos 2025 and 2026 reconstruction modes. The renderer includes values calculated from KG3 and uses a converted copy of the Hanatos array at runtime. Redistribution terms for those inputs are still under review. Historical release tags include the original data. [Windows release status](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v1.0.0)
 
-For a local build, supply a copy of the input data you have permission to use. The importer accepts the `src/spektrafilm/data` folder of the reference source or the `Resources/data` folder of the OFX source at the revisions below. It checks the 15 file digests, including two spectral upsampling tables, and restores them to the two ignored local data directories. It makes no network requests. Run `python .\Import-SpectralInputs.py "D:\path\to\data"` before building. [File inventory and SHA-256 digests](qa/local-spectral-inputs.json)
+For a local build, supply a copy of the two inputs you have permission to use. Run `python .\Import-SpectralInputs.py "D:\path\to\data"` with the `src/spektrafilm/data` folder of the reference source or the `Resources/data` folder of the OFX source at the revisions below. The importer checks both digests before restoring them locally. [Files and SHA-256 digests](qa/local-spectral-inputs.json)
+
+The 1.0 ZIP also contained twelve optical curves and a spectral coefficient file that the integration can omit. These included the Canon 24 mm lens curve, which the build used to read even though none of the 28 stock profiles selects that lens model.
 
 Capture One users supply a licensed copy of a supported Windows host. The integration uses a custom renderer built from the OFX source. It does not load an installed official OFX plug-in or require a separate purchase of the spektrafilm engine.
 

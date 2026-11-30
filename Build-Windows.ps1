@@ -16,7 +16,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $dataRoot = Join-Path $PSScriptRoot 'upstream-ofx/Resources/data'
 foreach ($inputFile in @('filters/heat_absorbing/schott/KG3.csv',
-    'filters/lens_transmission/canon/canon_24_f28_is.csv', 'luts/spectral_upsampling/irradiance_xy_tc.npy')) {
+    'luts/spectral_upsampling/irradiance_xy_tc.npy')) {
     if (!(Test-Path -LiteralPath (Join-Path $dataRoot $inputFile) -PathType Leaf)) {
         throw "Missing local spectral input: $inputFile. Run Import-SpectralInputs.py with your own source data. See THIRD-PARTY.md."
     }

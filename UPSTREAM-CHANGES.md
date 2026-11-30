@@ -1,5 +1,7 @@
 # Upstream source and changes
 
+The Capture One build reads the optional Canon lens measurement only when a profile requests that model. The Python reference loads measured filter data on first use. These changes let both renderers use the 20 film and eight print stocks without twelve unused optical CSVs or the optional Hanatos coefficient file. The two inputs used for rendering are listed in [the third-party notices](THIRD-PARTY.md#windows-distribution-status).
+
 ## Vulkan renderer
 
 The public source subset in `upstream-ofx` comes from Aedan Diez’s spektrafilm OFX commit `86476afc5b077de77e2278e3658d1ba9309892a1`. On 2026-11-14 Spektrafilm for Capture One modified `src/SpektraParameters.h` to let a caller identify an immutable input frame and `src/SpektraVulkanRenderer.cpp` to reuse that input on the GPU across render requests. The Vulkan renderer invalidates the remembered upload when the input, layout, or backing buffer changes. The same patch covers full-frame and tiled uploads and avoids a redundant copy for auto-exposure metering when it can read the original float buffer directly.

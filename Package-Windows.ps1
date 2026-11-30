@@ -45,8 +45,10 @@ $files += 'upstream-spektrafilm\LICENSE', 'upstream-spektrafilm\SPEKTRAFILM_LICE
     'upstream-spektrafilm\CITATION.cff', 'upstream-spektrafilm\README.md'
 $pythonSource = Join-Path $root 'upstream-spektrafilm\src\spektrafilm'
 $pythonFiles = Get-ChildItem -LiteralPath $pythonSource -Recurse -File |
-    Where-Object { $_.Extension -in '.py', '.json', '.npy', '.csv', '.lut', '.txt', '.md' -and $_.FullName -notmatch '[\\/]__pycache__[\\/]' }
+    Where-Object { $_.Extension -in '.py', '.json', '.txt', '.md' -and $_.FullName -notmatch '[\\/]__pycache__[\\/]' }
 $files += $pythonFiles | ForEach-Object { $_.FullName.Substring($root.Length + 1) }
+$localInputs = Get-Content -LiteralPath (Join-Path $root 'qa/local-spectral-inputs.json') -Raw | ConvertFrom-Json
+$files += $localInputs.PSObject.Properties.Name | ForEach-Object { "upstream-spektrafilm/src/spektrafilm/data/$_" }
 
 try {
     foreach ($relative in $files) {

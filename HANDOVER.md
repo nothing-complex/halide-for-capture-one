@@ -4,6 +4,8 @@ Updated 2026-11-30. The desktop shortcut opens the tagged `v1.0.0` Windows packa
 
 ## Resume here
 
+The working renderer now requires two of the fifteen separately supplied inputs. In a clean build with the KG3 curve and Hanatos spectral array alone, all 20 Mallett film scans and eight Mallett prints matched the prior renderer on a GPU colour chart. Removing both remaining inputs and substituting a bare 3400 K lamp in an experimental renderer changed all eight print outputs. The experiment is in Luka's separate `sf-optics-check-1130` checkout. Release distribution remains paused.
+
 All six published Windows ZIPs and their checksums have been withdrawn. The tags preserve corresponding source and include the historical data. Distribution of packaged builds is paused pending the optical data review. See THIRD-PARTY.md.
 
 Version 1.0.0 packages the dual-host Viewer correction with its 16.4 active Lens limitation documented at download. Release packaging uses the tagged clean checkout, both host panels and the Windows/Vulkan contract suite. Nudge’s public beta targets Resolve. The separate Capture One bridge has build and launcher checks on both exact hosts. Live hardware validation with Spektrafilm 1.0 is still open.

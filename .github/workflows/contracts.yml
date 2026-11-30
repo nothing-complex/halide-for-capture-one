@@ -60,9 +60,10 @@ jobs:
           ref: 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc
           path: build/reference-inputs
           persist-credentials: false
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            src/spektrafilm/data/filters
-            src/spektrafilm/data/luts/spectral_upsampling
+            /src/spektrafilm/data/filters/heat_absorbing/schott/KG3.csv
+            /src/spektrafilm/data/luts/spectral_upsampling/irradiance_xy_tc.npy
       - name: Verify the local inputs for the compiled control test
         run: python Import-SpectralInputs.py build/reference-inputs/src/spektrafilm/data
       - name: Install scientific build wheels
