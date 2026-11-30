@@ -2,7 +2,7 @@
 
 Film simulation and stock profiles by [Andrea Volpato](https://github.com/andreavolpato/spektrafilm). GPU port by [Aedan Diez](https://github.com/chaert-s/spektrafilm-ofx). Independent Capture One integration by Luka Kauzlaric.
 
-**Windows downloads are paused** while we verify redistribution terms for optical measurements and the renderer tables derived from them. Historical release tags still include those inputs. [Read the release notice](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v1.0.0).
+**Windows downloads are paused** pending clearance to use the name “Spektrafilm for Capture One”.
 
 <img src="assets/Spektrafilm.png" width="96" alt="Two sweeping blue and violet leaves with three film perforations" />
 
