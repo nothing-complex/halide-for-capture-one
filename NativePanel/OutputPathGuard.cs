@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
@@ -31,7 +32,8 @@ internal static class OutputPathGuard
     }
 
     internal sealed record DirectoryIdentity(string FinalName, FileIdentity? FileId);
-    internal sealed record FileStamp(FileIdentity Identity, ulong Length, ulong LastWrite, long ChangeTime);
+    internal sealed record FileStamp(FileIdentity Identity, ulong Length, ulong LastWrite, long ChangeTime,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Sha256 = null);
     internal sealed record OverwriteApproval(DirectoryIdentity Folder, FileStamp? Prior);
 
     internal static bool IsDirectDirectory(string path, DirectoryIdentity identity)
@@ -170,6 +172,7 @@ internal static class OutputPathGuard
         private readonly string resolvedDestination;
         private readonly PathInfo directory;
         private readonly PathInfo? existing;
+        private readonly string? existingDigest;
 
         internal ApprovedDestination(string destination, OriginalFile original, (string Path, DirectoryIdentity Identity)? approvedRoot = null)
         {
@@ -187,6 +190,8 @@ internal static class OutputPathGuard
             resolvedDestination = System.IO.Path.Combine(directory.FinalName, System.IO.Path.GetFileName(Path));
             existing = Describe(Path, allowMissing: true, readChangeTime: true);
             CheckOriginal(source, existing);
+            if (existing is not null)
+                existingDigest = ReadExistingDigest(existing, CancellationToken.None);
         }
 
         internal string Path { get; }
@@ -205,26 +210,28 @@ internal static class OutputPathGuard
                 throw new IOException("The existing recipe output cannot be verified for Overwrite.");
             if (originals?.Contains(id) == true)
                 throw new IOException(OriginalMessage);
-            return new(parent, new(id, existing.Length, existing.LastWrite, change));
+            return new(parent, new(id, existing.Length, existing.LastWrite, change, existingDigest));
         }
 
         internal void VerifyOverwrite(OverwriteApproval approval, ExportPublication? predecessor, CancellationToken stop)
         {
+            stop.ThrowIfCancellationRequested();
             var observed = CaptureOverwrite();
             if (!SamePath(observed.Folder.FinalName, approval.Folder.FinalName) || observed.Folder.FileId != approval.Folder.FileId)
                 throw new IOException("The approved Overwrite folder changed.");
-            if (predecessor is null ? observed.Prior == approval.Prior : MatchesPredecessor(predecessor, observed.Prior, stop))
+            var prior = observed.Prior;
+            // Preserve the metadata comparison for plans saved before receipts carried content digests.
+            if (predecessor is null && approval.Prior?.Sha256 is null && prior is not null)
+                prior = prior with { Sha256 = null };
+            if (predecessor is null ? prior == approval.Prior : MatchesPredecessor(predecessor, prior))
                 return;
             throw new IOException("The approved Overwrite output changed. Its current file was preserved.");
         }
 
-        private bool MatchesPredecessor(ExportPublication publication, FileStamp? observed, CancellationToken stop)
-        {
-            if (observed is null || observed.Identity != publication.OutputIdentity)
-                return false;
-            using var file = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
-            return publication.Matches(file, stop);
-        }
+        private static bool MatchesPredecessor(ExportPublication publication, FileStamp? observed) =>
+            observed is not null && observed.Identity == publication.OutputIdentity
+            && observed.Length == (ulong)publication.Length
+            && StringComparer.OrdinalIgnoreCase.Equals(observed.Sha256, publication.Sha256);
 
         internal void Write(Action<Stream> write, CancellationToken stop = default, Action<FileStream, string>? readyToPublish = null)
         {
@@ -239,7 +246,19 @@ internal static class OutputPathGuard
             {
                 stop.ThrowIfCancellationRequested();
                 Verify();
+                // An in-place rewrite can preserve the file's identity, length and timestamps.
+                if (existing is not null && ReadExistingDigest(existing, stop) != existingDigest)
+                    throw new IOException("The approved output changed. Its current file was preserved.");
             }, overwrite: existing is not null, discardOnProcessExit: true, readyToPublish: readyToPublish);
+        }
+
+        private string ReadExistingDigest(PathInfo approved, CancellationToken stop)
+        {
+            using var file = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
+            if (!SameDestination(Describe(Path, readChangeTime: true), approved)
+                || approved.Identity is { } id && ReadIdentity(file) != id)
+                throw new IOException("The approved output changed. Its current file was preserved.");
+            return ExportPublication.Read(file, stop).Sha256;
         }
 
         private void Verify()

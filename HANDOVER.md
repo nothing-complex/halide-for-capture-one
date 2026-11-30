@@ -8,6 +8,8 @@ The v0.2.2 preview includes a quiet launcher with recent Catalogs, recent Sessio
 
 Film, Diffuse and Lens have independent per-variant switches. Standalone optics use Capture One's Linear Rec.2020 development and the worker's linear Rec.709 output by default. The Viewer and native Export retain their respective colour conversions. The renderer and colour contracts passed locally. The `NativeIndependentOptics` host fixture covers Viewer output, look copy and restart, native keyword saving and a small 16-bit recipe export. That native optics acceptance pass is pending.
 
+The Windows Server 2022 contract caught an in-place destination rewrite that kept the same file identity, size and timestamps. Existing-file export approval now includes a content digest and verifies it again before publication. New queued Overwrite plans persist the digest. Older plans retain their original metadata comparison and gain content verification as each destination is approved for writing.
+
 ### Next compatibility milestone
 
 1. Use an isolated Windows environment with Vulkan and an eligible Capture One trial. Record the installed executable version and assembly hashes before testing. The target identified on November 30, 2026 is 16.9.1. [Release notes](https://support.captureone.com/hc/en-us/articles/40617282859677-Capture-One-16-9-1-release-notes) · [Trial terms and activation](https://support.captureone.com/hc/en-us/articles/32415642246941-How-the-new-Capture-One-Seven-Day-Trial-Works)

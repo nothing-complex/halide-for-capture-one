@@ -1080,6 +1080,8 @@ internal static partial class Program
         File.SetLastWriteTimeUtc(late, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         var fixedTime = File.GetLastWriteTimeUtc(late);
         var inPlace = OutputPathGuard.Approve(late, source);
+        var queuedOverwrite = inPlace.CaptureOverwrite();
+        Check(ExportRetryDescriptor.IsDigest(queuedOverwrite.Prior?.Sha256), "An existing output lacks a queued Overwrite content digest");
         ExpectRefused(() => inPlace.Write(stream =>
         {
             stream.WriteByte(24);
@@ -1087,6 +1089,8 @@ internal static partial class Program
             File.SetLastWriteTimeUtc(late, fixedTime);
         }), "an in-place change with identical length and last-write time was overwritten");
         Check(File.ReadAllText(late) == "NEW BYTES", "concurrent in-place output bytes changed");
+        ExpectRefused(() => OutputPathGuard.Approve(late, source).VerifyOverwrite(queuedOverwrite, null, CancellationToken.None),
+            "A changed output was accepted from a queued Overwrite approval");
         OutputPathGuard.Approve(late, source).Write(stream => stream.WriteByte(22));
         Check(File.ReadAllBytes(late).SequenceEqual(new byte[] { 22 }), "Unchanged approved destination could not be replaced");
         using var stop = new CancellationTokenSource();

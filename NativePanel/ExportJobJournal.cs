@@ -335,7 +335,8 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
                 : !OutputPathGuard.AtOrBelow(parent, Path.GetFullPath(root.Folder))))
                 throw new InvalidDataException("A saved export batch item is outside the approved folder.");
             if (item.Overwrite is { } overwrite && (item.SkipExisting || overwrite.Folder is not { FileId: not null } parentFolder
-                || string.IsNullOrEmpty(parentFolder.FinalName) || !OutputPathGuard.IsDirectDirectory(parent, parentFolder)))
+                || string.IsNullOrEmpty(parentFolder.FinalName) || !OutputPathGuard.IsDirectDirectory(parent, parentFolder)
+                || overwrite.Prior?.Sha256 is { } digest && !ExportRetryDescriptor.IsDigest(digest)))
                 throw new InvalidDataException("A saved Overwrite output has an invalid directory or policy.");
             if (!item.SkipExisting && originals?.Contains(destination) == true)
                 throw new InvalidDataException("A saved export output conflicts with a selected original.");
