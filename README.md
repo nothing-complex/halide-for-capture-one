@@ -1,8 +1,12 @@
 # Spektrafilm for Capture One
 
+Film simulation and stock profiles by [Andrea Volpato](https://github.com/andreavolpato/spektrafilm). GPU port by [Aedan Diez](https://github.com/chaert-s/spektrafilm-ofx). Independent Capture One integration by Luka Kauzlaric.
+
+**Windows downloads are paused** while we verify redistribution terms for optical measurements and the renderer tables derived from them. Historical release tags still include those inputs. [Read the release notice](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v1.0.0).
+
 <p align="center"><strong>Help fund a current Capture One perpetual licence</strong></p>
 
-<p align="center">I develop Spektrafilm on an older version of Capture One. A monthly subscription is outside my budget, and I need ongoing access to the current version to keep testing and shipping compatibility updates. If Spektrafilm is useful in your work, donations go towards that licence.</p>
+<p align="center">I develop the Capture One integration on an older version of Capture One. A monthly subscription is outside my budget, and I need ongoing access to the current version to keep testing and shipping compatibility updates. If Spektrafilm is useful in your work, donations go towards that licence.</p>
 
 <p align="center"><strong><a href="https://ko-fi.com/lukakauzlaric">Contribute to the licence fund on Ko-fi</a></strong></p>
 
@@ -10,9 +14,9 @@
 
 An independent Windows tool that brings the spektrafilm film and print simulation into Capture One. Develop your RAW in Capture One, adjust the film look in a docked or floating panel, and export the result as a 16-bit image.
 
-**Version 1.0** includes independent Film, Diffuse and Lens controls, a live Viewer that follows Capture One’s monitor profile, and 16-bit delivery through Capture One’s Export dialog. [Download for Windows x64](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/download/v1.0.0/Spektrafilm-for-Capture-One-v1.0.0-windows-x64.zip) · [Release notes and checksum](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v1.0.0)
+**Version 1.0** includes independent Film, Diffuse and Lens controls, a live Viewer that follows Capture One’s monitor profile, and 16-bit delivery through Capture One’s Export dialog.
 
-The installer includes panels for two exact Windows builds and requires a Vulkan-capable GPU.
+The integration requires your own licensed Capture One installation and a Vulkan-capable GPU. It uses its own build of Aedan’s renderer. You don’t need to buy spektrafilm or install the official OFX plug-in. Version 1.0 was tested on these two Windows builds.
 
 | Capture One build | What to expect |
 | --- | --- |
@@ -23,9 +27,9 @@ Capture One provides older installers in your account when your license supports
 
 With both versions installed, choose **Capture One version** in the launcher's left sidebar. Each version has its own recent projects and pins. **Open a copy of your catalog for the 16.9 trial** so you can return to the 16.4 original after the trial. Capture One upgrades older catalog databases when opening them in 16.9. [Capture One 16.9.1 release notes](https://support.captureone.com/hc/en-us/articles/40617282859677-Capture-One-16-9-1-release-notes)
 
-## Install and open
+## Open a previously downloaded copy
 
-1. Download the **Windows x64 ZIP** from the release assets and extract it. [Version 1.0 downloads](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v1.0.0)
+1. If you already have the Windows x64 ZIP, extract it to a local folder.
 2. Run **Install Spektrafilm for Capture One.cmd**. It installs under your Windows account and creates the **Spektrafilm for Capture One** desktop shortcut. A fresh install uses `%LOCALAPPDATA%\Programs\Spektrafilm for Capture One`.
 3. Close Capture One. Use the new shortcut and select a catalog, or choose **Browse** to add an existing `.cocatalogdb` file. Select **Open with Spektrafilm**. The launcher backs up the closed database before opening it.
 4. Select a photo and open the **Spektrafilm for Capture One** tab with the Spektrafilm icon. Allow the Viewer to develop the first frame.
@@ -46,7 +50,7 @@ Enable **Open in new window** in Capture One’s General preferences, then use *
 
 Closing one window while two exact copies of a catalog are open remains under audit.
 
-To update, close Capture One and run the new release's installer. The installer updates the existing installation in place, replaces its desktop shortcut, and retains saved looks and the optional Python environment. To verify the download, use `Get-FileHash -Algorithm SHA256` on the ZIP and compare the result with the `.sha256` file on the release page.
+To update, close Capture One and run the new release's installer. The installer updates the existing installation in place, replaces its desktop shortcut, and retains saved looks and the optional Python environment. If you retained the original checksum file, compare it with `Get-FileHash -Algorithm SHA256` on your ZIP.
 
 Updates also preserve custom files inside bundled folders. If a new package conflicts with a customized file or folder, its previous contents are retained under **Recovered files** inside the installation. The installer prints that location. New packages carry build and file manifests; mismatched runtime files are rejected before installation or launch.
 
@@ -222,13 +226,12 @@ To uninstall, close Capture One, delete the **Spektrafilm for Capture One** desk
 
 ## Build from source
 
-Building requires Windows x64, Visual Studio 2022 with Desktop development with C++, CMake 3.24 or newer, a Vulkan SDK, the .NET 8 SDK, 64-bit Python 3.13 and a local installation of Capture One 16.4.6.2414. The checked-in upstream snapshots contain the code and tables used in the build. From the repository in PowerShell, point `$python` to your Python 3.13 executable and run:
+Building requires Windows x64, Visual Studio 2022 with Desktop development with C++, CMake 3.24 or newer, a Vulkan SDK, the .NET 8 SDK, 64-bit Python 3.13 and a local installation of Capture One 16.4.6.2414. Supply the separate optical and spectral inputs for a local build as described in the [third-party notices](THIRD-PARTY.md#windows-distribution-status). From the repository in PowerShell, point `$python` to your Python 3.13 executable and run:
 
 ```powershell
 & $python -m pip install -r .\requirements-build.txt
 .\Build-Windows.ps1 -BuildPanel -StageRuntime -PythonPath $python
 .\Start-Spektrafilm.ps1 -CheckOnly
-.\Package-Windows.ps1 -Version 1.0.0-local -Development
 ```
 
 Tagged release packaging reruns the Windows contracts and Vulkan smoke test against the staged runtime. The package manifest records the result fingerprint. Licensed Capture One tests run separately on a controlled Windows system.
@@ -243,7 +246,7 @@ $trial = 'C:\Program Files\Capture One\Capture One 16.9'
 
 Use `-AdditionalDotnetPath` if your .NET 10 SDK is installed separately. The renderer is shared between the two panel builds.
 
-Use `-VulkanSdkPath` to specify a Vulkan SDK location or `-CaptureOneDirectory` for a custom Capture One installation. The build runs the renderer smoke test by default. Packaging writes the archive and SHA-256 checksum to `dist`. See the [upstream build and changes](UPSTREAM-CHANGES.md) and [third-party notices](THIRD-PARTY.md).
+Use `-VulkanSdkPath` to specify a Vulkan SDK location or `-CaptureOneDirectory` for a custom Capture One installation. The build runs the renderer smoke test by default. Release packaging is paused during the data review. See the [upstream build and changes](UPSTREAM-CHANGES.md) and [third-party notices](THIRD-PARTY.md).
 
 `-Development` explicitly labels local test packages, including builds containing uncommitted changes. Public release packaging omits that switch and requires clean committed source, a matching `v<Version>` tag, passed renderer smoke tests, and matching runtime/source manifests. A partial rebuild or changed shader/table is rejected. The manifest records source, host assembly and runtime hashes without redistributing Capture One components.
 

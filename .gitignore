@@ -16,3 +16,9 @@
 *.log
 *.user
 *.cocatalogdb*
+/upstream-ofx/Resources/data/filters/**/*.csv
+/upstream-ofx/Resources/data/luts/spectral_upsampling/*.lut
+/upstream-ofx/Resources/data/luts/spectral_upsampling/*.npy
+/upstream-spektrafilm/src/spektrafilm/data/filters/**/*.csv
+/upstream-spektrafilm/src/spektrafilm/data/luts/spectral_upsampling/*.lut
+/upstream-spektrafilm/src/spektrafilm/data/luts/spectral_upsampling/*.npy

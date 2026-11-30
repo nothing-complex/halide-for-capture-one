@@ -53,6 +53,18 @@ jobs:
         with:
           python-version: '3.13'
           architecture: x64
+      - name: Fetch pinned reference inputs for the private build workspace
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: andreavolpato/spektrafilm
+          ref: 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc
+          path: build/reference-inputs
+          persist-credentials: false
+          sparse-checkout: |
+            src/spektrafilm/data/filters
+            src/spektrafilm/data/luts/spectral_upsampling
+      - name: Verify the local inputs for the compiled control test
+        run: python Import-SpectralInputs.py build/reference-inputs/src/spektrafilm/data
       - name: Install scientific build wheels
         shell: pwsh
         run: |

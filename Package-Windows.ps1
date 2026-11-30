@@ -7,6 +7,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$distributionHold = Join-Path $PSScriptRoot 'DISTRIBUTION-HOLD.txt'
+if (Test-Path -LiteralPath $distributionHold -PathType Leaf) {
+    throw ([IO.File]::ReadAllText($distributionHold).Trim())
+}
 $root = $PSScriptRoot
 . (Join-Path $root 'ReleaseManifest.ps1')
 $sourceIdentity = Get-ReleaseSourceIdentity $root

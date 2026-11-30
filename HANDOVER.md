@@ -4,6 +4,8 @@ Updated 2026-11-30. The desktop shortcut opens the tagged `v1.0.0` Windows packa
 
 ## Resume here
 
+All six published Windows ZIPs and their checksums have been withdrawn. The tags preserve corresponding source and include the historical data. Distribution of packaged builds is paused pending the optical data review. See THIRD-PARTY.md.
+
 Version 1.0.0 packages the dual-host Viewer correction with its 16.4 active Lens limitation documented at download. Release packaging uses the tagged clean checkout, both host panels and the Windows/Vulkan contract suite. Nudge’s public beta targets Resolve. The separate Capture One bridge has build and launcher checks on both exact hosts. Live hardware validation with Spektrafilm 1.0 is still open.
 
 The v0.2.2 preview includes a quiet launcher with recent Catalogs, recent Sessions, search and pins. Catalogs use the existing backup and Spektrafilm path. Sessions open natively in Capture One. The approved two-leaf icon is shared across the launcher, installer and Capture One tab. The tab uses amber when selected. Preview packages carry the exact corresponding source as `Source.zip`.

@@ -1,0 +1,1 @@
+Windows distribution is paused. The release archives contain optical measurement data and the renderer includes derived tables. Redistribution terms for those inputs are under review. See THIRD-PARTY.md and the v1.0.0 release notice.

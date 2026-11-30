@@ -2,6 +2,14 @@
 
 Spektrafilm for Capture One is an independent project for a separately installed copy of Capture One. The title identifies the upstream film emulation engine and the host application. Trademark rights are outside the scope of the code and data licenses below.
 
+## Windows distribution status
+
+Windows packages are paused while we verify redistribution terms for optical measurements and spectral tables. Both pinned source trees credit other authors for these inputs. Some files cite manufacturer or Lensrentals measurements, and the renderer embeds values calculated from the Canon 24 mm transmission and Schott KG3 curves. Removing the CSVs from a ZIP alone would still leave those values in the executable. The historical source tags include the original inputs. [Windows release status](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v1.0.0)
+
+For a local build, supply a copy of the input data you have permission to use. The importer accepts the `src/spektrafilm/data` folder of the reference source or the `Resources/data` folder of the OFX source at the revisions below. It checks the 15 file digests, including two spectral upsampling tables, and restores them to the two ignored local data directories. It makes no network requests. Run `python .\Import-SpectralInputs.py "D:\path\to\data"` before building. [File inventory and SHA-256 digests](qa/local-spectral-inputs.json)
+
+Capture One users supply a licensed copy of a supported Windows host. The integration uses a custom renderer built from the OFX source. It does not load an installed official OFX plug-in or require a separate purchase of the spektrafilm engine.
+
 ## Launcher artwork and corresponding source
 
 The launcher, original icon, and icon export script are distributed under the repository's GPLv3 license. The icon was developed with ImageGen. It uses two sweeping leaves with three film perforations. Capture One is named to identify the host application.
@@ -10,7 +18,7 @@ Development packages carry their exact corresponding source in Source.zip. Tagge
 
 ## spektrafilm OFX
 
-The Vulkan renderer is built from Aedan Diez’s public spektrafilm OFX source at commit `86476afc5b077de77e2278e3658d1ba9309892a1`, with the changes recorded in [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md). The [OFX source license](upstream-ofx/LICENSE.txt) is GNU GPL version 3. The renderer executable, compiled shaders, and runtime tables in the Windows release are built from the corresponding source and public inputs in this repository. The bundled OFX stock files retain their individual credits and license notices. See the [OFX source](https://github.com/chaert-s/spektrafilm-ofx/tree/86476afc5b077de77e2278e3658d1ba9309892a1) and [upstream third-party notices](upstream-ofx/Legal/THIRD_PARTY_NOTICES.txt).
+The Vulkan renderer is built from Aedan Diez’s public spektrafilm OFX source at commit `86476afc5b077de77e2278e3658d1ba9309892a1`, with the changes recorded in [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md). The [OFX source license](upstream-ofx/LICENSE.txt) is GNU GPL version 3. The 1.0 renderer, shaders and tables were built from the tagged source and its inputs. See the measurement review above. The bundled OFX stock files retain their individual credits and license notices. See the [OFX source](https://github.com/chaert-s/spektrafilm-ofx/tree/86476afc5b077de77e2278e3658d1ba9309892a1) and [upstream third-party notices](upstream-ofx/Legal/THIRD_PARTY_NOTICES.txt).
 
 The upstream [official binary notice](upstream-ofx/Legal/SPEKTRAFILM_OFX_LICENSE.txt) and [OFX-exported LUT license](upstream-ofx/Legal/SPEKTRAFILM_OFX_LUT_LICENSE.txt) are kept for reference. They cover upstream official packages and their exported LUTs. Spektrafilm for Capture One builds its own renderer. The package omits the official OFX bundles, their presets, and the licensed SMPTE ST 2065-2 data required by Academy Printer Density.
 
