@@ -828,13 +828,13 @@ internal sealed class ViewerPreview : IDisposable
                     && regionGeometry.CanPaintRegion(patch.Width, patch.Height, patch.Bounds))
                 {
                     var bounds = patch.Bounds;
-                    DrawImage(drawing, new MatrixTransform(regionGeometry.Transform), patch.Bitmap,
+                    DrawImage(drawing, new MatrixTransform(regionGeometry.Transform), current.ForMonitor(patch.Bitmap),
                         new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height));
                     paintedRegion = patch.Bitmap;
                 }
                 else
                 {
-                    DrawImage(drawing, transform, current.Bitmap, new Rect(0, 0, width, height),
+                    DrawImage(drawing, transform, current.ForMonitor(current.Bitmap), new Rect(0, 0, width, height),
                         ReferenceEquals(current.Bitmap, clippingSource) ? clippingMask : null);
                 }
             }
@@ -1086,6 +1086,10 @@ internal sealed class ViewerPreview : IDisposable
         Func<ICaptureOneDocument?> ReadGridDocument, Func<IReadOnlyList<GridViewItemData>> ReadViewedVariants, WPFViewer Painter)
     {
         private INotifyCollectionChanged? viewedChanges;
+        private readonly ViewerMonitorTransform monitor = new();
+
+        internal BitmapSource ForMonitor(BitmapSource srgb) =>
+            monitor.Apply(srgb, View.MonitorInfo?.ColorProfilePath);
 
         internal bool OwnsView() => View.IsLoaded && ReferenceEquals(View.WpfViewer, Painter)
             && Grid.IsAncestorOf(Item) && Item.IsAncestorOf(View) && ReferenceEquals(GridModelField?.GetValue(Grid), GridModel);

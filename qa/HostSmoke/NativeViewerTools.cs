@@ -195,7 +195,7 @@ public static partial class StartupHook
         bool Visit(Drawing? item)
         {
             if (item is DrawingGroup group) return group.Children.Any(Visit);
-            if (item is ImageDrawing image && ReferenceEquals(image.ImageSource, frame)) seen = true;
+            if (item is ImageDrawing image && ReferenceEquals(LayerInput(image.ImageSource), frame)) seen = true;
             return seen && item is GeometryDrawing;
         }
     }

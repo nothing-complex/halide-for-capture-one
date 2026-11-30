@@ -1343,12 +1343,17 @@ public static partial class StartupHook
 
         static System.Collections.Generic.IEnumerable<ImageSource> FromDrawing(Drawing? drawing)
         {
-            if (drawing is ImageDrawing { ImageSource: { } image }) yield return image;
+            if (drawing is ImageDrawing { ImageSource: { } image }) yield return LayerInput(image);
             else if (drawing is DrawingGroup group)
                 foreach (var child in group.Children)
                     foreach (var source in FromDrawing(child)) yield return source;
         }
     }
+
+    // Paint-order and ownership checks identify the original preview even when
+    // Capture One's active monitor needs a device-specific WIC presentation.
+    private static ImageSource LayerInput(ImageSource image) =>
+        image is ColorConvertedBitmap converted ? converted.Source : image;
 
     static void TestHostLookups(Assembly panelAssembly, object panel, Forms.Form window)
     {

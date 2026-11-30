@@ -15,6 +15,7 @@ param(
     [switch] $NativeLookClipboard,
     [switch] $NativeQuickLook,
     [switch] $NativeIndependentOptics,
+    [string] $RadialOpticsSource,
     [switch] $NativeAdjustmentClipboardModel,
     [switch] $ConcurrentCatalogs,
     [switch] $ApprovedConcurrentCatalogs,
@@ -108,8 +109,11 @@ param(
     [string] $ResultsDirectory
 )
 $ErrorActionPreference='Stop'
+if ($RadialOpticsSource -and (!$NativeIndependentOptics -or [IO.Path]::GetFileName($RadialOpticsSource) -ne $RadialOpticsSource)) {
+    throw 'For the radial comparison supply -NativeIndependentOptics and a fixture filename.'
+}
 if ($NativeQuickLook -or $NativeIndependentOptics) {
-    $allowed=@('NativeQuickLook','NativeIndependentOptics','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','PackagedRuntime','HostCompatibilityFixtureDirectory')
+    $allowed=@('NativeQuickLook','NativeIndependentOptics','RadialOpticsSource','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','PackagedRuntime','HostCompatibilityFixtureDirectory')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
         throw 'The quick-look fixture needs its own disposable catalog and a verified preferences backup.'
     }
@@ -1111,7 +1115,7 @@ $names=@(
     'SPEKTRAFILM_HOST_VIEWER_STRESS','SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS','SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE','SPEKTRAFILM_HOST_PANEL_INVENTORY','SPEKTRAFILM_EXPECTED_CONTROL_INVENTORY',
     'SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT','SPEKTRAFILM_HOST_MOVED_LOOK_BACKUP',
     'SPEKTRAFILM_SHOW_TOOL','SPEKTRAFILM_HOST_PROOF_TEST','SPEKTRAFILM_HOST_CATALOG_ISOLATION','SPEKTRAFILM_HOST_QUICK_LOOK','SPEKTRAFILM_HOST_INDEPENDENT_OPTICS',
-    'SPEKTRAFILM_HOST_VIEWER_LAYOUTS','SPEKTRAFILM_HOST_FLOATING_WORKSPACE','SPEKTRAFILM_HOST_NATIVE_TOOL_HEADER','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_ORDER','SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL',
+    'SPEKTRAFILM_HOST_RADIAL_OPTICS_SOURCE','SPEKTRAFILM_HOST_VIEWER_LAYOUTS','SPEKTRAFILM_HOST_FLOATING_WORKSPACE','SPEKTRAFILM_HOST_NATIVE_TOOL_HEADER','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_ORDER','SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL',
     'SPEKTRAFILM_HOST_NATIVE_TAB_REVEAL_ONLY',
     'SPEKTRAFILM_HOST_DURABLE_EDITS','SPEKTRAFILM_HOST_JOURNAL_SAVES','SPEKTRAFILM_HOST_LOOSE_LOOK_SAVES','SPEKTRAFILM_HOST_DURABLE_VIEWER',
     'SPEKTRAFILM_HOST_SLIDER_INTERACTION','SPEKTRAFILM_HOST_GRAIN_RECOVERY','SPEKTRAFILM_HOST_OPTICAL_AVAILABILITY','SPEKTRAFILM_HOST_LOOK_BATCH','SPEKTRAFILM_HOST_BATCH_EXPORT','SPEKTRAFILM_HOST_VARIANT_LINEAGE','SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS','SPEKTRAFILM_HOST_LOOK_SESSION','SPEKTRAFILM_HOST_LOOK_PARITY','SPEKTRAFILM_HOST_RECORD_LOOK_SOURCES','SPEKTRAFILM_HOST_METADATA_FIXTURE',
@@ -1159,6 +1163,7 @@ try {
     $env:SPEKTRAFILM_HOST_CATALOG_ISOLATION=if($NativeLookClipboard){'look-clipboard'}elseif($NativeAdjustmentClipboardModel){'native-clipboard-model'}elseif($CatalogIsolation){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_QUICK_LOOK=if($NativeQuickLook){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_INDEPENDENT_OPTICS=if($NativeIndependentOptics){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_RADIAL_OPTICS_SOURCE=$RadialOpticsSource
     $env:SPEKTRAFILM_HOST_VIEWER_LAYOUTS=if($ViewerLayouts){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_FLOATING_WORKSPACE=if($FloatingWorkspaceLayout){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_TOOL_HEADER=if($NativeToolHeader){'1'}else{$null}
@@ -1200,6 +1205,7 @@ try {
     $env:SPEKTRAFILM_HOST_DEVICE_LOSS=if($DeviceLossFixtureDirectory){'1'}else{$null}
     $phases=if($OrdinaryLaunchOnly){@()}elseif($NativeLookClipboard){@('A-first','B-first')}elseif($CatalogIsolation){@('A-first','B-first','A-restart','B-restart')}elseif($NativeTabRemoval -and !$SkipRestart){@('first','restart','restore-tab')}elseif($SkipRestart -or $ViewerLayouts){@('first')}else{@('first','restart')}
     if (!$OrdinaryLaunchOnly -and !$SkipRestart -and !$CatalogIsolation -and !$ViewerLayouts -and !$DurableSliderEdits) { [IO.File]::WriteAllText((Join-Path $folder 'verify-grain-restart.marker'), 'test only') }
+    if ($RadialOpticsSource) { $phases=@('first') }
     if ($NativeExportInterruption -eq 'RecoveredCounter') { $phases=@('first','counter','restart') }
     if ($NativeExportInterruption -eq 'GpuQueue') {
         $phases=@('first')
@@ -1236,7 +1242,7 @@ try {
             }
             Get-Content -LiteralPath $result
             if (($NativeVariantLineage -or $NativeWorkspaceOrder -or ($NativeTabRemoval -and !$SkipRestart) -or
-                (($NativeEffectRecipeRestart -or $NativeIndependentOptics) -and $phase -eq 'first')) -and !$process.HasExited) {
+                (($NativeEffectRecipeRestart -or ($NativeIndependentOptics -and !$RadialOpticsSource)) -and $phase -eq 'first')) -and !$process.HasExited) {
                 # Capture One owns persistence of its catalog settings and variants.
                 if (!$process.CloseMainWindow() -or !$process.WaitForExit(20000) -or $process.ExitCode -ne 0) {
                     throw 'Capture One did not finish a clean close of the disposable catalog.'

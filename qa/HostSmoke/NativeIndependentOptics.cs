@@ -18,9 +18,12 @@ public static partial class StartupHook
         object store, object window)
     {
         var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
-        var selection = new FixtureSelection(panel);
+        var radialSource = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_RADIAL_OPTICS_SOURCE");
+        var radial = !string.IsNullOrEmpty(radialSource);
+        var selection = radial ? new FixtureSelection(panel, 1, path => string.Equals(Path.GetFileName(path),
+            radialSource, StringComparison.OrdinalIgnoreCase)) : new FixtureSelection(panel);
         var ids = selection.Variants.OrderByDescending(id => selection.Format(id) == "RAF").ToArray();
-        Check(ids.Length == 4, "the optics catalog contains four private variants");
+        Check(ids.Length == (radial ? 1 : 4), "the requested private optics fixture variants are available");
         selection.Select(ids[0], new[] { ids[0] });
         var film = (CheckBox)Field(panel, "enableSpektraFilm")!;
         var switches = (IDictionary)Field(spatial, "toggles")!;
@@ -75,6 +78,22 @@ public static partial class StartupHook
         void CheckNativeOnly(string label) => Check(Prop(viewer, "HasPainted") is false
             && Prop(hosted, "IsSpektraExportActive") is false && Call(bridge, "RequiresSpektrafilm", false) is false, label);
 
+        if (radial)
+        {
+            var manager = ((Delegate)Field(bridge, "destinations")!).DynamicInvoke()!;
+            var selectedRecipe = manager.GetType().GetProperty("SelectedDestination", Flags)!;
+            if (selectedRecipe.GetValue(manager) is null)
+            {
+                var program = window.GetType().Assembly.GetType("P1.C1.Program", true)!;
+                var library = program.GetProperty("DestinationManager", Flags)!.GetValue(null)!;
+                var first = ((IEnumerable)Prop(library, "Destinations")!).Cast<object>().First();
+                SetOutputRecipes(Field(panel, "document")!, (string)Prop(first, "Name")!);
+                selectedRecipe.SetValue(manager, first);
+            }
+            await ExportOptics();
+            File.WriteAllText(Path.Combine(folder, phase + ".passed"), $"PASS {checks} radial optics observations");
+            return;
+        }
         if (phase == "first")
         {
             Check(film.IsChecked is false && diffuse.IsChecked is false && lens.IsChecked is false
@@ -222,14 +241,36 @@ public static partial class StartupHook
                 }
                 diffuse.IsChecked = lens.IsChecked = false;
                 var before = await NativeTiff("Native optics reference");
+                if (radial)
+                {
+                    Choose("CropExportMethod", "Ignore");
+                    await NativeTiff("Native full canvas");
+                    Choose("CropExportMethod", "Default");
+                }
                 lens.IsChecked = true;
                 SetSlider("lens-distortion", 0);
                 SetSlider("lens-vignette", 0);
                 SetSlider("lens-fringe", 0);
-                var neutral = await NativeTiff("Neutral lens");
-                Check(Pixels(before).SequenceEqual(Pixels(neutral)), "neutral Lens is pixel-identical to the host's own 16-bit TIFF");
-                SetSlider("lens-vignette", 2);
+                if (radial)
+                {
+                    SavePainter("Native viewer");
+                    SetSlider("lens-distortion", .064);
+                }
+                else
+                {
+                    var neutral = await NativeTiff("Neutral lens");
+                    Check(Pixels(before).SequenceEqual(Pixels(neutral)), "neutral Lens is pixel-identical to the host's own 16-bit TIFF");
+                    SetSlider("lens-vignette", 2);
+                }
                 var displayed = await ViewerPixels();
+                if (radial)
+                {
+                    SavePainter("Radial viewer");
+                    SaveImage("Radial canvas", (BitmapSource)Field(spatial, "viewerFrame")!);
+                    using var support = JsonDocument.Parse((string)Call(panel, "BuildSupportDetails")!);
+                    File.WriteAllText(Path.Combine(folder, "viewer-presentation.json"),
+                        support.RootElement.GetProperty("ViewerPresentation").GetRawText());
+                }
                 const string result = "Lens only";
                 Set("DestinationFilename", result);
                 ShowNativeExportDialog(bridge, window, normal, () =>
@@ -262,6 +303,7 @@ public static partial class StartupHook
                     Math.Max(after.PixelWidth, after.PixelHeight) == testEdge && after.PixelWidth == before.PixelWidth && after.PixelHeight == before.PixelHeight
                     && !Pixels(before).AsSpan().SequenceEqual(Pixels(after)),
                     "native recipe export delivers changed 16-bit RGB pixels with Film off");
+                if (radial) return;
                 var native = Pixels(before);
                 var vignette = Pixels(after);
                 var width = after.PixelWidth;
@@ -319,6 +361,26 @@ public static partial class StartupHook
                 Call(document, "ResetOutputRecipes", (object)originalRecipes);
                 notifications.SetValue(recipe, priorNotification);
             }
+        }
+
+        void SavePainter(string name)
+        {
+            var grid = (DependencyObject)Prop(Prop(window, "Viewer")!, "VariantGridView")!;
+            var painter = Descendants(grid).OfType<FrameworkElement>()
+                .First(element => element.GetType().Name == "WPFViewer" && element.IsVisible && element.ActualWidth > 0);
+            var scale = Math.Min(1, 960 / Math.Max(painter.ActualWidth, painter.ActualHeight));
+            var image = new RenderTargetBitmap((int)Math.Ceiling(painter.ActualWidth * scale),
+                (int)Math.Ceiling(painter.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            image.Render(painter);
+            SaveImage(name, image);
+        }
+
+        void SaveImage(string name, BitmapSource image)
+        {
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            using var stream = File.Create(Path.Combine(folder, name + ".png"));
+            encoder.Save(stream);
         }
     }
 }
