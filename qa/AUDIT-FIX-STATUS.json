@@ -8,6 +8,8 @@
   "full_audit_complete": false,
   "standalone_optics_neutrality": {
     "date": "2026-11-30",
+    "local_delivery": "v0.2.2-dual.3 from a1414d9. The verified desktop shortcut receipt is .test-results/standalone-neutrality/desktop.json. The public release predates this fix.",
+    "final_package_results": "Both packaged hosts rendered separate Lens-only and Diffuse-only 16-bit native recipe outputs. The 16.9 centre differed by at most 0.17 RGB codes on export and 0.20 on the Viewer. On 16.4 the active-lens differences were up to 4.74 and 4.46 respectively, so the colour comparison remains failed.",
     "change": "Neutral standalone Lens and Diffuse delegate the primary Viewer and native Export to Capture One. Film-only optical sections are hidden during standalone editing.",
     "verification": "On 16.4.6.2414 and 16.9.1.3943 the neutral Lens TIFF matched a genuine native RGB48 TIFF pixel for pixel. Lens vignette and Diffuse strength independently changed the settled Viewer. The Off filter and zero diffusion delegated the Viewer and Export. The 16.9 active vignette preserved central colour within one 8-bit code on the tested RAF.",
     "remaining": "Shelved 16.4 active-source colour parity. The RAF centre was about 4 to 5 codes darker than native. The same bias persisted through sRGB, Adobe RGB, ProPhoto and Linear Rec.2020 working inputs. Using the host process settings factory with its native engine and a two-profile chain did not resolve it and was reverted. Investigate the source pixels from the bitmap vs file destination before trying more ICC or shader changes. The fixture keeps its strict acceptance threshold.",
