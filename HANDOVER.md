@@ -1,6 +1,6 @@
 # Spektrafilm for Capture One development handover
 
-Updated 2026-11-29. PR 1 was merged into `main` and the Windows `v0.2.0` package was published on November 21. The regular local installation still identifies the earlier `ffc4819` audit runtime. The 70-item integration audit tracks 46 bounded primary fixes implemented and 24 partial items, including feasibility investigations and enhancements.
+Updated 2026-11-30. The desktop shortcut opens the local `v0.2.2-dual.4` package built from `7e1ac4b`. The regular local installation still identifies the earlier `ffc4819` audit runtime. The 70-item integration audit tracks 46 bounded primary fixes implemented and 24 partial items, including feasibility investigations and enhancements.
 
 ## Resume here
 
@@ -20,7 +20,7 @@ The dual.3 changes keep neutral standalone optics on the native Viewer and Expor
 
 The two hosts passed the neutral Lens pixel comparison and live slider checks. The 16.4.6 Fujifilm RAF also exposed an active-optics source discrepancy of roughly 4–5 code values at the centre of a vignette. The 16.9.1 result was within one code. Working-profile changes and an alternate host settings factory did not repair the 16.4 discrepancy. The factory experiment was dropped. Preserve the failing acceptance check and use the small native reference and optical TIFFs in `.test-results/standalone-neutrality` to investigate the 16.4 bitmap development path. Avoid further profile-selection trials.
 
-Desktop delivery is local `v0.2.2-dual.3`, source `a1414d9`. The verified shortcut and backup are recorded in `.test-results/standalone-neutrality/desktop.json`. Both packaged hosts produced separate Lens-only and Diffuse-only native TIFFs. Their final measurements are in `desktop-16.4/optics-pixel-check.json` and `desktop-16.9/optics-pixel-check.json` under the evidence directory. The GitHub release is unchanged.
+The previous desktop delivery was `v0.2.2-dual.3`, source `a1414d9`. Its earlier Lens-only and Diffuse-only TIFF measurements are under `.test-results/standalone-neutrality`. The current `dual.4` shortcut, backup and source commit are recorded in `.test-results/radial-alex/desktop.json`. The zip and both host manifests were verified. This is a local preview.
 
 The dual.2 launcher styles the version field and its popup to match the sidebar. Escape dismisses the open menu. The 33-check launcher fixture covers both host versions and checks popup width, active selection and keyboard dismissal. The open menu render is in `.test-results/version-picker/version-picker.png`.
 

@@ -8,6 +8,7 @@
   "full_audit_complete": false,
   "radial_viewer_monitor_color": {
     "date": "2026-11-30",
+    "local_delivery": "Desktop v0.2.2-dual.4 from 7e1ac4b7e15d6adc9df8461ce4f19a67d7753618, two host manifests verified. The atomic shortcut replacement and verified prior shortcut backup are recorded in .test-results/radial-alex/desktop.json. Local preview only.",
     "change": "Transform the sRGB drawing to the current Capture One View's monitor ICC at paint time. Cache the conversion per surface, bitmap and profile. The source, inspector, histogram, saved PNG and 16-bit recipe delivery keep their own encodings.",
     "repro": "Film and Diffuse off. Set only Lens radial distortion to +0.064 on the cropped, contrast-adjusted X-Pro2 sample Alex_Benes.RAF. The 16.9 native and active TIFF already agreed before correcting the screen. The old live layer omitted the calibrated Dell monitor transform.",
     "results_1691": "Across 2,098 smooth Viewer patches the median absolute RGB error fell from [19.33,6.40,4.58] to [0.92,0.52,0.43] in 8-bit codes. The 978 export patches were [0.48,0.38,0.36]. The real recipe used a 16-bit sRGB TIFF at 720 pixels.",
