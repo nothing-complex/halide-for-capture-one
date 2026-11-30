@@ -1,6 +1,10 @@
 # Spektrafilm for Capture One
 
-<p align="center"><a href="https://ko-fi.com/lukakauzlaric">Support this project on Ko-fi</a></p>
+<p align="center"><strong>Help fund a current Capture One perpetual licence</strong></p>
+
+<p align="center">I develop Spektrafilm on an older version of Capture One. A monthly subscription is outside my budget, and I need ongoing access to the current version to keep testing and shipping compatibility updates. If Spektrafilm is useful in your work, donations go towards that licence.</p>
+
+<p align="center"><strong><a href="https://ko-fi.com/lukakauzlaric">Contribute to the licence fund on Ko-fi</a></strong></p>
 
 <img src="assets/Spektrafilm.png" width="96" alt="Two sweeping blue and violet leaves with three film perforations" />
 

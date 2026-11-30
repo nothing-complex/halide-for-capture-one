@@ -7,6 +7,9 @@
   "scope": "Incremental implementation and testing of the 70-task audit in the isolated audit worktree.",
   "full_audit_complete": false,
   "release_1_0_0": {
+    "tagged_commit": "1c2868c123262af644f5b4a0afe66e18bea10d3a",
+    "zip_sha256": "ab950ff6014f4bd8dcd4258f3d8cbfbf2e309d0c0af48315c91852b9a466813e",
+    "delivery_evidence": "11 Windows/Vulkan release checks passed under .test-results/release-0ec6e7945a014bef9e71b6e3af82f46f. The desktop target, verified archive and backup are recorded in .test-results/publish-1.0.0/desktop.json.",
     "scope": "Dual-host Windows release of the local dual.4 features. The README and release notes distinguish the tested 16.9 monitor fix, the open 16.4 active Lens issue, and the Nudge development bridge from its downloadable Resolve beta.",
     "host_evidence": "radial_viewer_monitor_color records the licensed results. Use the tagged package manifest and GitHub release asset digest to identify the public binary."
   },

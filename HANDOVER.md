@@ -1,6 +1,6 @@
 # Spektrafilm for Capture One development handover
 
-Updated 2026-11-30. The desktop shortcut opens the local `v0.2.2-dual.4` package built from `7e1ac4b`. The regular local installation still identifies the earlier `ffc4819` audit runtime. The 70-item integration audit tracks 46 bounded primary fixes implemented and 24 partial items, including feasibility investigations and enhancements.
+Updated 2026-11-30. The desktop shortcut opens the tagged `v1.0.0` Windows package built from `1c2868c`. Its checksum and verified shortcut backup are in `.test-results/publish-1.0.0/desktop.json`. The 11 Windows and Vulkan release checks passed. The licensed two-host evidence and 16.4 Lens limitation are recorded below. The 70-item integration audit tracks 46 bounded primary fixes implemented and 24 partial items.
 
 ## Resume here
 
