@@ -317,7 +317,7 @@ internal static partial class Program
                     "the paused stage is independently readable and verified before any final rename");
             var busy = false;
             try { journal.CompletePublished(receipt, CancellationToken.None); }
-            catch (IOException error) { busy = error.Message.Contains("still publishing", StringComparison.Ordinal); }
+            catch (IOException error) { busy = error.Message.Contains("publishing or verifying", StringComparison.Ordinal); }
             Check(busy && File.Exists(stage), "recovery leaves the verified stage alone while its publisher still owns the job");
         }
         finally
