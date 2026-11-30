@@ -8,11 +8,11 @@ An independent Windows tool that brings the spektrafilm film and print simulatio
 
 This page describes the v0.2.2 preview. You can also use the [stable v0.2.1 build and its instructions](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v0.2.1).
 
-**Supported host: Capture One 16.4.6.2414 on Windows x64.** You'll also need a GPU and driver that support Vulkan. The launcher and panel share the exact host compatibility manifest. A different Capture One build needs its own verified capabilities before the film tool can attach. This build works with catalogs (`.cocatalogdb`). Start with a test catalog when trying the integration.
+The dual-version Windows x64 build supports **Capture One 16.4.6.2414 and 16.9.1.3943** with a Vulkan-capable GPU. It includes a separate panel compiled for each host. The published `v0.2.2-preview.1` ZIP supports 16.4 only. Each package lists its included versions in `CAPABILITIES.md`.
 
 Capture One provides older installers in your account when your license supports them. [Capture One download guide](https://support.captureone.com/hc/en-us/articles/14996282988957-Download-an-Older-Version-of-Capture-One)
 
-Capture One 16.9.1 is the next Windows compatibility test, using Capture One's trial and a disposable catalog. [Capture One 16.9.1 release notes](https://support.captureone.com/hc/en-us/articles/40617282859677-Capture-One-16-9-1-release-notes)
+With both versions installed, choose **Capture One version** in the launcher's left sidebar. Each version has its own recent projects and pins. **Open a copy of your catalog for the 16.9 trial** so you can return to the 16.4 original after the trial. Capture One upgrades older catalog databases when opening them in 16.9. [Capture One 16.9.1 release notes](https://support.captureone.com/hc/en-us/articles/40617282859677-Capture-One-16-9-1-release-notes)
 
 ## Install and open
 
@@ -215,6 +215,16 @@ Building requires Windows x64, Visual Studio 2022 with Desktop development with 
 ```
 
 Tagged release packaging reruns the Windows contracts and Vulkan smoke test against the staged runtime. The package manifest records the result fingerprint. Licensed Capture One tests run separately on a controlled Windows system.
+
+To include the 16.9.1.3943 panel alongside 16.4, install both host versions and the .NET 10 SDK. Supply the second application directory when staging. The launcher selects the panel and verifies its Capture One dependencies for the chosen installation. You can preflight either host explicitly.
+
+```powershell
+$trial = 'C:\Program Files\Capture One\Capture One 16.9'
+.\Build-Windows.ps1 -BuildPanel -StageRuntime -PythonPath $python -AdditionalCaptureOneDirectory $trial
+.\Start-Spektrafilm.ps1 -CheckOnly -CaptureOnePath (Join-Path $trial 'CaptureOne.exe')
+```
+
+Use `-AdditionalDotnetPath` if your .NET 10 SDK is installed separately. The renderer is shared between the two panel builds.
 
 Use `-VulkanSdkPath` to specify a Vulkan SDK location or `-CaptureOneDirectory` for a custom Capture One installation. The build runs the renderer smoke test by default. Packaging writes the archive and SHA-256 checksum to `dist`. See the [upstream build and changes](UPSTREAM-CHANGES.md) and [third-party notices](THIRD-PARTY.md).
 

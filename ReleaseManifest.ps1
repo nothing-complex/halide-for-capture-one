@@ -43,8 +43,24 @@ function Find-CaptureOneHost($Profiles, [string] $Version, [string] $Architectur
         Select-Object -First 1
 }
 
-function New-ReleaseCapabilityMarkdown([string] $Root, [string] $ParameterContract, [string] $PanelInventoryPath) {
+function Get-AdditionalPanelPath([string] $Version) {
+    if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'Invalid Capture One panel version.' }
+    return "panel/$Version/NativePanel.dll"
+}
+
+function Get-PanelHostRecord([string] $Directory, $Profiles) {
+    $components = @('CaptureOne.dll','P1.AppCore.dll','P1.C1.Core.dll','P1.C1.Framework.dll','P1.C1.Framework.Win10.dll','P1.C1.ImageCoreWrapper.dll','P1.C1.ModelEntities.dll','P1.C1.ViewModels.dll')
+    $records = @($components | ForEach-Object { Get-ReleaseFileRecord $Directory $_ })
+    $exe = Join-Path $Directory 'CaptureOne.exe'
+    $version = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
+    $profile = Find-CaptureOneHost $Profiles $version (Get-WindowsExecutableArchitecture $exe) $records[0].sha256
+    if (!$profile) { throw "Capture One $version does not match a verified host profile." }
+    return [ordered]@{version=$version; architecture=$profile.Architecture; capabilities=$profile.Capabilities; files=$records}
+}
+
+function New-ReleaseCapabilityMarkdown([string] $Root, [string] $ParameterContract, [string] $PanelInventoryPath, [string[]] $PackagedVersions) {
     $hosts = @(Get-CaptureOneHostProfiles $Root)
+    if ($PackagedVersions) { $hosts = @($hosts | Where-Object { $_.FileVersion -in $PackagedVersions }) }
     $relative = 'renderer/parameter-capabilities.json'
     if ((Get-ReleaseFileRecord $Root $relative).bytes -gt 256KB) { throw 'Renderer capability description is too large.' }
     $renderer = [IO.File]::ReadAllText((Join-Path $Root $relative)) | ConvertFrom-Json
@@ -251,6 +267,15 @@ function Test-ReleaseManifest([string] $Root, [string] $Name = 'build-manifest.j
             if (!$seen.ContainsKey($required)) { throw "Build manifest omits $required." }
             if ($seen[$required].bytes -le 0) { throw "Build manifest has an empty runtime file: $required." }
         }
+        $versions = @($manifest.host.version)
+        foreach ($extra in $manifest.additionalHosts) {
+            $panelPath = Get-AdditionalPanelPath $extra.version
+            if ($extra.version -in $versions -or !$seen.ContainsKey($panelPath) -or $seen[$panelPath].bytes -le 0 -or
+                @($extra.files | Where-Object path -eq 'CaptureOne.dll').Count -ne 1) {
+                throw 'The additional Capture One build is missing its distinct panel or host fingerprint.'
+            }
+            $versions += $extra.version
+        }
     }
     return $manifest
 }
@@ -281,23 +306,25 @@ function Confirm-ReleaseContractSummary([object[]] $Results) {
     return $required.Count
 }
 
-function Write-ReleaseBuildManifest([string] $Root, $SourceIdentity, [string] $CaptureOneDirectory, [string] $SmokeStatus, [string] $PythonPath, [string] $VulkanSdkPath) {
-    $hostFiles = @('CaptureOne.dll','P1.AppCore.dll','P1.C1.Core.dll','P1.C1.Framework.dll','P1.C1.ImageCoreWrapper.dll','P1.C1.ModelEntities.dll','P1.C1.ViewModels.dll')
-    $hostRecords = @($hostFiles | ForEach-Object { Get-ReleaseFileRecord $CaptureOneDirectory $_ })
-    $exe = Join-Path $CaptureOneDirectory 'CaptureOne.exe'
-    $version = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
+function Write-ReleaseBuildManifest([string] $Root, $SourceIdentity, [string] $CaptureOneDirectory, [string] $SmokeStatus, [string] $PythonPath, [string] $VulkanSdkPath, [string] $AdditionalCaptureOneDirectory) {
     $profiles = @(Get-CaptureOneHostProfiles $Root)
-    $verified = Find-CaptureOneHost $profiles $version (Get-WindowsExecutableArchitecture $exe) $hostRecords[0].sha256
-    if (!$verified) { throw "Capture One $version does not match a verified host profile. A licensed host matrix is required before staging it." }
+    $primary = Get-PanelHostRecord $CaptureOneDirectory $profiles
+    $additional = @()
+    $files = @(Get-ReleaseRuntimeFiles) + 'LauncherCatalogs.ps1','LauncherCatalogs.xaml'
+    if ($AdditionalCaptureOneDirectory) {
+        $extra = Get-PanelHostRecord $AdditionalCaptureOneDirectory $profiles
+        if ($extra.version -eq $primary.version) { throw 'Select two different Capture One builds.' }
+        $additional += $extra
+        $files += Get-AdditionalPanelPath $extra.version
+    }
     $manifest = [ordered]@{
         schemaVersion=1; kind='build'; createdUtc=[DateTime]::UtcNow.ToString('o'); source=$SourceIdentity
         rendererProtocol=2
         parameterContract=(Get-FileHash -LiteralPath (Join-Path $Root 'upstream-ofx/src/SpektraParameters.h') -Algorithm SHA256).Hash.ToLowerInvariant()
-        host=[ordered]@{ version=$version; architecture=$verified.Architecture; capabilities=$verified.Capabilities; files=$hostRecords }
+        host=$primary; additionalHosts=$additional
         tools=[ordered]@{ dotnet=(& dotnet --version); cmake=((& cmake --version | Select-Object -First 1)); python=(& $PythonPath --version); vulkanSdk=$VulkanSdkPath }
         validation=[ordered]@{ rendererSmoke=$SmokeStatus; panelBuild='passed' }
-        files=@((@(Get-ReleaseRuntimeFiles) + 'LauncherCatalogs.ps1','LauncherCatalogs.xaml') |
-            ForEach-Object { Get-ReleaseFileRecord $Root $_ })
+        files=@($files | ForEach-Object { Get-ReleaseFileRecord $Root $_ })
     }
     $destination = Join-Path $Root 'build-manifest.json'
     $temporary = $destination + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'

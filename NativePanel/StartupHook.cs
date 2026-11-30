@@ -70,10 +70,12 @@ internal static class StartupHook
             LaunchHealth.SetHostVersion(version);
             var architecture = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
             var verified = HostCompatibility.Match(version, architecture, Convert.ToHexString(SHA256.HashData(host)));
-            if (verified is null)
+            var compiledVersion = typeof(StartupHook).Assembly.GetReferencedAssemblies()
+                .SingleOrDefault(reference => reference.Name == "CaptureOne")?.Version?.ToString();
+            if (verified is null || version != compiledVersion)
             {
                 LaunchHealth.Report(LaunchPhase.UnsupportedHost);
-                Log($"{ProductName} supports verified Windows Capture One builds {HostCompatibility.SupportedVersions}. Rejected {version} ({architecture}).");
+                Log($"This {ProductName} panel was compiled for Capture One {compiledVersion}. Rejected {version} ({architecture}).");
                 return;
             }
 

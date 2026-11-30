@@ -24,7 +24,7 @@ public static partial class StartupHook
         var recipe = ReadSelectedRecipeForTest(bridge, out var suppress);
         var name = (string)Prop(recipe, "Name")!;
         var document = Field(panel, "document")!;
-        var originalRecipes = ((IEnumerable)Prop(document, "OutputRecipes")!).Cast<string>().ToArray();
+        var originalRecipes = SnapshotOutputRecipes(document);
         var manager = ((Delegate)Field(bridge, "destinations")!).DynamicInvoke()!;
         var selection = new FixtureSelection(panel);
         var variants = selection.Variants.Take(2).ToArray();
@@ -51,7 +51,7 @@ public static partial class StartupHook
         try
         {
             suppress.SetValue(recipe, true);
-            Call(document, "ResetOutputRecipes", (object)new[] { name });
+            SetOutputRecipes(document, name);
             Check(((IEnumerable)Prop(manager, "EnabledDestinations")!).Cast<object>().Select(item => (string)Prop(item, "Name")!)
                 .SequenceEqual(new[] { name }), "the actual native Export command has exactly one enabled recipe");
             Choose("FileType", "Tiff");

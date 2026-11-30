@@ -25,6 +25,9 @@ $project = Join-Path $fixture 'NativePanel'
 $panelFolder = Join-Path $fixture 'panel'
 [void][IO.Directory]::CreateDirectory($project)
 $sourceRoot = Join-Path $root 'NativePanel'
+$assetFolder = Join-Path $fixture 'assets'
+[void][IO.Directory]::CreateDirectory($assetFolder)
+Copy-Item -LiteralPath (Join-Path $root 'assets\Spektrafilm.ico') -Destination $assetFolder
 $sourceFiles = [ordered]@{}
 foreach ($file in (Get-ChildItem -LiteralPath $sourceRoot -File | Where-Object Extension -in '.cs', '.csproj' | Sort-Object Name)) {
     if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected redirected panel source.' }

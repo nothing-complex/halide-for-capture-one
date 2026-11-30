@@ -34,6 +34,8 @@ $files = @(
     'upstream-ofx\Legal\SPEKTRAFILM_OFX_LUT_LICENSE.txt'
 )
 $shaders = 'Copy', 'CurveDevelop', 'Diffusion', 'Dir', 'FilmExposure', 'FormatConvert', 'Grain', 'Halation', 'PrintScan', 'ScannerPost'
+$stagedBuild = Test-ReleaseManifest $root
+foreach ($extra in $stagedBuild.additionalHosts) { $files += Get-AdditionalPanelPath $extra.version }
 $files += $shaders | ForEach-Object { "renderer\shaders\Spektra$_.comp.spv" }
 $files += 'upstream-spektrafilm\LICENSE', 'upstream-spektrafilm\SPEKTRAFILM_LICENSE.txt',
     'upstream-spektrafilm\CITATION.cff', 'upstream-spektrafilm\README.md'
@@ -119,7 +121,8 @@ try {
         $sourceText += "https://github.com/nothing-complex/spektrafilm-for-capture-one/tree/v$Version"
     }
     $sourceText | Set-Content -LiteralPath (Join-Path $package 'SOURCE.txt') -Encoding ascii
-    $capabilities = New-ReleaseCapabilityMarkdown $package $build.parameterContract (Join-Path $root 'qa\panel-controls.json')
+    $packagedVersions = @($build.host.version) + @($build.additionalHosts | ForEach-Object { if ($_) { $_.version } })
+    $capabilities = New-ReleaseCapabilityMarkdown $package $build.parameterContract (Join-Path $root 'qa\panel-controls.json') $packagedVersions
     [IO.File]::WriteAllText((Join-Path $package 'CAPABILITIES.md'), $capabilities, [Text.UTF8Encoding]::new($false))
     $packageManifest = [ordered]@{
         schemaVersion=1; kind='package'; version=$Version; development=[bool]$Development

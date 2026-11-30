@@ -37,13 +37,21 @@ function Get-CaptureOneExecutable {
                 if ($candidate) { $candidates += $candidate }
             }
         }
-    }
-    foreach ($candidate in $candidates) {
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-            return (Get-Item -LiteralPath $candidate).FullName
+        $vendor = Join-Path $env:ProgramFiles 'Capture One'
+        if (Test-Path -LiteralPath $vendor -PathType Container) {
+            $candidates += @(Get-ChildItem -LiteralPath $vendor -Directory | Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'CaptureOne.exe' })
         }
     }
-    if ($CaptureOnePath -or $CheckOnly) { throw "Capture One could not be found. Pass -CaptureOnePath with the path to CaptureOne.exe." }
+    $available = @()
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $file = Get-Item -LiteralPath $candidate
+            if ($CaptureOnePath) { return $file.FullName }
+            if ($file.VersionInfo.FileVersion -in $packagedVersions) { $available += $file.FullName }
+        }
+    }
+    if ($available.Count) { return $available }
+    if ($CaptureOnePath -or $CheckOnly) { throw "A matching Capture One installation could not be found. Pass -CaptureOnePath with the path to CaptureOne.exe." }
     return Select-ExistingFile 'Locate CaptureOne.exe' 'Capture One executable|CaptureOne.exe'
 }
 
@@ -726,8 +734,39 @@ try {
     if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'build-manifest.json')) {
         $buildManifest = Test-ReleaseManifest $PSScriptRoot
     }
-    $app = Get-CaptureOneExecutable
-    if (!$app) { return }
+    $packagedVersions = @($hostProfiles.FileVersion)
+    if ($buildManifest) { $packagedVersions = @($buildManifest.host.version) + @($buildManifest.additionalHosts | ForEach-Object { if ($_) { $_.version } }) }
+    $apps = @(Get-CaptureOneExecutable | Where-Object { $_ })
+    if (!$apps.Count) { return }
+    $app = $apps[0]
+    if ($UserDataDirectory) { $userData = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UserDataDirectory) }
+    . (Join-Path $PSScriptRoot 'LauncherCatalogs.ps1')
+    $choices = @(foreach ($path in $apps) {
+        $version = (Get-Item -LiteralPath $path).VersionInfo.FileVersion
+        $historyName = if ($version -eq '16.4.6.2414') { 'Launcher catalogs.json' } else { "Launcher catalogs $version.json" }
+        [pscustomobject]@{Version=$version; Path=$path; History=(Join-Path $userData $historyName); NativePaths=@()}
+    })
+    $choice = @{Options=$choices; Current=$choices[0]}
+    if (!$CheckOnly -and !$CatalogPath -and !$SessionPath) {
+        foreach ($option in $choices) { $option.NativePaths = @(Get-NativeLauncherRecents ([Environment]::GetFolderPath('LocalApplicationData')) $option.Version) }
+        $selected = Show-LauncherCatalogs $PSScriptRoot $choice.Current.History $choice.Current.NativePaths {
+            param($owner)
+            $dialog = [Microsoft.Win32.OpenFileDialog]::new()
+            $dialog.Title = 'Choose a Capture One catalog or Session'
+            $dialog.Filter = 'Capture One projects|*.cocatalogdb;*.cosessiondb|Catalogs|*.cocatalogdb|Sessions|*.cosessiondb'
+            if ($dialog.ShowDialog($owner) -eq $true) { $dialog.FileName }
+        } {
+            param($selectedPath)
+            Confirm-CaptureOneIsClosed
+            if (!(Test-NetworkCatalogPath $selectedPath) -and ![IO.File]::Exists($selectedPath)) {
+                throw 'This project could not be found. Reconnect its drive or browse to its current location.'
+            }
+        } $choice
+        if (!$selected) { return }
+        if ([IO.Path]::GetExtension($selected) -ieq '.cosessiondb') { $SessionPath = $selected } else { $CatalogPath = $selected }
+        $app = $choice.Current.Path
+    }
+    $historyFile = $choice.Current.History
     if ([IO.Path]::GetFileName($app) -ine 'CaptureOne.exe') { throw 'Select CaptureOne.exe from the Capture One installation.' }
     $appDirectory = Split-Path -LiteralPath $app
     $appVersion = (Get-Item -LiteralPath $app).VersionInfo.FileVersion
@@ -738,14 +777,22 @@ try {
         $versions = (@($hostProfiles.FileVersion | Sort-Object -Unique) -join ', ')
         throw "$appName supports verified Capture One builds $versions (Windows x64). The selected installation ($appVersion) does not match."
     }
+    $panelRelative = 'panel\NativePanel.dll'
     if ($buildManifest) {
-        foreach ($dependency in $buildManifest.host.files) {
+        $hostBuild = $buildManifest.host
+        if ($hostBuild.version -cne $appVersion) {
+            $extra = @($buildManifest.additionalHosts | Where-Object { $_.version -ceq $appVersion })
+            if ($extra.Count -ne 1) { throw "This package has no panel compiled for Capture One $appVersion." }
+            $hostBuild = $extra[0]
+            $panelRelative = Get-AdditionalPanelPath $appVersion
+        }
+        foreach ($dependency in $hostBuild.files) {
             $actual = if ($dependency.path -ieq 'CaptureOne.dll') { $appAssembly } else { Get-ReleaseFileRecord $appDirectory $dependency.path }
             if ($actual.sha256 -ne $dependency.sha256) { throw "The panel was built against different Capture One components ($($dependency.path)). Rebuild against this supported installation." }
         }
     }
 
-    $hook = Join-Path $PSScriptRoot 'panel\NativePanel.dll'
+    $hook = Join-Path $PSScriptRoot $panelRelative
     $renderer = Join-Path $PSScriptRoot 'renderer\SpektraStillRenderer.exe'
     Confirm-RequiredFile $hook
     Confirm-RequiredFile $renderer
@@ -767,27 +814,6 @@ try {
         return
     }
 
-    if ($UserDataDirectory) { $userData = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UserDataDirectory) }
-    $historyFile = Join-Path $userData 'Launcher catalogs.json'
-    . (Join-Path $PSScriptRoot 'LauncherCatalogs.ps1')
-    if (!$CatalogPath -and !$SessionPath) {
-        $recents = @(Get-NativeLauncherRecents ([Environment]::GetFolderPath('LocalApplicationData')) $appVersion)
-        $selected = Show-LauncherCatalogs $PSScriptRoot $historyFile $recents {
-            param($owner)
-            $dialog = [Microsoft.Win32.OpenFileDialog]::new()
-            $dialog.Title = 'Choose a Capture One catalog or Session'
-            $dialog.Filter = 'Capture One projects|*.cocatalogdb;*.cosessiondb|Catalogs|*.cocatalogdb|Sessions|*.cosessiondb'
-            if ($dialog.ShowDialog($owner) -eq $true) { $dialog.FileName }
-        } {
-            param($selectedPath)
-            Confirm-CaptureOneIsClosed
-            if (!(Test-NetworkCatalogPath $selectedPath) -and ![IO.File]::Exists($selectedPath)) {
-                throw 'This project could not be found. Reconnect its drive or browse to its current location.'
-            }
-        }
-        if ($selected -and [IO.Path]::GetExtension($selected) -ieq '.cosessiondb') { $SessionPath = $selected }
-        else { $CatalogPath = $selected }
-    }
     if ($SessionPath) {
         if ($WaitForPanel -or $AdditionalCatalogPath -or $RecoverUpdatedCatalogLooks) {
             throw "Sessions open with Capture One's native tools. These Spektrafilm launch options require a catalog."

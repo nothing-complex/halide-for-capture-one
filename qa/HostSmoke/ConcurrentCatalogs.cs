@@ -460,7 +460,7 @@ public static partial class StartupHook
     private static async Task<CatalogLookExport> ExportApprovedCatalogLook(object spatial, object bridge,
         object document, object window, string label, Guid variant, bool confirm)
     {
-        var recipeNames = ((IEnumerable)Prop(document, "OutputRecipes")!).Cast<string>().ToArray();
+        var recipeNames = SnapshotOutputRecipes(document);
         var manager = ((Delegate)Field(bridge, "destinations")!).DynamicInvoke()!;
         var selected = manager.GetType().GetProperty("SelectedDestination", Flags)!;
         var previousRecipe = selected.GetValue(manager);
@@ -479,7 +479,7 @@ public static partial class StartupHook
 
         try
         {
-            Call(document, "ResetOutputRecipes", (object)new[] { fixtureName });
+            SetOutputRecipes(document, fixtureName);
             selected.SetValue(manager, recipe);
             Check(ReferenceEquals(recipe, selected.GetValue(manager)), $"catalog {label} selected the isolated native recipe");
             Choose("FileType", "Tiff");

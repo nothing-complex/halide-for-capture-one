@@ -103,6 +103,11 @@
             </Grid.ColumnDefinitions>
             <Border Background="#202126" BorderBrush="{StaticResource Outline}" BorderThickness="0,0,1,0" Padding="15,18">
                 <StackPanel>
+                    <StackPanel x:Name="HostOptions" Visibility="Collapsed" Margin="0,0,0,18">
+                        <TextBlock Text="Capture One version" Foreground="{StaticResource Muted}" Margin="0,0,0,6" />
+                        <ComboBox x:Name="HostVersion" DisplayMemberPath="Version" Padding="5,4"
+                                  AutomationProperties.Name="Capture One version" />
+                    </StackPanel>
                     <RadioButton x:Name="AllCatalogs" Content="All projects" GroupName="CatalogFilter" IsChecked="True" />
                     <RadioButton x:Name="RecentCatalogs" Content="Recent catalogs" GroupName="CatalogFilter" />
                     <RadioButton x:Name="RecentSessions" Content="Recent Sessions" GroupName="CatalogFilter" />

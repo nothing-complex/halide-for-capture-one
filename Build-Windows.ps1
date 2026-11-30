@@ -4,6 +4,8 @@ param(
     [string] $VulkanSdkPath = $env:VULKAN_SDK,
     [string] $BuildDirectory,
     [string] $CaptureOneDirectory = (Join-Path $env:ProgramFiles 'Capture One\Capture One'),
+    [string] $AdditionalCaptureOneDirectory,
+    [string] $AdditionalDotnetPath = 'dotnet',
     [int] $Parallel = 2,
     [switch] $BuildPanel,
     [switch] $VerifyCompiledControls,
@@ -15,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 if (!$BuildDirectory) { $BuildDirectory = Join-Path $PSScriptRoot 'build' }
 . (Join-Path $PSScriptRoot 'ReleaseManifest.ps1')
 if ($Parallel -lt 1) { throw 'Parallel must be at least one.' }
+if ($AdditionalCaptureOneDirectory -and !$BuildPanel) { throw 'An additional Capture One build requires -BuildPanel.' }
 $sourceIdentity = Get-ReleaseSourceIdentity $PSScriptRoot
 if ($StageRuntime) {
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'runtime-manifest.required'), 'This runtime requires a complete build-manifest.json.')
@@ -125,13 +128,27 @@ if ($BuildPanel) {
     } else {
         Write-Output $hook
     }
+    if ($AdditionalCaptureOneDirectory) {
+        $extra = Get-PanelHostRecord $AdditionalCaptureOneDirectory @(Get-CaptureOneHostProfiles $PSScriptRoot)
+        $framework = (Get-Content -Raw -LiteralPath (Join-Path $AdditionalCaptureOneDirectory 'CaptureOne.runtimeconfig.json') | ConvertFrom-Json).runtimeOptions.tfm
+        if ($framework -notin @('net8.0','net10.0')) { throw 'Unknown Capture One target framework.' }
+        $extraBuild = Join-Path $BuildDirectory ('panel-' + $extra.version)
+        Invoke-Checked $AdditionalDotnetPath @('build', (Join-Path $PSScriptRoot 'NativePanel\NativePanel.csproj'), '-c', 'Release',
+            "-p:CaptureOneTargetFramework=$framework-windows", "-p:CaptureOneDirectory=$AdditionalCaptureOneDirectory",
+            '--artifacts-path', (Join-Path $extraBuild 'artifacts'), '--output', $extraBuild)
+        if ($StageRuntime) {
+            $destination = Join-Path $PSScriptRoot (Get-AdditionalPanelPath $extra.version)
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $destination))
+            Copy-Item -LiteralPath (Join-Path $extraBuild 'NativePanel.dll') -Destination $destination -Force
+        }
+    }
 }
 
 if ($StageRuntime -and $BuildPanel) {
     $finishedSource = Get-ReleaseSourceIdentity $PSScriptRoot
     if ($finishedSource.treeDigest -ne $sourceIdentity.treeDigest) { throw 'Source changed during the build. Rebuild once edits are complete before packaging.' }
     $smoke = if ($SkipSmoke) { 'skipped' } else { 'passed' }
-    Write-ReleaseBuildManifest $PSScriptRoot $sourceIdentity $CaptureOneDirectory $smoke $PythonPath $VulkanSdkPath
+    Write-ReleaseBuildManifest $PSScriptRoot $sourceIdentity $CaptureOneDirectory $smoke $PythonPath $VulkanSdkPath $AdditionalCaptureOneDirectory
 } elseif ($StageRuntime) {
     Write-Warning 'Runtime was staged without a complete panel build. Run -BuildPanel -StageRuntime before packaging.'
 }

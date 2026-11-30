@@ -109,7 +109,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 if ($NativeQuickLook -or $NativeIndependentOptics) {
-    $allowed=@('NativeQuickLook','NativeIndependentOptics','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','PackagedRuntime')
+    $allowed=@('NativeQuickLook','NativeIndependentOptics','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','PackagedRuntime','HostCompatibilityFixtureDirectory')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
         throw 'The quick-look fixture needs its own disposable catalog and a verified preferences backup.'
     }
@@ -225,7 +225,7 @@ if ($NativeSliderInteraction -or $NativeOpticalAvailability -or $ViewerCacheAllo
     $ShowTool=$true
 }
 if ($NativeGrainRecovery) {
-    $allowed = @('NativeGrainRecovery','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    $allowed = @('NativeGrainRecovery','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','HostCompatibilityFixtureDirectory')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
         throw 'Native grain recovery needs its own disposable launch and restart with a verified preferences backup.'
     }
@@ -321,7 +321,7 @@ if ($NativeEffectGrain -and $NativeEffectExportMatrix) {
 }
 if ($NativeEffectExportMatrix -or $NativeEffectGrain -or $isolatedEffects) { $NativeEffectExport=$true }
 if ($NativeToolHeader) {
-    $allowed=@('NativeToolHeader','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','PackagedRuntime')
+    $allowed=@('NativeToolHeader','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','PackagedRuntime','HostCompatibilityFixtureDirectory')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
         throw 'The inspector header fixture needs its own disposable catalog and verified preferences backup.'
     }
@@ -578,7 +578,7 @@ if ($hostExecutable.PSIsContainer -or $hostExecutable.Name -cne 'CaptureOne.exe'
 }
 $CaptureOnePath=$hostExecutable.FullName
 $candidatePanel=$null
-$recipeFolderName='Recipes143'
+$recipeFolderName=if ($hostVersion -eq '16.9.1.3943') { 'Recipes165' } else { 'Recipes143' }
 $workspaceFolderName='Workspaces130'
 if ($HostCompatibilityFixtureDirectory) {
     if (!$PSBoundParameters.ContainsKey('CaptureOnePath') -or !$NativeSettingsConfig -or $PackagedRuntime -or
@@ -594,6 +594,9 @@ if ($HostCompatibilityFixtureDirectory) {
     $manifest=Get-Content -Raw -LiteralPath (Join-Path $root 'capture-one-hosts.json') | ConvertFrom-Json
     if ($hostVersion -cnotin $manifest.Hosts.FileVersion) {
         throw 'Use an exact supported host or supply its specific compatibility fixture.'
+    }
+    if ($hostVersion -eq '16.9.1.3943' -and !$PackagedRuntime -and !$OrdinaryLaunchOnly) {
+        throw 'Supply the dual-version packaged runtime or the version-specific trial fixture for 16.9.'
     }
 }
 $localAppData=[Environment]::GetFolderPath('LocalApplicationData')
@@ -769,8 +772,21 @@ if ($DeviceLossFixtureDirectory) { $rendererBuild=$fixtureDirectory.FullName }
 if ($PackagedRuntime) {
     $runtimeSource=(Resolve-Path -LiteralPath $PackagedRuntime).ProviderPath
     . (Join-Path $root 'ReleaseManifest.ps1')
-    [void](Test-ReleaseManifest $runtimeSource)
-    $panelBuild=Join-Path $runtimeSource 'panel\NativePanel.dll'
+    $packagedBuild=Test-ReleaseManifest $runtimeSource
+    $panelPath='panel\NativePanel.dll'
+    $bound=$packagedBuild.host
+    if ($bound.version -cne $hostVersion) {
+        $versions=@($packagedBuild.additionalHosts | Where-Object { $_.version -ceq $hostVersion })
+        if ($versions.Count -ne 1) { throw "The package contains no panel for $hostVersion." }
+        $bound=$versions[0]
+        $panelPath=Get-AdditionalPanelPath $hostVersion
+    }
+    foreach ($component in $bound.files) {
+        if ((Get-ReleaseFileRecord $hostExecutable.DirectoryName $component.path).sha256 -ine $component.sha256) {
+            throw "The installed Capture One component differs from the packaged panel reference: $($component.path)"
+        }
+    }
+    $panelBuild=Join-Path $runtimeSource $panelPath
     $rendererBuild=Join-Path $runtimeSource 'renderer'
 }
 if (!$OrdinaryLaunchOnly -and !$PackagedRuntime -and !$DevelopmentLeaseFixtureDirectory -and !$candidatePanel) {
@@ -786,7 +802,7 @@ if ($NativeSettingsConfig) {
     $profileFile=Get-Item -LiteralPath $NativeSettingsConfig -Force
     $profile=$profileFile.FullName
     if ([IO.Path]::GetFileName($profile) -ne 'user.config') { throw 'Pass the existing Capture One user.config to back up before testing.' }
-    if ($candidatePanel -and ($profileFile.PSIsContainer -or
+    if (($candidatePanel -or $hostVersion -eq '16.9.1.3943') -and ($profileFile.PSIsContainer -or
         (($profileFile.Attributes -bor $profileFile.Directory.Attributes) -band [IO.FileAttributes]::ReparsePoint) -or
         $profileFile.Directory.Name -cne $hostVersion -or
         !$profile.StartsWith((Join-Path $localAppData 'Capture_One\'), [StringComparison]::OrdinalIgnoreCase))) {
@@ -1220,7 +1236,7 @@ try {
             }
             Get-Content -LiteralPath $result
             if (($NativeVariantLineage -or $NativeWorkspaceOrder -or ($NativeTabRemoval -and !$SkipRestart) -or
-                ($NativeEffectRecipeRestart -and $phase -eq 'first')) -and !$process.HasExited) {
+                (($NativeEffectRecipeRestart -or $NativeIndependentOptics) -and $phase -eq 'first')) -and !$process.HasExited) {
                 # Capture One owns persistence of its catalog settings and variants.
                 if (!$process.CloseMainWindow() -or !$process.WaitForExit(20000) -or $process.ExitCode -ne 0) {
                     throw 'Capture One did not finish a clean close of the disposable catalog.'

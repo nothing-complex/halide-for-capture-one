@@ -37,7 +37,8 @@ internal sealed class NativeVariantCloneHook : IDisposable
         this.report = report;
         var commands = window.GetType().GetField("mCommands", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(window) as Commands
             ?? throw new InvalidOperationException("Capture One’s variant commands are unavailable.");
-        binding = new ExportHook.CommandBinding(commands.CloneVariant, window, "OnCloneVariantOnOnExecuteMultiple", Clone);
+        binding = new ExportHook.CommandBinding(commands.CloneVariant, window, "OnCloneVariantOnOnExecuteMultiple", Clone,
+            "m_commandHookerImage", "OnCloneVariantExecuteMultiple");
     }
 
     private void Clone(Command command, bool editMultiple)

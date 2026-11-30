@@ -60,11 +60,13 @@ internal sealed class ExportHook : IDisposable
             ?? throw new MissingMethodException(hostManager.GetType().FullName, "GetDestinationDocumentManager");
         var readDestinations = getDestinationManager.CreateDelegate<Func<ICaptureOneDocument, IDestinationDocumentManager>>(hostManager);
         destinations = () => readDestinations(document);
-        normal = new CommandBinding(commands.Export, window, "OnExportOnOnExecuteMultiple", OpenDialog);
+        normal = new CommandBinding(commands.Export, window, "OnExportOnOnExecuteMultiple", OpenDialog,
+            "m_commandHookerFile", "OnExportOnExecuteMultiple");
         try
         {
             previous = new CommandBinding(commands.ExportWithPreviousSettings, window,
-                "OnExportWithPreviousOnOnExecuteMultiple", ExportWithPrevious);
+                "OnExportWithPreviousOnOnExecuteMultiple", ExportWithPrevious,
+                "m_commandHookerFile", "OnExportWithPreviousOnExecuteMultiple");
         }
         catch
         {
@@ -371,14 +373,17 @@ internal sealed class ExportHook : IDisposable
         internal EditMultipleCommandEventHandler Original { get; }
 
         internal CommandBinding(EditMultipleCommand command, object window, string method,
-            EditMultipleCommandEventHandler wrapper)
+            EditMultipleCommandEventHandler wrapper, string ownerField, string ownerMethod)
         {
             this.command = command;
             this.wrapper = wrapper;
             var callbacks = (EditMultipleCommandEventHandler?)Callbacks.GetValue(command)
                 ?? throw new InvalidOperationException($"Capture One did not register {command.Name}.");
+            // Newer hosts move these handlers into per-window command objects.
+            var owner = window.GetType().GetField(ownerField, Instance)?.GetValue(window);
             Original = callbacks.GetInvocationList().OfType<EditMultipleCommandEventHandler>()
-                .Single(callback => ReferenceEquals(callback.Target, window) && callback.Method.Name == method);
+                .Single(callback => (ReferenceEquals(callback.Target, window) && callback.Method.Name == method)
+                    || (owner is not null && ReferenceEquals(callback.Target, owner) && callback.Method.Name == ownerMethod));
             Replace(callbacks, Original, wrapper);
         }
 

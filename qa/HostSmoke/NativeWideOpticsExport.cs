@@ -26,7 +26,7 @@ public static partial class StartupHook
         var token = deadline.Token;
         var recipe = ReadSelectedRecipeForTest(bridge, out var suppress);
         var document = Field(panel, "document")!;
-        var originalRecipes = ((IEnumerable)Prop(document, "OutputRecipes")!).Cast<string>().ToArray();
+        var originalRecipes = SnapshotOutputRecipes(document);
         var fields = new[] { "FileType", "TiffBits", "TiffCompression", "DestinationRootFolder", "DestinationCustomRootFolder",
             "DestinationSubFolder", "DestinationFilename", "FileOverwriteAction", "ScaleType", "ScaleUnit", "ScaleLongEdge",
             "CropExportMethod", "WatermarkType", "SharpeningOutputControl", "IncludeAnnotations", "IncludeOverlay", "IncludeGuides",
@@ -55,7 +55,7 @@ public static partial class StartupHook
         try
         {
             suppress.SetValue(recipe, true);
-            Call(document, "ResetOutputRecipes", (object)new[] { (string)Prop(recipe, "Name")! });
+            SetOutputRecipes(document, (string)Prop(recipe, "Name")!);
             Choose("FileType", "Tiff");
             Choose("TiffCompression", "Zip");
             Set("TiffBits", 16);

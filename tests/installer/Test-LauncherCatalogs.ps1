@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $repo 'LauncherCatalogs.ps1')
 if (!$ResultsDirectory) { $ResultsDirectory = Join-Path $repo '.test-results' }
-$root = Join-Path $ResultsDirectory ('launcher-catalogs-' + [guid]::NewGuid().ToString('N'))
+$root = Join-Path ([IO.Path]::GetFullPath($ResultsDirectory)) ('launcher-catalogs-' + [guid]::NewGuid().ToString('N'))
 $profile = Join-Path $root 'Capture_One/CaptureOne_StrongName_fixture/16.4.6.2414'
 [void][IO.Directory]::CreateDirectory($profile)
 $history = Join-Path $root 'catalogs.json'
@@ -66,6 +66,9 @@ Assert ($refused -and [IO.File]::ReadAllText($future) -eq '{"Version":2,"Catalog
 
 if ($Ui) {
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+    $options = @([pscustomobject]@{Version='16.4.6.2414'; History=$history; NativePaths=$recent},
+        [pscustomobject]@{Version='16.9.1.3943'; History=(Join-Path $root 'trial-history.json'); NativePaths=@($second)})
+    $hostChoice = @{Options=$options; Current=$options[0]}
     $fixture = @{Error=$null; Started=[DateTime]::UtcNow; CanOpen=$false; Evidence=$root}
     $timer = [Windows.Threading.DispatcherTimer]::new()
     $timer.Interval = [TimeSpan]::FromMilliseconds(100)
@@ -86,6 +89,11 @@ if ($Ui) {
             $list = $window.FindName('CatalogList')
             $search = $window.FindName('SearchCatalogs')
             $open = $window.FindName('OpenCatalog')
+            $versionPicker = $window.FindName('HostVersion')
+            $versionPicker.SelectedIndex = 1
+            Assert ($hostChoice.Current.Version -eq '16.9.1.3943' -and $list.Items.Count -eq 1 -and $list.SelectedItem.Row['Path'] -eq $second) 'Trial picker reads its own project list'
+            $versionPicker.SelectedIndex = 0
+            Assert ($hostChoice.Current.Version -eq '16.4.6.2414' -and $list.Items.Count -gt 1) 'Switching back restores the previous version and projects'
             function Click([string] $Control) {
                 $window.FindName($Control).RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
             }
@@ -135,7 +143,7 @@ if ($Ui) {
     try {
         $selection = Show-LauncherCatalogs $repo $history $recent { $second } {
             if (!$fixture.CanOpen) { throw 'Capture One is busy' }
-        }
+        } $hostChoice
     } finally { $timer.Stop() }
     if ($fixture.Error) { throw $fixture.Error }
     Assert ($selection -eq $second) 'Open returns the exact catalog path to the launcher'

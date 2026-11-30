@@ -144,7 +144,7 @@ function Get-LauncherCatalogs([string] $File, [string[]] $NativePaths,
 }
 
 function Show-LauncherCatalogs([string] $Root, [string] $HistoryFile, [string[]] $NativePaths,
-    [scriptblock] $Browse, [scriptblock] $ConfirmOpen) {
+    [scriptblock] $Browse, [scriptblock] $ConfirmOpen, [hashtable] $HostChoice) {
     if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
         throw 'Open the catalog launcher from the desktop shortcut or the Start Spektrafilm for Capture One command file.'
     }
@@ -167,7 +167,7 @@ function Show-LauncherCatalogs([string] $Root, [string] $HistoryFile, [string[]]
         RecentSessions = $window.FindName('RecentSessions')
         Pinned = $window.FindName('PinnedCatalogs')
     }
-    $view = @{Filter='All'; Refreshing=$false; HistoryReadable=$true}
+    $view = @{Filter='All'; Refreshing=$false; HistoryReadable=$true; History=$HistoryFile; NativePaths=$NativePaths}
 
     function Update-CatalogActions {
         if ($view.Refreshing) { return }
@@ -189,10 +189,10 @@ function Show-LauncherCatalogs([string] $Root, [string] $HistoryFile, [string[]]
         $heading.Text = $filters[$view.Filter].Content
         $view.HistoryReadable = $true
         try {
-            $items = @(Get-LauncherCatalogs $HistoryFile $NativePaths $view.Filter $search.Text)
+            $items = @(Get-LauncherCatalogs $view.History $view.NativePaths $view.Filter $search.Text)
         } catch {
             $view.HistoryReadable = $false
-            $items = @(Get-LauncherCatalogs '' $NativePaths $view.Filter $search.Text)
+            $items = @(Get-LauncherCatalogs '' $view.NativePaths $view.Filter $search.Text)
         }
         $rows = [Data.DataTable]::new()
         foreach ($key in @('Path','Name','Kind','FolderLabel','PinLabel','Detail')) { [void]$rows.Columns.Add($key, [string]) }
@@ -248,14 +248,14 @@ function Show-LauncherCatalogs([string] $Root, [string] $HistoryFile, [string[]]
         if (!$item) { return }
         $action = if ($item.Row['Pinned']) { 'Unpin' } else { 'Pin' }
         try {
-            Set-LauncherCatalog $HistoryFile $item.Row['Path'] $action
+            Set-LauncherCatalog $view.History $item.Row['Path'] $action
             Update-CatalogGrid $item.Row['Path']
         } catch { $status.Text = $_.Exception.Message }
     })
     $remove.Add_Click({
         if (!$list.SelectedItem) { return }
         try {
-            Set-LauncherCatalog $HistoryFile $list.SelectedItem.Row['Path'] Remove
+            Set-LauncherCatalog $view.History $list.SelectedItem.Row['Path'] Remove
             Update-CatalogGrid
         } catch { $status.Text = $_.Exception.Message }
     })
@@ -269,7 +269,7 @@ function Show-LauncherCatalogs([string] $Root, [string] $HistoryFile, [string[]]
                 $window.DialogResult = $true
                 return
             }
-            Set-LauncherCatalog $HistoryFile $path Add
+            Set-LauncherCatalog $view.History $path Add
             $filters.All.IsChecked = $true
             $search.Clear()
             Update-CatalogGrid $path
@@ -285,6 +285,19 @@ function Show-LauncherCatalogs([string] $Root, [string] $HistoryFile, [string[]]
             $event.Handled = $true
         }
     })
+    if ($HostChoice -and $HostChoice.Options.Count -gt 1) {
+        $picker = $window.FindName('HostVersion')
+        $picker.ItemsSource = $HostChoice.Options
+        $picker.SelectedItem = $HostChoice.Current
+        $picker.Add_SelectionChanged({
+            if (!$picker.SelectedItem) { return }
+            $HostChoice.Current = $picker.SelectedItem
+            $view.NativePaths = $HostChoice.Current.NativePaths
+            $view.History = $HostChoice.Current.History
+            Update-CatalogGrid
+        })
+        $window.FindName('HostOptions').Visibility = 'Visible'
+    }
     Update-CatalogGrid
     if ($window.ShowDialog() -eq $true) { [string]$window.Tag }
 }

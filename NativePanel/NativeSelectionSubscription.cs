@@ -24,10 +24,20 @@ internal static class NativeSelectionSubscription
     {
         var getter = typeof(T).GetProperty("Collection")?.GetMethod
             ?? throw new MissingMemberException(typeof(T).FullName, "Collection");
-        var listener = new Handler<T>(bus, select, getter.CreateDelegate<Func<T, ISimpleCollection>>());
+        // The 16.9 changing notification is a struct; its open getter receives this by reference.
+        Func<T, ISimpleCollection> readCollection;
+        if (typeof(T).IsValueType)
+        {
+            var read = getter.CreateDelegate<ReadStructCollection<T>>();
+            readCollection = message => read(ref message);
+        }
+        else readCollection = getter.CreateDelegate<Func<T, ISimpleCollection>>();
+        var listener = new Handler<T>(bus, select, readCollection);
         bus.Subscribe<T>(listener);
         return listener;
     }
+
+    private delegate ISimpleCollection ReadStructCollection<T>(ref T message);
 
     private sealed class Handler<T>(IMessageBus bus, Action<ISimpleCollection> select, Func<T, ISimpleCollection> collection) :
         IHandleMessage<T>, IDisposable

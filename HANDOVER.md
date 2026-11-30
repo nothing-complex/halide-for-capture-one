@@ -10,7 +10,17 @@ Film, Diffuse and Lens have independent per-variant switches. Standalone optics 
 
 The Windows Server 2022 contract caught an in-place destination rewrite that kept the same file identity, size and timestamps. Existing-file export approval now includes a content digest and verifies it again before publication. New queued Overwrite plans persist the digest. Older plans retain their original metadata comparison and gain content verification as each destination is approved for writing.
 
-### Next compatibility milestone
+### Windows 16.9 trial and 16.4 regression, November 30
+
+Capture One 16.9.1.3943 and 16.4.6.2414 are installed side by side. The current source builds separate .NET 10 and .NET 8 panels against their respective host assemblies. The launcher picks the matching panel and stores recent projects separately for each version. Use a copy of a 16.4 catalog for 16.9. The public `v0.2.2-preview.1` package predates this work.
+
+The 16.9 selection notification is a struct. Export and Clone moved to per-window command objects. The adapter checks the command owner's identity, and disposal restores the original callback. The native recipe fixture now preserves grouped recipe identifiers. The candidate compatibility work builds on ThomCoffee/tkawecki’s findings about the factory-owned Export dialog.
+
+Local evidence under `.test-results/trial-1691` includes `recipe-identifiers` (62 native Export checks), `old-recipes` (60 on 16.4), `native-header` (25 collapse, float and dock checks), `accept-NativeQuickLook` (30 + 22 copy/apply, Undo and restart checks), and `accept-NativeIndependentOptics` (30 + 20 Viewer, color, native TIFF, keywords and restart checks). Closed test catalogs and private RAW copies were used throughout. Capture One itself performed the disposable database upgrade. The Source Filename test used a separately prepared renamed RAW record. The regular 16.4 catalog was never opened by 16.9.
+
+The first phase of `grain` passed 46 native grain checks including Apply, Restore and Undo. The recovery phase did not find the expected matching native values and receipt immediately after forced termination. Keep that crash case open. Normal Spektrafilm look persistence has separate passing evidence. 16.7 remains reference-only.
+
+### Original compatibility test plan
 
 1. Use an isolated Windows environment with Vulkan and an eligible Capture One trial. Record the installed executable version and assembly hashes before testing. The target identified on November 30, 2026 is 16.9.1. [Release notes](https://support.captureone.com/hc/en-us/articles/40617282859677-Capture-One-16-9-1-release-notes) · [Trial terms and activation](https://support.captureone.com/hc/en-us/articles/32415642246941-How-the-new-Capture-One-Seven-Day-Trial-Works)
 2. Make a disposable catalog with a small set of RAW files and separate Spektrafilm user data. Open and export a baseline image in regular Capture One before evaluating the integration.

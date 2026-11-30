@@ -14,6 +14,20 @@
         "native-undo",
         "floating-tool"
       ]
+    },
+    {
+      "FileVersion": "16.9.1.3943",
+      "Architecture": "x64",
+      "AssemblySha256": "981E80CB024883B6D6AE9308A2BCF86AC0B0DC282FA026E9D878F9234C8179A9",
+      "Capabilities": [
+        "catalog-tool",
+        "viewer-overlay",
+        "high-depth-development",
+        "native-export",
+        "native-grain",
+        "native-undo",
+        "floating-tool"
+      ]
     }
   ]
 }

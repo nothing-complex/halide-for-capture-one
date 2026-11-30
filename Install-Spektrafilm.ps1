@@ -296,7 +296,7 @@ try {
         Confirm-PlainAsset $validator $source
         . $validator.FullName
         if (Test-Path -LiteralPath (Join-Path $source 'package-manifest.json')) { $releasePackage = Test-ReleaseManifest $source 'package-manifest.json' }
-        [void](Test-ReleaseManifest $source)
+        $releaseBuild = Test-ReleaseManifest $source
     }
     $upgradeScript = Get-Item -LiteralPath (Join-Path $source 'InstallUpgradeState.ps1') -Force
     Confirm-PlainAsset $upgradeScript $source
@@ -332,6 +332,7 @@ try {
     foreach ($shader in @('Copy','CurveDevelop','Diffusion','Dir','FilmExposure','FormatConvert','Grain','Halation','PrintScan','ScannerPost')) {
         $required += "renderer\shaders\Spektra$shader.comp.spv"
     }
+    foreach ($extra in $releaseBuild.additionalHosts) { $required += (Get-AdditionalPanelPath $extra.version).Replace('/','\') }
     $optional = @(
         'Install Spektrafilm for Capture One.cmd', 'Install-Spektrafilm.ps1', 'Setup LUT Export.cmd',
         'ReleaseManifest.ps1', 'build-manifest.json', 'package-manifest.json', 'runtime-manifest.required',

@@ -42,6 +42,18 @@ $manifest.files=@($files | Where-Object path -ne 'renderer/parameter-capabilitie
 Assert-Rejected {Test-ReleaseManifest $root} 'Missing compiled parameter description'
 $manifest.files=@($files|Select-Object -Skip 1); Save-Manifest
 Assert-Rejected {Test-ReleaseManifest $root} 'Missing required panel entry'
+$manifest.files=$files
+$manifest.host=@{version='16.4.6.2414'}
+$extraPath=Get-AdditionalPanelPath '16.9.1.3943'
+$manifest.additionalHosts=@(@{version='16.9.1.3943';files=@(@{path='CaptureOne.dll';sha256=('a'*64)})})
+Save-Manifest
+Assert-Rejected {Test-ReleaseManifest $root} 'Advertised 16.9 build without its compiled panel'
+$extraFile=Join-Path $root $extraPath
+[void][IO.Directory]::CreateDirectory((Split-Path -Parent $extraFile))
+[IO.File]::WriteAllText($extraFile,'distinct trial panel')
+$manifest.files=@($files)+@(Get-ReleaseFileRecord $root $extraPath); Save-Manifest
+[void](Test-ReleaseManifest $root); $count++
+$manifest.additionalHosts=@(); $manifest.files=$files
 $manifest.files=@($files)+@($files[0]); Save-Manifest
 Assert-Rejected {Test-ReleaseManifest $root} 'Duplicate file record'
 $manifest.files=$files; Save-Manifest

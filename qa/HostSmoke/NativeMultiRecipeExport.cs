@@ -32,7 +32,7 @@ public static partial class StartupHook
         var second = additional[0];
         var secondName = (string)Prop(second, "Name")!;
         var document = Field(panel, "document")!;
-        var previousRecipes = ((IEnumerable)Prop(document, "OutputRecipes")!).Cast<string>().ToArray();
+        var previousRecipes = SnapshotOutputRecipes(document);
         var counter = document.GetType().GetProperty("OutputCounter", Flags)!;
         var step = document.GetType().GetProperty("OutputCounterIncrement", Flags)!;
         var oldCounter = counter.GetValue(document);
@@ -61,7 +61,7 @@ public static partial class StartupHook
         {
             foreach (var (item, _) in originalValues)
                 suppress.SetValue(item, true);
-            Call(document, "ResetOutputRecipes", (object)new[] { firstName, secondName });
+            SetOutputRecipes(document, firstName, secondName);
             var enabled = ((IEnumerable)Prop(manager, "EnabledDestinations")!).Cast<object>()
                 .Select(item => (string)Prop(item, "Name")!).ToArray();
             Check(enabled.ToHashSet(StringComparer.Ordinal).SetEquals(new[] { firstName, secondName }),
@@ -515,7 +515,7 @@ public static partial class StartupHook
         {
             var root = Path.Combine(folder, skipMiddle ? "film-interleaved-skip" : "film-interleaved");
             var names = originalValues.Select(recipe => (string)Prop(recipe.Item, "Name")!).ToArray();
-            Call(document, "ResetOutputRecipes", (object)names);
+            SetOutputRecipes(document, names);
             var order = ((IEnumerable)Prop(manager, "EnabledDestinations")!).Cast<object>()
                 .Select(item => (string)Prop(item, "Name")!).ToArray();
             Check(order.Length == 4 && order.ToHashSet(StringComparer.Ordinal).SetEquals(names),
