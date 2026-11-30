@@ -4,17 +4,22 @@ Film simulation and stock profiles by [Andrea Volpato](https://github.com/andrea
 
 **Windows downloads are paused** while we verify redistribution terms for optical measurements and the renderer tables derived from them. Historical release tags still include those inputs. [Read the release notice](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v1.0.0).
 
-<p align="center"><strong>Help fund a current Capture One perpetual licence</strong></p>
-
-<p align="center">I develop the Capture One integration on an older version of Capture One. A monthly subscription is outside my budget, and I need ongoing access to the current version to keep testing and shipping compatibility updates. If Spektrafilm is useful in your work, donations go towards that licence.</p>
-
-<p align="center"><strong><a href="https://ko-fi.com/lukakauzlaric">Contribute to the licence fund on Ko-fi</a></strong></p>
-
 <img src="assets/Spektrafilm.png" width="96" alt="Two sweeping blue and violet leaves with three film perforations" />
 
 An independent Windows tool that brings the spektrafilm film and print simulation into Capture One. Develop your RAW in Capture One, adjust the film look in a docked or floating panel, and export the result as a 16-bit image.
 
 **Version 1.0** includes independent Film, Diffuse and Lens controls, a live Viewer that follows Capture One’s monitor profile, and 16-bit delivery through Capture One’s Export dialog.
+
+## Support development
+
+- [Andrea Volpato on Buy Me a Coffee](https://buymeacoffee.com/andreavolpato) — original film simulation and stock profiles.
+- [Aedan Diez on Ko-fi](https://ko-fi.com/aedandiez) — OFX plug-in and Vulkan renderer.
+
+**[Support Luka’s Capture One integration on Ko-fi](https://ko-fi.com/lukakauzlaric)**
+
+I develop on an older version of Capture One. Contributions go towards a perpetual licence so I can test the integration on the current version.
+
+## Capture One compatibility
 
 The integration requires your own licensed Capture One installation and a Vulkan-capable GPU. It uses its own build of Aedan’s renderer. You don’t need to buy spektrafilm or install the official OFX plug-in. Version 1.0 was tested on these two Windows builds.
 
@@ -265,13 +270,6 @@ Changes for newer Capture One builds can be submitted from a fork. Push your fix
 Run the Windows contracts locally when targeting an older branch without the workflow. On branches with the workflow, GitHub may ask a maintainer to approve a run from a fork. [GitHub Actions approval for forks](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
 
 A host compatibility patch should include the exact executable build, the `CaptureOne.dll` SHA-256 and disposable-catalog results for attachment, high-depth development, export, Undo and teardown. The supported entries live in `capture-one-hosts.json`. [GitHub fork pull requests](https://docs.github.com/en/pull-requests/how-tos/create-pull-requests/creating-a-pull-request-from-a-fork)
-
-
-## Support development
-
-- Capture One integration — [Luka Kauzlaric on Ko-fi](https://ko-fi.com/lukakauzlaric)
-- Original spektrafilm research, simulation, and film profiles — [Andrea Volpato on Buy Me a Coffee](https://buymeacoffee.com/andreavolpato)
-- spektrafilm OFX and Vulkan renderer — [Aedan Diez on Ko-fi](https://ko-fi.com/aedandiez)
 
 ## Credits
 
