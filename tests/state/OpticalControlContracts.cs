@@ -12,7 +12,7 @@ internal static class OpticalControlContracts
         var optics = OpticalControls.Parameters.Values.Select(item => item.Parameter).OfType<OpticalSlider>();
         var film = FilmControls.Development.Values.Append(FilmControls.Exposure).Append(FilmControls.PrintExposure)
             .Where(control => control.WorkerKey is not null);
-        var numbers = optics.Select(item => (item.Key, item.Minimum, item.Maximum, item.Initial, item.Increment, item.Integer))
+        var numbers = optics.Select(item => (OpticalControls.WorkerKey(item.Key), item.Minimum, item.Maximum, item.Initial, item.Increment, item.Integer))
             .Concat(film.Select(item => (item.WorkerKey!, item.Minimum, item.Maximum, item.Initial, item.Increment, false))).ToArray();
         foreach (var (key, minimum, maximum, initial, increment, integer) in numbers)
         {
@@ -42,10 +42,11 @@ internal static class OpticalControlContracts
         using var inventory = Assembly.GetExecutingAssembly().GetManifestResourceStream("Spektrafilm.PanelControls.json")!;
         using var document = JsonDocument.Parse(inventory);
         var tracked = document.RootElement.EnumerateArray()
-            .Where(item => item.GetProperty("Section").GetString()!.StartsWith(opticsSection, StringComparison.Ordinal)
-                && item.GetProperty("Option").GetString() is not null)
+            .Where(item => item.GetProperty("Option").GetString() is { } option &&
+                (item.GetProperty("Section").GetString()!.StartsWith(opticsSection, StringComparison.Ordinal)
+                    || option is OpticalControls.DiffuseEnabled or OpticalControls.LensEnabled))
             .ToDictionary(item => item.GetProperty("Option").GetString()!, StringComparer.Ordinal);
-        check("optical schema covers the tracked native inventory", tracked.Count == OpticalControls.Parameters.Count + 2
+        check("optical schema covers the tracked native inventory", tracked.Count == OpticalControls.Parameters.Count + 4
             && tracked["input-color"].GetProperty("Label").GetString() == "Input color space"
             && tracked["output-color"].GetProperty("Label").GetString() == "Render output encoding");
 
@@ -85,6 +86,27 @@ internal static class OpticalControlContracts
                         : OpticalControls.HasChoice(condition.Key, choiceId)
                     : OpticalControls.Parameters[condition.Key].Parameter is OpticalToggle);
         }
+        var selections = new Dictionary<string, string>
+        {
+            ["input-color"] = "prophoto", ["output-color"] = "rec709_gamma24",
+            [OpticalControls.OpticsInput] = "adobe_rgb", [OpticalControls.OpticsOutput] = "srgb",
+        };
+        var switches = new Dictionary<string, bool>();
+        var auto = OpticalControls.ResolveColor(true, selections, switches);
+        check("independent optics uses the verified linear path by default even with saved overrides",
+            auto.Input.Space == PreviewInputSpace.LinearRec2020 && auto.Output.Id == "linear_rec709");
+        switches[OpticalControls.OpticsOverride] = true;
+        var manual = OpticalControls.ResolveColor(true, selections, switches);
+        var film = OpticalControls.ResolveColor(false, selections, switches);
+        check("optics override and Film retain independent profile and transfer selections",
+            manual.Input.Space == PreviewInputSpace.AdobeRgb && manual.Output.Id == "srgb"
+            && film.Input.Space == PreviewInputSpace.ProPhotoRgb && film.Output.Id == "rec709_gamma24");
+        selections.Remove(OpticalControls.OpticsInput);
+        selections.Remove(OpticalControls.OpticsOutput);
+        check("an older shared color choice can seed the optics override",
+            OpticalControls.ResolveColor(true, selections, switches) == film
+            && OpticalControls.ResolveColor(true, selections, new Dictionary<string, bool>()) == auto);
+
         bool On(string _) => true;
         string Filter(string key) => key switch
         {
@@ -104,8 +126,8 @@ internal static class OpticalControlContracts
             OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter, Raised) && !option.ShouldSend(true, WithoutOverrides, Filter, Raised)) == 12
             && OpticalControls.Parameters["halation-red"].ShouldSend(true, key => key == "custom-halation-rgb", Filter, Raised)
             && !OpticalControls.Parameters["dir-r-to-g"].ShouldSend(true, key => key == "custom-halation-rgb", Filter, Raised));
-        check("both diffusion families stay selectable while their 18 inactive tuning parameters are omitted",
-            OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter, Raised) && !option.ShouldSend(true, On, NoFilter, Raised)) == 18
+        check("all three diffusion families stay selectable while their 27 inactive tuning parameters are omitted",
+            OpticalControls.Parameters.Values.Count(option => option.ShouldSend(true, On, Filter, Raised) && !option.ShouldSend(true, On, NoFilter, Raised)) == 27
             && OpticalControls.Parameters["camera-diffusion-family"].ShouldSend(true, On, NoFilter, Raised)
             && OpticalControls.Parameters["print-diffusion-family"].ShouldSend(true, On, NoFilter, Raised));
         foreach (var name in new[] { "white", "black" })

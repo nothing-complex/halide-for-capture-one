@@ -126,6 +126,11 @@ public static partial class StartupHook
             var selected = DisplayedVariant(panel);
             Check(selected is Guid, "selected image bound to panel");
             var variant = (Guid)selected!;
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_INDEPENDENT_OPTICS") == "1")
+            {
+                await TestNativeIndependentOptics(hosted, exportHook!, panel, spatial, store, window);
+                return;
+            }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_QUICK_LOOK") == "1")
             {
                 await TestNativeQuickLook(hosted, panel, spatial, store);

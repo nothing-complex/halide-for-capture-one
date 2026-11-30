@@ -147,6 +147,50 @@ def run_stream(exe, request, exit_code=0, mode="--stream", env=None, timeout=20,
     return replies
 
 
+def check_independent_optics(exe, validation=False):
+    frame = source_frame(None)
+    frame[..., 3] = np.linspace(0, 1, frame.shape[1], dtype=np.float32)
+    base = "--mode optics_only --input-color srgb --output-color srgb"
+    neutral, _ = render(exe, frame, base)
+    np.testing.assert_allclose(neutral, frame, rtol=1e-4, atol=2e-5)
+    bypassed, _ = render(exe, frame, base + " --film-exposure 3 --grain-model production --halation-amount 2")
+    np.testing.assert_array_equal(neutral, bypassed)
+
+    rec2020 = frame.copy()
+    rec2020[0, 0, :3] = (-0.025, 1.1, 0.4)
+    matrix = np.array(((1.660491002, -0.587641139, -0.072849863),
+                       (-0.124550475, 1.132899897, -0.008349423),
+                       (-0.018150763, -0.100578898, 1.118729661)), dtype=np.float32)
+    expected = rec2020[..., :3] @ matrix.T
+    linear, _ = render(exe, rec2020, "--mode optics_only --input-color linear_rec2020 --output-color linear_rec709")
+    np.testing.assert_allclose(linear[..., :3], expected, rtol=3e-4, atol=3e-4)
+    gamma24, _ = render(exe, rec2020, "--mode optics_only --input-color linear_rec2020 --output-color rec709_gamma24")
+    np.testing.assert_allclose(np.sign(gamma24[..., :3]) * np.abs(gamma24[..., :3]) ** 2.4,
+                               linear[..., :3], rtol=2e-5, atol=2e-6)
+
+    diffuse = "--camera-diffusion-family pro_mist --camera-diffusion-strength 1.5"
+    lens = "--lens-distortion -0.18 --lens-vignette 1 --lens-fringe 0.02"
+    outputs = [neutral]
+    for options in (diffuse, lens, diffuse + " " + lens):
+        effect, _ = render(exe, frame, base + " " + options)
+        assert all(np.mean(np.abs(effect[..., :3] - previous[..., :3])) > 1e-4 for previous in outputs)
+        outputs.append(effect)
+
+    full = np.asarray(outputs[-1])
+    tiled = {
+        **os.environ, "SPEKTRAFILM_VULKAN_TILE_MODE": "tiled",
+        "SPEKTRAFILM_VULKAN_TILE_WIDTH": "128", "SPEKTRAFILM_VULKAN_TILE_HEIGHT": "128",
+    }
+    replies = run_stream(exe, frame_request(frame, base + " " + diffuse + " " + lens),
+                         mode="--export-stream", env=tiled, validation=validation)
+    assert len(replies) == 1 and replies[0][0] == 0, [(code, len(payload)) for code, payload in replies]
+    tile_output = np.frombuffer(replies[0][1], dtype="<f4").reshape(frame.shape)
+    np.testing.assert_array_equal(tile_output[..., 3], frame[..., 3])
+    np.testing.assert_allclose(tile_output, full, rtol=1e-4, atol=5e-5)
+    print("Independent optics preserved high-depth colour and alpha, bypassed film controls, "
+          "and matched the full-frame output across export tiles.")
+
+
 def check_stream(exe, frame, base):
     small = frame[::8, ::8].copy()
     small[..., 3] = np.linspace(0, 1, small.shape[1], dtype=np.float32)
@@ -1659,11 +1703,15 @@ def main():
     parser.add_argument("--validation-transport", action="store_true", help="Verify clean image pipes with the Khronos validation layer installed.")
     parser.add_argument("--wide-scanner", action="store_true", help="Verify wide-radius scanner tiling and cache invalidation.")
     parser.add_argument("--wide-dir", action="store_true", help="Verify wide DIR tiling and cache invalidation.")
+    parser.add_argument("--independent-optics", action="store_true", help="Check standalone diffusion and lens effects.")
     parser.add_argument("--gpu-memory-plans", action="store_true", help="Check tiled admission estimates against physical allocations.")
     args = parser.parse_args()
     base = "--stock kodak_portra_400 --paper kodak_portra_endura --input-color srgb"
     if args.production_grain_plan:
         check_production_grain_plan(args.exe, source_frame(args.image), base, args.reference_worker, args.validation_transport)
+        return
+    if args.independent_optics:
+        check_independent_optics(args.exe, validation=args.validation_transport)
         return
     if args.validation_transport:
         check_validation_transport(args.exe, base)
@@ -1720,6 +1768,7 @@ def main():
     check_scanner_cache(args.exe, frame, base)
     check_tiled_halation_peak_cache(args.exe, frame, base)
     check_tiled_parity(args.exe, base)
+    check_independent_optics(args.exe)
     check_optical_scratch_lifetime(args.exe, base)
     check_gpu_budget(args.exe, base)
     baseline, seconds = render(args.exe, frame, base)

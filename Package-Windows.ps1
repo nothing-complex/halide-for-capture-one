@@ -23,7 +23,7 @@ $package = Join-Path $stage 'Spektrafilm for Capture One'
 $files = @(
     'Install Spektrafilm for Capture One.cmd', 'Install-Spektrafilm.ps1', 'InstallUpgradeState.ps1',
     'ReleaseManifest.ps1', 'CatalogIntegrity.ps1', 'Restore-SpektrafilmCatalog.ps1', 'build-manifest.json', 'runtime-manifest.required',
-    'Start Spektrafilm for Capture One.cmd', 'Start-Spektrafilm.ps1', 'LauncherCatalogs.ps1', 'LauncherCatalogs.xaml',
+    'Start Spektrafilm for Capture One.cmd', 'Start-Spektrafilm.ps1', 'LauncherCatalogs.ps1', 'LauncherCatalogs.xaml', 'LaunchSpektrafilm.vbs',
     'Setup LUT Export.cmd', 'Setup-LutExport.ps1', 'ReferencePython.ps1', 'lut_worker.py', 'requirements-lut.txt',
     'README.md', 'LICENSE', 'THIRD-PARTY.md', 'UPSTREAM-CHANGES.md', 'capture-one-hosts.json','stocks.json',
     'assets\Spektrafilm.ico', 'assets\Spektrafilm.png', 'panel\NativePanel.dll',
@@ -79,14 +79,46 @@ try {
             summarySha256=(Get-FileHash -LiteralPath $summaryPath -Algorithm SHA256).Hash.ToLowerInvariant()}
     }
 
-    $sourceRef = if ($Development) { $sourceIdentity.commit } else { "v$Version" }
-    $sourceUrl = "https://github.com/nothing-complex/spektrafilm-for-capture-one/tree/$sourceRef"
-    @(
-        "Spektrafilm for Capture One v$Version"
-        $(if ($Development) { 'Development package; uncommitted changes may be present. See build-manifest.json.' } else { 'Verified source release.' })
-        "Corresponding source and build instructions"
-        $sourceUrl
-    ) | Set-Content -LiteralPath (Join-Path $package 'SOURCE.txt') -Encoding ascii
+    $sourceText = @("Spektrafilm for Capture One v$Version", 'Corresponding source and build instructions')
+    if ($Development) {
+        # A public base commit does not identify the source actually compiled for a development package.
+        $records = @(Get-ReleaseSourceRecords $root)
+        if ((Get-ReleaseSourceTreeDigest $records) -cne $sourceIdentity.treeDigest) {
+            throw 'The development source changed during packaging.'
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $sourcePath = Join-Path $package 'Source.zip'
+        $sourceArchive = [IO.Compression.ZipFile]::Open($sourcePath, 'Create')
+        try {
+            foreach ($record in $records) {
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                    $sourceArchive, (Join-Path $root $record.path), $record.path, 'Optimal')
+            }
+        } finally { $sourceArchive.Dispose() }
+
+        $sourceArchive = [IO.Compression.ZipFile]::OpenRead($sourcePath)
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            foreach ($record in $records) {
+                $entry = $sourceArchive.GetEntry($record.path)
+                if (!$entry -or $entry.Length -ne $record.bytes) { throw "Source archive file changed: $($record.path)." }
+                $contents = $entry.Open()
+                try {
+                    $digest = [BitConverter]::ToString($sha.ComputeHash($contents)).Replace('-','').ToLowerInvariant()
+                    if ($digest -cne $record.sha256) { throw "Source archive content changed: $($record.path)." }
+                } finally { $contents.Dispose() }
+            }
+        } finally { $sha.Dispose(); $sourceArchive.Dispose() }
+        $files += 'Source.zip'
+        $sourceText += @(
+            'Source.zip contains the exact source snapshot used for this development build.',
+            'Extract Source.zip, initialize the extracted folder as a Git checkout, and follow the Build section of README.md.',
+            "Source tree SHA-256: $($sourceIdentity.treeDigest)"
+        )
+    } else {
+        $sourceText += "https://github.com/nothing-complex/spektrafilm-for-capture-one/tree/v$Version"
+    }
+    $sourceText | Set-Content -LiteralPath (Join-Path $package 'SOURCE.txt') -Encoding ascii
     $capabilities = New-ReleaseCapabilityMarkdown $package $build.parameterContract (Join-Path $root 'qa\panel-controls.json')
     [IO.File]::WriteAllText((Join-Path $package 'CAPABILITIES.md'), $capabilities, [Text.UTF8Encoding]::new($false))
     $packageManifest = [ordered]@{

@@ -94,6 +94,9 @@ constexpr NumericOption kNumericOptions[] = {
     {"preflash-yellow", &RenderParams::preflashYFilterShift, -60.0f, 60.0f},
     {"uv-cutoff", &RenderParams::cameraUvCutNm, 380.0f, 450.0f},
     {"ir-cutoff", &RenderParams::cameraIrCutNm, 600.0f, 780.0f},
+    {"lens-distortion", &RenderParams::lensDistortion, -0.25f, 0.25f},
+    {"lens-vignette", &RenderParams::lensVignette, 0.0f, 4.0f},
+    {"lens-fringe", &RenderParams::lensFringe, -0.03f, 0.03f},
     {"enlarger-scale", &RenderParams::enlargerScale, 1.0f, 32.0f},
     {"enlarger-x", &RenderParams::enlargerOffsetXPercent, -100.0f, 100.0f},
     {"enlarger-y", &RenderParams::enlargerOffsetYPercent, -100.0f, 100.0f},
@@ -294,6 +297,7 @@ constexpr Option<FilmFormat> kFormats[] = {
 constexpr Option<ProcessMode> kProcesses[] = {
     {"print", ProcessMode::PrintSimulation}, {"scan", ProcessMode::ScanNegative},
     {"scan_inverted", ProcessMode::ScanNegative}, {"process_negative", ProcessMode::ProcessNegative},
+    {"optics_only", ProcessMode::OpticsOnly},
 };
 
 constexpr Option<PushPullMode> kPushPullModes[] = {
@@ -410,9 +414,29 @@ RenderParams readParameters(const std::vector<std::string> &args) {
         params.enlargerOffsetXPercent = 0;
         params.enlargerOffsetYPercent = 0;
     }
+    if (params.process == ProcessMode::OpticsOnly) {
+        const auto input = params.inputColorSpace;
+        const auto output = params.outputColorSpace;
+        if ((input != ColorSpace::Srgb && input != ColorSpace::AdobeRgb1998 &&
+             input != ColorSpace::ProPhotoRgb && input != ColorSpace::LinearRec2020 &&
+             input != ColorSpace::LinearRec709) ||
+            (output != ColorSpace::Srgb && output != ColorSpace::LinearRec709 && output != ColorSpace::Rec709Gamma24))
+            throw std::invalid_argument("Optics Only requires a supported Capture One input and SDR output encoding.");
+        params.autoExposure = false;
+        params.halationEnabled = false;
+        params.halationAmount = 0;
+        params.scatterAmount = 0;
+        params.grainEnabled = false;
+        params.dirCouplersAmount = 0;
+        params.enlargerScale = 1;
+        params.enlargerOffsetXPercent = 0;
+        params.enlargerOffsetYPercent = 0;
+    }
     if (params.process == ProcessMode::ProcessNegative) {
         if (!kSpektraAcademyPrinterDensityEnabled || !academyPrinterDensityData())
             throw std::invalid_argument("Process Negative requires compiled Academy Printer Density calibration.");
+        if (params.lensDistortion != 0 || params.lensVignette != 0 || params.lensFringe != 0)
+            throw std::invalid_argument("Lens effects require a developed RGB input.");
         params.rgbToRawMethod = RgbToRawMethod::Hanatos2026;
         params.film = kSpektraDefaultFilmIndex;
         params.filmFormat = FilmFormat::Standard35;

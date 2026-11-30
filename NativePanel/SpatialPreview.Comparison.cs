@@ -44,14 +44,14 @@ internal sealed partial class SpatialPreview
             {
                 var saved = readBatchLook(id);
                 attempt = attempt with { Look = viewer.ComparisonLookRevision(target) };
-                if (!saved.Enabled || saved.Look.Strength <= 0 || attempt.Look is not { } look)
+                if (!saved.HasActiveEffects || saved.Look.Strength <= 0 || attempt.Look is not { } look)
                 {
                     comparisonAttempts[id] = attempt;
                     continue;
                 }
-                var input = OpticalControls.Inputs.Single(option => option.Id == saved.Optics.Selections.GetValueOrDefault("input-color", "srgb"));
-                var encoding = saved.Optics.Selections.GetValueOrDefault("output-color", "srgb");
-                var arguments = LookRendererOptions.Build(saved.Look, input.Id, encoding, export: false, draft: false,
+                var (input, output) = OpticalControls.ResolveColor(!saved.Enabled, saved.Optics.Selections, saved.Optics.Switches);
+                var encoding = output.Id;
+                var arguments = LookRendererOptions.Build(saved.RenderLook, input.Id, encoding, export: false, draft: false,
                     saved.Optics, fastSynthesis.IsChecked == true);
                 var snapshot = HostImageSource.CaptureViewedVariant(window, target.Document, target.Variant, target.Source, input.Space);
                 // A first settings read can finish loading the native variant.
@@ -60,7 +60,7 @@ internal sealed partial class SpatialPreview
                 var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 comparisonStop = stop;
                 comparisonWork = RenderComparisonAsync(target, attempt, snapshot, look, input.Space, encoding,
-                    saved.Look.Strength, PreviewPacking(saved.Look.Strength, input.Space, encoding, saved.Optics), arguments, stop);
+                    saved.Look.Strength, PreviewPacking(saved.Look.Strength, input.Space, encoding, saved.Optics, opticsOnly: !saved.Enabled), arguments, stop);
                 return;
             }
             catch (Exception error)
@@ -110,8 +110,8 @@ internal sealed partial class SpatialPreview
         }
     }
 
-    private static ViewerPacking PreviewPacking(double strength, PreviewInputSpace space, string encoding, Settings optics) =>
+    private static ViewerPacking PreviewPacking(double strength, PreviewInputSpace space, string encoding, Settings optics, bool opticsOnly) =>
         strength == 1 && encoding == "srgb" ? ViewerPacking.Srgb
-        : optics.Numbers.GetValueOrDefault("enlarger-scale", 1) != 1 ? ViewerPacking.Unpacked
+        : !opticsOnly && optics.Numbers.GetValueOrDefault("enlarger-scale", 1) != 1 ? ViewerPacking.Unpacked
         : space == PreviewInputSpace.Srgb && encoding == "srgb" ? ViewerPacking.SrgbStrength : ViewerPacking.ColorStrength;
 }

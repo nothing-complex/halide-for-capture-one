@@ -720,12 +720,16 @@ public static partial class StartupHook
         var workerOptions = worker.RootElement.GetProperty("parameters").EnumerateArray()
             .ToDictionary(option => option.GetProperty("key").GetString()!, StringComparer.Ordinal);
 
+        var opticsDefinition = panel.GetType().Assembly.GetType("OpticalControls", throwOnError: true)!;
+        string WorkerKey(string key) => (string)opticsDefinition.GetMethod("WorkerKey", Flags)!.Invoke(null, new object[] { key })!;
+
         foreach (var name in new[] { "values", "choices", "toggles" })
         {
             foreach (DictionaryEntry entry in (IDictionary)Field(spatial, name)!)
             {
                 var key = (string)entry.Key;
-                Bind(entry.Value!, key.StartsWith("custom-", StringComparison.Ordinal) ? "optical-controls" : "vulkan", key);
+                var local = key.StartsWith("custom-", StringComparison.Ordinal) || key is "standalone-diffuse" or "standalone-lens" or "manual-optics-color";
+                Bind(entry.Value!, local ? "optical-controls" : "vulkan", key);
             }
         }
         var filmControls = panel.GetType().Assembly.GetType("FilmControls", throwOnError: true)!;
@@ -743,9 +747,11 @@ public static partial class StartupHook
         BindFields(panel, "vulkan", ("mode", "mode"), ("film", "stock"), ("paper", "paper"), ("scanInvert", "mode"),
             ("filmPushPullMode", "film-push-pull-mode"), ("spectralMethod", "spectral-method"),
             ("exposure", "film-exposure"), ("printExposure", "print-exposure"));
-        BindFields(spatial, "vulkan", ("inputSpace", "input-color"), ("outputSpace", "output-color"));
+        BindFields(spatial, "vulkan", ("inputSpace", "input-color"), ("outputSpace", "output-color"),
+            ("opticsInputSpace", "optics-input-color"), ("opticsOutputSpace", "optics-output-color"));
         BindFields(panel, "look-state", ("enableSpektraFilm", null), ("recoverSavedLook", null));
         BindFields(panel, "color-delivery", ("strength", null));
+        BindFields(panel, "capture-one-metadata", ("saveEffectKeywords", null));
         BindFields(panel, "native-grain", ("grainType", null), ("grainImpact", null), ("grainSize", null),
             ("applyGrain", null), ("restoreGrain", null));
         BindFields(spatial, "viewer-overlay", ("showSource", null), ("holdCompare", null), ("savePreview", null), ("retryViewer", null));
@@ -761,7 +767,7 @@ public static partial class StartupHook
             {
                 var option = entry.Value.Option!;
                 var slider = entry.Key;
-                var contract = workerOptions[option];
+                var contract = workerOptions[WorkerKey(option)];
                 return new
                 {
                     Option = option,
@@ -788,6 +794,7 @@ public static partial class StartupHook
         var contextual = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["Defaults"] = "look-state",
+            ["Copy Look"] = "presets", ["Apply Look"] = "presets",
             ["Clear unsupported developer exhaustion"] = "look-state",
             ["Save preset…"] = "presets", ["Load preset…"] = "presets", ["Recent presets"] = "presets",
             ["Film and print"] = "presets", ["Optics and colour spaces"] = "presets",
@@ -808,7 +815,7 @@ public static partial class StartupHook
             new("Tool / Print stock menu", "Add to favourites / Remove from favourites", "menu", "stock-favourites"),
         });
         Check(bindings.Count == 0, "all registered capability controls are present in the native panel logical tree");
-        Check(rows.All(row => row.Capability != "vulkan" || workerOptions.ContainsKey(row.Option!)),
+        Check(rows.All(row => row.Capability != "vulkan" || workerOptions.ContainsKey(WorkerKey(row.Option!))),
             "each native Vulkan control maps to one option in the compiled worker");
         Check(rows.Select(row => (row.Section, row.Label)).Distinct().Count() == rows.Count,
             "each native control has a unique section and label");

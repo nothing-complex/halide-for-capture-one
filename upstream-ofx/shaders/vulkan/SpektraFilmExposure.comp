@@ -4,6 +4,12 @@ layout(local_size_x = 32, local_size_y = 8, local_size_z = 1) in;
 
 const float kLog10E = 0.4342944819032518;
 const uint kColorAdaptationInputCompression = 1u << 0u;
+const uint kOpticsDecode = 2u;
+const uint kOpticsEncode = 3u;
+const uint kLinearRec709 = 15u;
+const uint kSrgb = 17u;
+const uint kProPhoto = 19u;
+const uint kAdobeRgb = 20u;
 
 layout(std430, binding = 0) readonly buffer SourcePixels {
   vec4 src[];
@@ -64,6 +70,9 @@ layout(push_constant) uniform CoreParams {
   uint activeOriginY;
   uint activeWidth;
   uint activeHeight;
+  float lensDistortion;
+  float lensVignette;
+  float lensFringe;
 } params;
 
 vec4 loadSourcePixel(uint index) {
@@ -111,11 +120,56 @@ vec3 decodeInputRgb(vec3 rgb, uint colorSpace) {
   if (colorTransferKinds[colorSpace] == 0u) {
     return rgb;
   }
+  // Use the same analytic transfer as the Capture One source preview for
+  // standalone SDR optics. Keep the film exposure LUT path unchanged.
+  if (params._pad0 == kOpticsDecode && colorSpace == kSrgb) {
+    const vec3 value = abs(rgb);
+    return sign(rgb) * mix(pow((value + 0.055) / 1.055, vec3(2.4)),
+                           value / 12.92, lessThanEqual(value, vec3(0.04045)));
+  }
+  if (params._pad0 == kOpticsDecode && colorSpace == kAdobeRgb)
+    return sign(rgb) * pow(abs(rgb), vec3(563.0 / 256.0));
+  if (params._pad0 == kOpticsDecode && colorSpace == kProPhoto) {
+    const vec3 value = abs(rgb);
+    return sign(rgb) * mix(pow(value, vec3(1.8)), value / 16.0,
+                          lessThanEqual(value, vec3(1.0 / 32.0)));
+  }
   return vec3(
     sampleDecodeLut(rgb.r, colorSpace),
     sampleDecodeLut(rgb.g, colorSpace),
     sampleDecodeLut(rgb.b, colorSpace)
   );
+}
+
+vec3 sampleLensSource(vec2 pos, ivec2 size, uint colorSpace) {
+  const vec2 point = clamp(pos, vec2(0.0), vec2(size - 1));
+  const ivec2 lo = ivec2(floor(point));
+  const ivec2 hi = min(lo + 1, size - 1);
+  const vec2 fraction = fract(point);
+  const vec3 tl = decodeInputRgb(loadSourcePixel(uint(lo.y * size.x + lo.x)).rgb, colorSpace);
+  const vec3 tr = decodeInputRgb(loadSourcePixel(uint(lo.y * size.x + hi.x)).rgb, colorSpace);
+  const vec3 bl = decodeInputRgb(loadSourcePixel(uint(hi.y * size.x + lo.x)).rgb, colorSpace);
+  const vec3 br = decodeInputRgb(loadSourcePixel(uint(hi.y * size.x + hi.x)).rgb, colorSpace);
+  return mix(mix(tl, tr, fraction.x), mix(bl, br, fraction.x), fraction.y);
+}
+
+vec3 applyLens(vec3 original, uvec2 gid, ivec2 size, uint colorSpace) {
+  const vec2 center = 0.5 * vec2(size - 1);
+  const vec2 delta = vec2(gid) - center;
+  // Normalize by the half diagonal so portrait and landscape share the
+  // same radial scale. Clamp sampling at the original canvas edges.
+  const float radius2 = dot(delta, delta) / max(dot(center, center), 1.0);
+  vec3 rgb = original;
+  if (params.lensDistortion != 0.0 || params.lensFringe != 0.0) {
+    const float radial = 1.0 + params.lensDistortion * radius2;
+    rgb = sampleLensSource(center + delta * radial, size, colorSpace);
+    if (params.lensFringe != 0.0) {
+      const float fringe = params.lensFringe * radius2;
+      rgb.r = sampleLensSource(center + delta * (radial + fringe), size, colorSpace).r;
+      rgb.b = sampleLensSource(center + delta * (radial - fringe), size, colorSpace).b;
+    }
+  }
+  return rgb * exp2(-params.lensVignette * radius2);
 }
 
 vec3 multiplyInputToSrgb(vec3 rgb, uint colorSpace) {
@@ -227,6 +281,16 @@ vec3 hanatosRaw(vec3 xyz) {
   return raw * max(b, 0.0);
 }
 
+// The still-image optics path works in linear Rec.709. Keep its transfer
+// separate from the spectral exposure and film development operations.
+vec3 encodeOpticalOutput(vec3 rgb, uint encoding) {
+  if (encoding == 1u) return rgb;
+  const vec3 magnitude = abs(rgb);
+  if (encoding == 2u) return sign(rgb) * pow(magnitude, vec3(1.0 / 2.4));
+  return sign(rgb) * mix(1.055 * pow(magnitude, vec3(1.0 / 2.4)) - 0.055,
+                        12.92 * magnitude, lessThanEqual(magnitude, vec3(0.0031308)));
+}
+
 void main() {
   const uvec2 activeGid = gl_GlobalInvocationID.xy;
   const uint activeWidth = params.activeWidth == 0u ? params.width : params.activeWidth;
@@ -249,7 +313,21 @@ void main() {
   const float exposure = exp2(params.filmExposureEv);
   const uint colorSpace = colorSpaceIndex();
   const vec4 source = loadSourcePixel(sourceIndex);
-  const vec3 decoded = decodeInputRgb(source.rgb, colorSpace);
+  if (params._pad0 == kOpticsEncode) {
+    storeFilmRawPixel(index, vec4(encodeOpticalOutput(source.rgb, params._pad1), source.a));
+    return;
+  }
+  vec3 decoded = decodeInputRgb(source.rgb, colorSpace);
+  if (params.lensDistortion != 0.0 || params.lensVignette != 0.0 || params.lensFringe != 0.0) {
+    const bool fullSource = params._pad2 == 1u;
+    decoded = applyLens(decoded, fullSource ? absoluteGid : gid,
+      fullSource ? ivec2(fullWidth, fullHeight) : ivec2(params.width, params.height), colorSpace);
+  }
+  if (params._pad0 == kOpticsDecode) {
+    const bool alreadyRec709 = colorSpace == kLinearRec709 || colorSpace == kSrgb;
+    storeFilmRawPixel(index, vec4(alreadyRec709 ? decoded : multiplyInputToSrgb(decoded, colorSpace), source.a));
+    return;
+  }
   const vec3 linearSrgb = multiplyInputToSrgb(decoded, colorSpace);
   const vec3 referenceXyz = multiplyInputToReferenceXyz(decoded, colorSpace);
   const vec3 raw = params.rgbToRawMethod == 1 ? mallettRaw(linearSrgb) : hanatosRaw(referenceXyz);

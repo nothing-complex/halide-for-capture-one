@@ -11,7 +11,15 @@ using System.Text.Json.Serialization;
 internal sealed record GrainControls([property: JsonRequired] int Type, [property: JsonRequired] double Impact,
     [property: JsonRequired] double Granularity);
 internal sealed record VariantLook([property: JsonRequired] LookSettings Look, [property: JsonRequired] SpatialPreview.Settings Optics,
-    [property: JsonRequired] bool Enabled, [property: JsonRequired] int Version = 1, GrainControls? Grain = null);
+    [property: JsonRequired] bool Enabled, [property: JsonRequired] int Version = 1, GrainControls? Grain = null)
+{
+    [JsonIgnore]
+    internal bool HasActiveEffects => Enabled || Optics.Switches.GetValueOrDefault(OpticalControls.DiffuseEnabled)
+        || Optics.Switches.GetValueOrDefault(OpticalControls.LensEnabled);
+
+    [JsonIgnore]
+    internal LookSettings RenderLook => Enabled ? Look : Look with { Mode = "optics_only" };
+}
 internal sealed record SavedVariantIdentity([property: JsonRequired] int Version, [property: JsonRequired] Guid Document,
     [property: JsonRequired] Guid Variant, [property: JsonRequired] Guid Image);
 

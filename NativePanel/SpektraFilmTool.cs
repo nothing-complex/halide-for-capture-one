@@ -25,6 +25,7 @@ using P1.C1.Controls.Inspector.Dummy;
 using P1.C1.Core.DestinationProcessing;
 using P1.C1.Core.Adjustments;
 using P1.C1.Core.Interfaces;
+using P1.C1.Core.Keyword;
 using P1.C1.Core.Messaging;
 using P1.C1.Core.ModelEntities;
 using P1.C1.Framework.Messaging;
@@ -530,6 +531,8 @@ internal static class SpektraFilmTool
         private readonly TextBlock saveError = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         private readonly TextBlock exportBridgeStatus = new() { TextWrapping = TextWrapping.Wrap, Text = "Checking Capture One Export support…" };
         private readonly StackPanel controls = new() { IsEnabled = false };
+        private readonly StackPanel filmControls = new();
+        private readonly StackPanel filmDevelopmentControls = new();
         private readonly NativeSlider exposure;
         private readonly NativeSlider printExposure;
         private readonly NativeSlider strength;
@@ -544,6 +547,7 @@ internal static class SpektraFilmTool
         private readonly Expander nativeGrainSection;
         private readonly Button applyGrain;
         private readonly Button restoreGrain;
+        private readonly Button saveEffectKeywords;
         private static readonly GrainControls DefaultGrain = new(2, 25, 50);
         private readonly StackPanel printing = new();
         private readonly Expander printSection;
@@ -609,6 +613,14 @@ internal static class SpektraFilmTool
             applyQuick.ToolTip = "Apply Spektrafilm Look (Ctrl+Alt+V)";
             quickLookActions.Children.Add(copyQuick);
             quickLookActions.Children.Add(applyQuick);
+            saveEffectKeywords = Button("Save effect keywords", () =>
+            {
+                Run(SaveEffectKeywords, "Saved Capture One keywords for the active Spektrafilm effects.");
+                return Task.CompletedTask;
+            });
+            AutomationProperties.SetAutomationId(saveEffectKeywords, "save-effect-keywords");
+            saveEffectKeywords.ToolTip = "Add the active Spektrafilm effects to this photo's Capture One keywords.";
+            quickLookActions.Children.Add(saveEffectKeywords);
             layout.Children.Add(quickLookActions);
             layout.Children.Add(saveError);
             recoverSavedLook = Button("Recover saved look…", TryRecoverSelectedLook);
@@ -623,14 +635,15 @@ internal static class SpektraFilmTool
             cancelBatch.Click += (_, _) => batchWork?.Cancel();
             layout.Children.Add(controls);
             Content = layout;
-            AddStock(controls, "processing-mode", "Processing mode", mode, () =>
+            controls.Children.Add(filmControls);
+            AddStock(filmControls, "processing-mode", "Processing mode", mode, () =>
             {
                 if (settingValues)
                     return;
                 SetModeControls();
                 RefreshLook();
             });
-            AddStock(controls, "film-stock", "Film stock", film, () =>
+            AddStock(filmControls, "film-stock", "Film stock", film, () =>
             {
                 if (settingValues)
                     return;
@@ -641,10 +654,10 @@ internal static class SpektraFilmTool
             scanInvert.Checked += (_, _) => RefreshLook();
             scanInvert.Unchecked += (_, _) => RefreshLook();
             AutomationProperties.SetAutomationId(scanInvert, "scan-invert");
-            controls.Children.Add(scanInvert);
-            AddStock(controls, "print-stock", "Print stock", paper);
-            exposure = AddSlider(controls, FilmControls.Exposure);
-            printExposure = AddSlider(controls, FilmControls.PrintExposure);
+            filmControls.Children.Add(scanInvert);
+            AddStock(filmControls, "print-stock", "Print stock", paper);
+            exposure = AddSlider(filmControls, FilmControls.Exposure);
+            printExposure = AddSlider(filmControls, FilmControls.PrintExposure);
             strength = AddSlider(controls, FilmControls.Strength);
             strength.ValueChanged += (_, _) =>
             {
@@ -652,10 +665,11 @@ internal static class SpektraFilmTool
                     UpdateExportRouteStatus();
             };
             var exports = new ExportJobJournal(Path.Combine(PanelPreferences.UserDataDirectory(), "Export jobs", looks.CatalogIdentity), StartupHook.Log);
-            opticalPreview = SpatialPreview.BuildForPanel(window, document, CurrentSettings, UseSelectedLook, ReadBatchLook,
+            opticalPreview = SpatialPreview.BuildForPanel(window, document, CurrentRenderSettings, UseSelectedLook, ReadBatchLook,
                 ReadDevelopmentNumber, exports, looks.PreviewLookRevision);
             layout.Children.Insert(3, opticalPreview.ExportControls);
-            opticalPreview.SettingsChanged += SaveLook;
+            layout.Children.Insert(1, opticalPreview.EffectControls);
+            opticalPreview.SettingsChanged += OnOpticsChanged;
             opticalPreview.SliderGestureActivity += UpdateHistoryGesture;
             opticalPreview.TrackSliderDrag(exposure);
             opticalPreview.TrackSliderDrag(printExposure);
@@ -675,10 +689,11 @@ internal static class SpektraFilmTool
             }));
             controls.Children.Add(buttons);
             controls.Children.Add(status);
-            controls.Children.Add(MakeFilmControls());
+            controls.Children.Add(filmDevelopmentControls);
+            filmDevelopmentControls.Children.Add(MakeFilmControls());
             printSection = MakePrintControls();
-            controls.Children.Add(printSection);
-            controls.Children.Add(MakeAdvancedControls());
+            filmDevelopmentControls.Children.Add(printSection);
+            filmDevelopmentControls.Children.Add(MakeAdvancedControls());
             applyGrain = Button("Apply grain", ApplyNativeGrainAsync);
             restoreGrain = Button("Restore grain", RestoreNativeGrainAsync);
             nativeGrainSection = MakeGrainControls();
@@ -769,6 +784,22 @@ internal static class SpektraFilmTool
         private bool IsSpektraFilmEnabled => !disposed && !lookEdits.AwaitingRead && enableSpektraFilm.IsChecked == true
             && (DisplayedVariant is not { } variant || !looks.IsBlocked(variant));
 
+        private bool HasActiveEffects => IsSpektraFilmEnabled ||
+            (!disposed && !lookEdits.AwaitingRead && DisplayedVariant is { } variant &&
+             !looks.IsBlocked(variant) && opticalPreview.IndependentOpticsEnabled);
+
+        private LookSettings? CurrentRenderSettings() => CurrentSettings() is { } look
+            ? (IsSpektraFilmEnabled ? look : look with { Mode = "optics_only" })
+            : null;
+
+        private void OnOpticsChanged()
+        {
+            if (settingValues) return;
+            if ((DisplayedVariant is not null && HasActiveEffects) != opticalPreview.EffectsEnabled)
+                UpdateEnabledState();
+            SaveLook();
+        }
+
         internal ExportBridgeState ExportBridgeStatus { get; private set; } = ExportBridgeState.Checking;
 
         internal void SetExportBridgeStatus(ExportBridgeState state, string? detail)
@@ -798,7 +829,7 @@ internal static class SpektraFilmTool
         {
             if (disposed)
                 return;
-            var enabled = DisplayedVariant is not null && IsSpektraFilmEnabled;
+            var enabled = DisplayedVariant is not null && HasActiveEffects;
             recoverSavedLook.Content = lookEdits.RecoveryKind switch
             {
                 LookRecoveryKind.PendingEdit => "Restore pending edit…",
@@ -810,10 +841,15 @@ internal static class SpektraFilmTool
                 ? Visibility.Visible : Visibility.Collapsed;
             enableSpektraFilm.IsEnabled = DisplayedVariant is { } variant && StocksReady
                 && !lookEdits.AwaitingRead && !looks.IsBlocked(variant);
+            opticalPreview.EffectControls.IsEnabled = enableSpektraFilm.IsEnabled;
             controls.IsEnabled = enabled && StocksReady;
+            var filmEnabled = IsSpektraFilmEnabled;
+            filmControls.IsEnabled = filmDevelopmentControls.IsEnabled = filmEnabled;
+            opticalPreview.SetFilmColorMode(filmEnabled);
             opticalPreview.Element.IsEnabled = enabled && StocksReady;
             nativeGrainSection.IsEnabled = enableSpektraFilm.IsEnabled;
             fileControls.IsEnabled = enableSpektraFilm.IsEnabled;
+            saveEffectKeywords.IsEnabled = enabled && enableSpektraFilm.IsEnabled;
             exportButtons.IsEnabled = enabled && StocksReady;
             opticalPreview.SetEnabled(enabled);
             UpdateExportRouteStatus();
@@ -1129,7 +1165,7 @@ internal static class SpektraFilmTool
                 || !enableSpektraFilm.IsEnabled)
                 return null;
             var saved = looks.ReadOutcome(variant);
-            return !saved.ReadOnly && (saved.Look is not null || IsSpektraFilmEnabled) ? CaptureLook() : null;
+            return !saved.ReadOnly && (saved.Look is not null || HasActiveEffects) ? CaptureLook() : null;
         }
 
         internal async void BeginApplyQuickLook() => await ApplyQuickLookAsync(ConfirmBatchApply);
@@ -1267,7 +1303,7 @@ internal static class SpektraFilmTool
             return committed.Count;
         }
 
-        internal bool IsSpektraExportActive => SyncSelection() && IsSpektraFilmEnabled;
+        internal bool IsSpektraExportActive => SyncSelection() && HasActiveEffects;
 
         internal Task<int> ExportRecipeSetAsync(Window? owner, bool multiple, IDestinationProcessingSettings[] recipes)
         {
@@ -1337,12 +1373,12 @@ internal static class SpektraFilmTool
             if (DisplayedVariant == variant && lookEdits.IsDisabled(variant) && !looks.IsBlocked(variant))
                 return false;
             var outcome = looks.ReadOutcome(variant);
-            return outcome.ReadOnly || outcome.Look?.Enabled == true;
+            return outcome.ReadOnly || outcome.Look?.HasActiveEffects == true;
         }
         internal bool NeedsBatchLook(Guid variant)
         {
             var outcome = looks.ReadOutcome(variant);
-            return outcome.ReadOnly || outcome.Look?.Enabled == true;
+            return outcome.ReadOnly || outcome.Look?.HasActiveEffects == true;
         }
         internal Task<bool> ExportAsync(Window? owner) =>
             IsSpektraExportActive ? opticalPreview.ExportAsync(owner) : Task.FromResult(false);
@@ -1431,13 +1467,33 @@ internal static class SpektraFilmTool
         {
             if (!StocksReady || DisplayedVariant is null) return "Waiting";
             if (storage is "ReadUnavailable" or "RecoveryRequired") return "LookUnavailable";
-            if (!IsSpektraFilmEnabled) return "CaptureOne";
+            if (!HasActiveEffects) return "CaptureOne";
             return ExportBridgeStatus switch
             {
                 ExportBridgeState.Connected => "Spektrafilm",
                 ExportBridgeState.Checking => "Waiting",
                 _ => "Unavailable",
             };
+        }
+
+        private void SaveEffectKeywords()
+        {
+            if (!SyncSelection() || CaptureLook() is not { } look)
+                throw new InvalidOperationException("Select a photo with an active Spektrafilm effect.");
+            var selection = HostProfile.ReadSelection(window);
+            if (!ReferenceEquals(selection.Document, document) || selection.Variant.UUID != DisplayedVariant
+                || selection.Variant is not P1.C1.Core.IVariant variant)
+                throw new InvalidOperationException("The selected photo's keywords are unavailable.");
+
+            var keywords = new List<string>(3);
+            if (look.Enabled) keywords.Add("Spektrafilm Film");
+            if (look.Optics.Switches.GetValueOrDefault(OpticalControls.DiffuseEnabled)) keywords.Add("Spektrafilm Diffuse");
+            if (look.Optics.Switches.GetValueOrDefault(OpticalControls.LensEnabled)) keywords.Add("Spektrafilm Lens");
+
+            var existing = variant.GetVariantKeywords().Select(keyword => keyword.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var keyword in keywords)
+                if (existing.Add(keyword))
+                    variant.AddKeywordAndAncestors(keyword);
         }
 
         private Task SavePresetAsync() =>
@@ -1630,7 +1686,7 @@ internal static class SpektraFilmTool
                     ShowSaveError(status.Text);
                 }
             }
-            return IsSpektraFilmEnabled;
+            return HasActiveEffects;
         }
 
         private VariantLook? CaptureLook()
@@ -2138,7 +2194,7 @@ internal static class SpektraFilmTool
                 renderer.VerifyOptions("stock", available.Films.Select(stock => stock.Id));
                 renderer.VerifyOptions("paper", available.Papers.Select(stock => stock.Id));
                 renderer.VerifyOptions("mode", available.Modes.Select(mode => mode.Id));
-                renderer.VerifyOptions("mode", new[] { "print", "scan", "scan_inverted" });
+                renderer.VerifyOptions("mode", new[] { "print", "scan", "scan_inverted", "optics_only" });
                 renderer.VerifyOptions("film-push-pull-mode", ((Stock[])filmPushPullMode.ItemsSource).Select(choice => choice.Id));
                 exposure.BindRenderer(renderer, FilmControls.Exposure.WorkerKey!, expectedInteger: false);
                 printExposure.BindRenderer(renderer, FilmControls.PrintExposure.WorkerKey!, expectedInteger: false);
@@ -2285,7 +2341,7 @@ internal static class SpektraFilmTool
             if (settingValues)
                 return;
             SaveLook();
-            if (IsSpektraFilmEnabled)
+            if (HasActiveEffects)
                 opticalPreview.RequestRefresh();
         }
 

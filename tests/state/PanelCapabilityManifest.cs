@@ -12,7 +12,7 @@ internal static class PanelCapabilityManifest
         var workerKeys = renderer.RootElement.GetProperty("parameters").EnumerateArray()
             .Select(parameter => parameter.GetProperty("key").GetString()!).ToHashSet(StringComparer.Ordinal);
         var panelKeys = controls.Where(control => control.GetProperty("Capability").GetString() == "vulkan")
-            .Select(control => control.GetProperty("Option").GetString()!).ToHashSet(StringComparer.Ordinal);
+            .Select(control => OpticalControls.WorkerKey(control.GetProperty("Option").GetString()!)).ToHashSet(StringComparer.Ordinal);
         if (panelKeys.Except(workerKeys).FirstOrDefault() is { } missing)
             throw new InvalidDataException($"The panel inventory advertises an uncompiled option '{missing}'.");
 
@@ -30,7 +30,7 @@ internal static class PanelCapabilityManifest
             .Select(binding => new
             {
                 binding.Parameter.Key, binding.Parameter.Label,
-                workerKey = binding.Parameter is OpticalToggle { SendsToWorker: false } ? null : binding.Parameter.Key,
+                workerKey = binding.Parameter is OpticalToggle { SendsToWorker: false } ? null : OpticalControls.WorkerKey(binding.Parameter.Key),
                 modes = Modes(binding.PrintOnly),
                 requirements = binding.Requirements,
                 setting = Describe(binding.Parameter),

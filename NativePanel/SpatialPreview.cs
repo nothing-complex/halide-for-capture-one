@@ -94,6 +94,12 @@ internal sealed partial class SpatialPreview : IDisposable
     };
     private readonly Dictionary<PreviewInputSpace, string> unavailableInputProfiles = new();
     private readonly ComboBox outputSpace = new() { DisplayMemberPath = nameof(OpticalOption.Label), ItemsSource = OpticalControls.Outputs, SelectedIndex = 0 };
+    private readonly ComboBox opticsInputSpace = new() { DisplayMemberPath = nameof(OpticalInput.Label), ItemsSource = OpticalControls.Inputs, SelectedIndex = 0 };
+    private readonly ComboBox opticsOutputSpace = new() { DisplayMemberPath = nameof(OpticalOption.Label), ItemsSource = OpticalControls.Outputs, SelectedIndex = 0 };
+    private readonly StackPanel filmColorControls = new();
+    private readonly StackPanel opticsColorControls = new();
+    private readonly StackPanel opticsManualColorControls = new();
+    private bool opticsOnly;
     private readonly ComboBox previewSize = new() { DisplayMemberPath = nameof(Choice.Label), ItemsSource = PreviewSizes, SelectedIndex = 0 };
     private readonly ComboBox dragPreviewSize = new()
     {
@@ -232,8 +238,24 @@ internal sealed partial class SpatialPreview : IDisposable
     }
 
     internal FrameworkElement Element { get; }
+    internal StackPanel EffectControls { get; } = new();
+    internal bool EffectsEnabled => enabled;
+    internal bool IndependentOpticsEnabled =>
+        OpticalToggleEnabled(OpticalControls.DiffuseEnabled) || OpticalToggleEnabled(OpticalControls.LensEnabled);
     internal FrameworkElement LiveControls { get; }
     internal FrameworkElement ExportControls { get; }
+
+    internal void SetFilmColorMode(bool filmEnabled)
+    {
+        opticsOnly = !filmEnabled;
+        filmColorControls.Visibility = filmEnabled ? Visibility.Visible : Visibility.Collapsed;
+        opticsColorControls.Visibility = opticsOnly ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private OpticalColorEncoding CurrentColor() => OpticalControls.ResolveColor(opticsOnly,
+        OpticalToggleEnabled(OpticalControls.OpticsOverride),
+        (OpticalInput)(opticsOnly ? opticsInputSpace.SelectedItem : inputSpace.SelectedItem),
+        (OpticalOption)(opticsOnly ? opticsOutputSpace.SelectedItem : outputSpace.SelectedItem));
 
     internal void SetPrintMode(bool printing)
     {
@@ -310,7 +332,7 @@ internal sealed partial class SpatialPreview : IDisposable
     {
         OpticalControls.VerifyRendererChoices(renderer);
         foreach (var number in OpticalControls.Parameters.Values.Select(binding => binding.Parameter).OfType<OpticalSlider>())
-            values[number.Key].BindRenderer(renderer, number.Key, number.Integer);
+            values[number.Key].BindRenderer(renderer, OpticalControls.WorkerKey(number.Key), number.Integer);
         OpticalControls.VerifyRendererToggles(renderer);
     }
 
@@ -325,6 +347,8 @@ internal sealed partial class SpatialPreview : IDisposable
             selections.Add(key, SelectedOpticalChoice(key));
         selections.Add("input-color", ((OpticalInput)inputSpace.SelectedItem).Id);
         selections.Add("output-color", ((OpticalOption)outputSpace.SelectedItem).Id);
+        selections.Add(OpticalControls.OpticsInput, ((OpticalInput)opticsInputSpace.SelectedItem).Id);
+        selections.Add(OpticalControls.OpticsOutput, ((OpticalOption)opticsOutputSpace.SelectedItem).Id);
         foreach (var (key, item) in toggles)
             switches.Add(key, item.IsChecked == true);
         return new Settings(numbers, selections, switches);
@@ -342,6 +366,7 @@ internal sealed partial class SpatialPreview : IDisposable
             loading = false;
         }
         RefreshOpticalAvailability();
+        RefreshOpticsColorControls();
         RequestRefresh();
     }
 
@@ -386,10 +411,12 @@ internal sealed partial class SpatialPreview : IDisposable
                     break;
             }
         }
-        var colorId = settings?.Selections?.GetValueOrDefault("input-color");
-        inputSpace.SelectedItem = OpticalControls.Inputs.FirstOrDefault(space => space.Id == colorId) ?? OpticalControls.Inputs[0];
-        var encoding = settings?.Selections?.GetValueOrDefault("output-color");
-        outputSpace.SelectedItem = OpticalControls.Outputs.FirstOrDefault(item => item.Id == encoding) ?? OpticalControls.Outputs[0];
+        var colorId = settings?.Selections.GetValueOrDefault("input-color");
+        var encoding = settings?.Selections.GetValueOrDefault("output-color");
+        inputSpace.SelectedItem = OpticalControls.InputFor(colorId);
+        outputSpace.SelectedItem = OpticalControls.OutputFor(encoding);
+        opticsInputSpace.SelectedItem = OpticalControls.InputFor(settings?.Selections.GetValueOrDefault(OpticalControls.OpticsInput) ?? colorId);
+        opticsOutputSpace.SelectedItem = OpticalControls.OutputFor(settings?.Selections.GetValueOrDefault(OpticalControls.OpticsOutput) ?? encoding);
         // Compare and hardware quality settings are UI preferences, not part of a look.
         CompareSource = false;
     }
@@ -404,22 +431,23 @@ internal sealed partial class SpatialPreview : IDisposable
             Margin = new Thickness(0, 3, 0, 1),
         });
 
+        AddInputColorChoice(filmColorControls, inputSpace, "input-color", "Input color space");
+        AddPreviewChoice(filmColorControls, outputSpace, "output-color", "Render output encoding", OpticalControls.Outputs[0].Label);
+        AddToggle(opticsColorControls, OpticalControls.OpticsColorOverride);
+        toggles[OpticalControls.OpticsOverride].ToolTip =
+            "Automatic requests a verified Linear Rec.2020 development from Capture One. The Viewer and export recipe handle delivery color.";
+        AddInputColorChoice(opticsManualColorControls, opticsInputSpace, OpticalControls.OpticsInput, "Optics input color space");
+        AddPreviewChoice(opticsManualColorControls, opticsOutputSpace, OpticalControls.OpticsOutput,
+            "Optics render output encoding", OpticalControls.Outputs[0].Label);
+        opticsColorControls.Children.Add(opticsManualColorControls);
+        RefreshOpticsColorControls();
         var color = new StackPanel();
-        AddLabeledChoice(color, inputSpace, "input-color", "Input color space", OpticalControls.Inputs[0].Label);
-        inputSpace.DropDownOpened += (_, _) =>
-        {
-            foreach (var profile in OpticalControls.Inputs) ReadInputProfile(profile.Space);
-            UpdateInputProfileItems();
-        };
-        inputSpace.ItemContainerGenerator.StatusChanged += (_, _) =>
-        {
-            if (inputSpace.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated)
-                UpdateInputProfileItems();
-        };
-        inputSpace.SelectionChanged += ChangeInputProfile;
-        AddPreviewChoice(color, outputSpace, "output-color", "Render output encoding", OpticalControls.Outputs[0].Label);
+        color.Children.Add(filmColorControls);
+        color.Children.Add(opticsColorControls);
         body.Children.Add(Section("optics-color-management", "Color management", color));
 
+        foreach (var toggle in OpticalControls.EffectSwitches)
+            AddToggle(EffectControls, toggle);
         foreach (var group in OpticalControls.Sections)
             body.Children.Add(BuildSection(group));
         choices["film-format"].ToolTip = "Film format sets the physical scale of grain, diffusion and other optical effects.";
@@ -518,6 +546,25 @@ internal sealed partial class SpatialPreview : IDisposable
         choices.Add(definition.Key, chooser);
     }
 
+    private void AddInputColorChoice(Panel panel, ComboBox chooser, string key, string title)
+    {
+        AddLabeledChoice(panel, chooser, key, title, OpticalControls.Inputs[0].Label);
+        chooser.DropDownOpened += (_, _) =>
+        {
+            foreach (var profile in OpticalControls.Inputs) ReadInputProfile(profile.Space);
+            UpdateInputProfileItems();
+        };
+        chooser.ItemContainerGenerator.StatusChanged += (_, _) =>
+        {
+            if (chooser.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated)
+                UpdateInputProfileItems();
+        };
+        chooser.SelectionChanged += ChangeInputProfile;
+    }
+
+    private void RefreshOpticsColorControls() => opticsManualColorControls.Visibility =
+        OpticalToggleEnabled(OpticalControls.OpticsOverride) ? Visibility.Visible : Visibility.Collapsed;
+
     private void AddPreviewChoice(Panel panel, ComboBox chooser, string key, string title, string defaultLabel)
     {
         AddLabeledChoice(panel, chooser, key, title, defaultLabel);
@@ -586,6 +633,7 @@ internal sealed partial class SpatialPreview : IDisposable
         if (loading)
             return;
         RefreshOpticalAvailability();
+        RefreshOpticsColorControls();
         OnSettingsChanged();
     }
 
@@ -770,12 +818,13 @@ internal sealed partial class SpatialPreview : IDisposable
     {
         var target = HostProfile.TargetFor(item.Variant);
         var saved = readBatchLook(target.VariantId);
-        var strength = saved.Enabled ? saved.Look.Strength : 0;
-        var input = OpticalControls.Inputs.Single(option => option.Id ==
-            (strength == 0 ? "srgb" : saved.Optics.Selections.GetValueOrDefault("input-color", "srgb")));
-        var encoding = strength == 0 ? "srgb" : saved.Optics.Selections.GetValueOrDefault("output-color", "srgb");
+        var strength = saved.HasActiveEffects ? saved.Look.Strength : 0;
+        var (input, output) = strength == 0
+            ? new OpticalColorEncoding(OpticalControls.Inputs[0], OpticalControls.Outputs[0])
+            : OpticalControls.ResolveColor(!saved.Enabled, saved.Optics.Selections, saved.Optics.Switches);
+        var encoding = output.Id;
         var arguments = strength == 0 ? Array.Empty<string>()
-            : LookRendererOptions.Build(saved.Look, input.Id, encoding, export: true, draft: false, saved.Optics, fastSynthesis: false);
+            : LookRendererOptions.Build(saved.RenderLook, input.Id, encoding, export: true, draft: false, saved.Optics, fastSynthesis: false);
         var original = await Task.Run(() => new OutputPathGuard.OriginalFile(target.SourcePath), token).WaitAsync(token);
         token.ThrowIfCancellationRequested();
         var snapshot = HostImageSource.CaptureBatchExport(item, target, input.Space, destination);
@@ -1482,8 +1531,11 @@ internal sealed partial class SpatialPreview : IDisposable
             var target = batch?.Target ?? HostProfile.CaptureTarget(window);
             if (interrupted is not null && interrupted.VariantId != target.VariantId)
                 throw new InvalidOperationException("Select the image from the interrupted export and try again.");
-            var input = batch?.Input ?? (OpticalInput)inputSpace.SelectedItem;
-            var encoding = batch?.Encoding ?? ((OpticalOption)outputSpace.SelectedItem).Id;
+            var color = strength == 0 && opticsOnly
+                ? new OpticalColorEncoding(OpticalControls.Inputs[0], OpticalControls.Outputs[0])
+                : CurrentColor();
+            var input = batch?.Input ?? color.Input;
+            var encoding = batch?.Encoding ?? color.Output.Id;
             var args = batch?.Arguments ?? (strength > 0 ? RendererOptions(look!, input.Id, encoding, export: true) : Array.Empty<string>());
             // Reserve the export before yielding so the Viewer cannot start another
             // development while Capture One settles the source for the Save request.
@@ -2117,9 +2169,10 @@ internal sealed partial class SpatialPreview : IDisposable
 
     private void UpdateInputProfileItems()
     {
+        foreach (var chooser in new[] { inputSpace, opticsInputSpace })
         foreach (var profile in OpticalControls.Inputs)
         {
-            if (inputSpace.ItemContainerGenerator.ContainerFromItem(profile) is not ComboBoxItem item) continue;
+            if (chooser.ItemContainerGenerator.ContainerFromItem(profile) is not ComboBoxItem item) continue;
             var reason = unavailableInputProfiles.GetValueOrDefault(profile.Space);
             if (reason is null)
             {
@@ -2138,8 +2191,8 @@ internal sealed partial class SpatialPreview : IDisposable
 
     private void ChangeInputProfile(object sender, SelectionChangedEventArgs args)
     {
-        if (loading || disposed) return;
-        if (inputSpace.SelectedItem is OpticalInput input && ReadInputProfile(input.Space).Error is null)
+        if (loading || disposed || sender is not ComboBox chooser) return;
+        if (chooser.SelectedItem is OpticalInput input && ReadInputProfile(input.Space).Error is null)
         {
             OnSettingsChanged();
             return;
@@ -2147,7 +2200,7 @@ internal sealed partial class SpatialPreview : IDisposable
         // A saved look can retain its unavailable encoding, while a new
         // choice must pass the same profile check used by native development.
         loading = true;
-        try { inputSpace.SelectedItem = args.RemovedItems.OfType<OpticalInput>().FirstOrDefault() ?? OpticalControls.Inputs[0]; }
+        try { chooser.SelectedItem = args.RemovedItems.OfType<OpticalInput>().FirstOrDefault() ?? OpticalControls.Inputs[0]; }
         finally { loading = false; }
     }
 
@@ -2285,10 +2338,9 @@ internal sealed partial class SpatialPreview : IDisposable
             UpdateViewerStatus();
             return;
         }
-        var selectedSpace = (OpticalInput)inputSpace.SelectedItem;
+        var (selectedSpace, encoding) = CurrentColor();
         var space = selectedSpace.Space;
         if (!CheckSourceProfile(space)) return;
-        var encoding = (OpticalOption)outputSpace.SelectedItem;
         var automatic = ((Choice)previewSize.SelectedItem).Id == "auto";
         if (automatic && renderSession.Pending is null && (viewportSeedPending || renderSession.PendingDraft is null && !dragging))
         {
@@ -2460,7 +2512,7 @@ internal sealed partial class SpatialPreview : IDisposable
                     {
                         var renderWorker = renderSession.GetRenderer();
                         job.Rendering = true;
-                        var packing = PreviewPacking(strength, space, encoding.Id, optics!);
+                        var packing = PreviewPacking(strength, space, encoding.Id, optics!, look.Mode == "optics_only");
                         OpticalViewerFrame reply;
                         var renderStarted = Stopwatch.GetTimestamp();
                         try
@@ -2578,9 +2630,9 @@ internal sealed partial class SpatialPreview : IDisposable
         HostImageSource.Frame frame, OpticalInput input, OpticalOption encoding, DraftRenderSettings draft, string viewerSize, int dragEdge)
     {
         if (renderSession.Renderer is not { SupportsPackedRegion: true } worker || draft.Strength <= 0
-            || SelectedOpticalChoice("grain-model") == "synthesis")
+            || !opticsOnly && SelectedOpticalChoice("grain-model") == "synthesis")
             return false;
-        if (values["enlarger-scale"].Value != 1
+        if ((!opticsOnly && values["enlarger-scale"].Value != 1)
             && (!worker.SupportsPackedEnlargerAlpha || draft.Strength != 1 || encoding.Id != "srgb"))
             return false;
         if (!viewer.TryGetDragRegion(variant, frame.Width, frame.Height, dragEdge, out var region))
@@ -2629,7 +2681,7 @@ internal sealed partial class SpatialPreview : IDisposable
     private bool DraftContextMatches(Guid variant, HostImageSource.Frame frame, OpticalInput input, OpticalOption encoding,
         string viewerSize, int dragEdge) =>
         WantsDragPreview && !OutputRenderActive && activeVariant == variant && ReferenceEquals(renderSession.Source, frame)
-        && ReferenceEquals(inputSpace.SelectedItem, input) && ReferenceEquals(outputSpace.SelectedItem, encoding)
+        && CurrentColor() == new OpticalColorEncoding(input, encoding)
         && ViewerRenderSize == viewerSize && DragLongEdge == dragEdge;
 
     private async Task TryShowInitialPreviewAsync(HostImageSource.Frame frame, long started, double nativeDevelopmentMs,

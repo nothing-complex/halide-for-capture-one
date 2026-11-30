@@ -118,6 +118,7 @@ function New-ReleaseCapabilityMarkdown([string] $Root, [string] $ParameterContra
         $controls = @($parsedInventory)
         if ($controls.Count -lt 1 -or $controls.Count -gt 300) { throw 'Invalid Capture One control inventory size.' }
         $descriptions = @{
+            'capture-one-metadata'='Capture One keywords'
             'color-delivery'='Linear-light look blending'
             'diagnostics'='Copy support information'
             'floating-tool'='Capture One floating tool'
@@ -125,7 +126,7 @@ function New-ReleaseCapabilityMarkdown([string] $Root, [string] $ParameterContra
             'lut-export'='Film colour LUT'
             'native-export'='High-depth image export'
             'native-grain'='Capture One Grain'
-            'optical-controls'='Optical channel override'
+            'optical-controls'='Optical effect or channel switch'
             'presets'='Portable or copied presets'
             'stock-favourites'='Stock favourites'
             'unavailable'='Unavailable in the current renderer'
@@ -154,13 +155,14 @@ function New-ReleaseCapabilityMarkdown([string] $Root, [string] $ParameterContra
                 throw 'Invalid or duplicate Capture One control entry.'
             }
             if ($control.Capability -ceq 'vulkan') {
-                if ($control.Option -isnot [string] -or !$seen.Contains($control.Option)) {
+                $workerOption = $control.Option -creplace '^standalone-diffusion-', 'camera-diffusion-' -creplace '^optics-(input|output)-color$', '$1-color'
+                if ($control.Option -isnot [string] -or !$seen.Contains($workerOption)) {
                     throw "Unknown renderer option for Capture One control $($control.Label)."
                 }
-                $feature = '`--{0}`' -f $control.Option
+                $feature = '`--{0}`' -f $workerOption
             } else {
                 if ($control.Capability -isnot [string] -or !$descriptions.ContainsKey($control.Capability) -or
-                    ($null -ne $control.Option -and ($control.Capability -cne 'optical-controls' -or $control.Option -cnotmatch '^custom-[a-z0-9-]+$'))) {
+                    ($null -ne $control.Option -and ($control.Capability -cne 'optical-controls' -or $control.Option -cnotmatch '^(custom-[a-z0-9-]+|standalone-diffuse|standalone-lens|manual-optics-color)$'))) {
                     throw "Unknown capability for Capture One control $($control.Label)."
                 }
                 $feature = $descriptions[$control.Capability]
@@ -206,17 +208,24 @@ function Get-ReleaseFileRecord([string] $Root, [string] $Relative) {
     return [ordered]@{ path=$Relative.Replace('\','/'); bytes=$file.Length; sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
 }
 
+function Get-ReleaseSourceRecords([string] $Root) {
+    $paths = @(& git -C $Root -c core.quotepath=false ls-files --cached --others --exclude-standard)
+    if ($LASTEXITCODE -ne 0) { throw 'Could not enumerate source files.' }
+    $paths | Sort-Object -Unique | ForEach-Object { Get-ReleaseFileRecord $Root $_ }
+}
+
+function Get-ReleaseSourceTreeDigest($Records) {
+    $identityText = ($Records | ForEach-Object { $_.path + ':' + $_.sha256 }) -join "`n"
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($identityText)))).Replace('-','').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
+
 function Get-ReleaseSourceIdentity([string] $Root) {
     $commit = & git -C $Root rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Build provenance requires a Git checkout.' }
     $dirty = [bool](& git -C $Root status --porcelain=v1)
-    $paths = @(& git -C $Root -c core.quotepath=false ls-files --cached --others --exclude-standard)
-    if ($LASTEXITCODE -ne 0) { throw 'Could not enumerate source files.' }
-    $records = @($paths | Sort-Object -Unique | ForEach-Object { Get-ReleaseFileRecord $Root $_ })
-    $identityText = ($records | ForEach-Object { $_.path + ':' + $_.sha256 }) -join "`n"
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $digest=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($identityText)))).Replace('-','').ToLowerInvariant() }
-    finally { $sha.Dispose() }
+    $digest = Get-ReleaseSourceTreeDigest @(Get-ReleaseSourceRecords $Root)
     return [ordered]@{ commit=$commit.Trim(); dirty=$dirty; treeDigest=$digest }
 }
 

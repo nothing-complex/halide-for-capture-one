@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string] $CatalogPath,
+    [string] $SessionPath,
     [string] $CaptureOnePath,
     [switch] $CheckOnly,
     [switch] $WaitForPanel,
@@ -135,6 +136,21 @@ function Confirm-CatalogIsIdle([string] $path) {
     if (Test-CatalogTransactionFiles $path) {
         throw "Capture One left catalog transaction files. Open the catalog in Capture One normally, close it, then launch $appName again."
     }
+}
+
+function New-CaptureOneStart([string] $Executable, [string] $Document) {
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $Executable
+    # Both Capture One document types are files and cannot contain quotes.
+    $start.Arguments = '"' + $Document + '"'
+    $start.UseShellExecute = $false
+    $start.WorkingDirectory = Split-Path -LiteralPath $Executable
+    foreach ($name in @($start.EnvironmentVariables.Keys)) {
+        if ($name -like 'SPEKTRAFILM_*' -or $name -eq 'DOTNET_STARTUP_HOOKS') {
+            [void]$start.EnvironmentVariables.Remove($name)
+        }
+    }
+    return $start
 }
 
 function Get-CatalogPath {
@@ -699,7 +715,8 @@ if ($NetworkCatalogOperation) {
 $launchLease = $null
 try {
     if (![Environment]::Is64BitOperatingSystem) { throw "$appName requires 64-bit Windows." }
-    if (!$CheckOnly -and $CatalogPath) { Confirm-CaptureOneIsClosed }
+    if ($CatalogPath -and $SessionPath) { throw 'Choose either a catalog or a Session.' }
+    if (!$CheckOnly -and ($CatalogPath -or $SessionPath)) { Confirm-CaptureOneIsClosed }
     . (Join-Path $PSScriptRoot 'ReleaseManifest.ps1')
     $hostProfiles = @(Get-CaptureOneHostProfiles $PSScriptRoot)
     if ((Test-Path -LiteralPath (Join-Path $PSScriptRoot 'runtime-manifest.required')) -and
@@ -753,21 +770,45 @@ try {
     if ($UserDataDirectory) { $userData = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UserDataDirectory) }
     $historyFile = Join-Path $userData 'Launcher catalogs.json'
     . (Join-Path $PSScriptRoot 'LauncherCatalogs.ps1')
-    if (!$CatalogPath) {
+    if (!$CatalogPath -and !$SessionPath) {
         $recents = @(Get-NativeLauncherRecents ([Environment]::GetFolderPath('LocalApplicationData')) $appVersion)
-        $CatalogPath = Show-LauncherCatalogs $PSScriptRoot $historyFile $recents {
+        $selected = Show-LauncherCatalogs $PSScriptRoot $historyFile $recents {
             param($owner)
             $dialog = [Microsoft.Win32.OpenFileDialog]::new()
-            $dialog.Title = 'Choose a Capture One catalog'
-            $dialog.Filter = 'Capture One catalog database|*.cocatalogdb'
+            $dialog.Title = 'Choose a Capture One catalog or Session'
+            $dialog.Filter = 'Capture One projects|*.cocatalogdb;*.cosessiondb|Catalogs|*.cocatalogdb|Sessions|*.cosessiondb'
             if ($dialog.ShowDialog($owner) -eq $true) { $dialog.FileName }
         } {
             param($selectedPath)
             Confirm-CaptureOneIsClosed
             if (!(Test-NetworkCatalogPath $selectedPath) -and ![IO.File]::Exists($selectedPath)) {
-                throw 'This catalog could not be found. Reconnect its drive or browse to its current location.'
+                throw 'This project could not be found. Reconnect its drive or browse to its current location.'
             }
         }
+        if ($selected -and [IO.Path]::GetExtension($selected) -ieq '.cosessiondb') { $SessionPath = $selected }
+        else { $CatalogPath = $selected }
+    }
+    if ($SessionPath) {
+        if ($WaitForPanel -or $AdditionalCatalogPath -or $RecoverUpdatedCatalogLooks) {
+            throw "Sessions open with Capture One's native tools. These Spektrafilm launch options require a catalog."
+        }
+        $session = Get-Item -LiteralPath $SessionPath
+        if ($session.PSIsContainer -or $session.Extension -ine '.cosessiondb') {
+            throw 'Choose an existing Capture One Session database (.cosessiondb).'
+        }
+        $launchLease = Enter-SpektrafilmLaunch
+        try {
+            $process = [Diagnostics.Process]::Start((New-CaptureOneStart $app $session.FullName))
+            try {
+                try { Set-LauncherCatalog $historyFile $session.FullName Opened }
+                catch { Write-Warning 'Capture One opened, but the launcher could not update recent Sessions.' }
+                Write-Output "Started Capture One ($($process.Id)) with the selected Session."
+            } finally { $process.Dispose() }
+        } finally {
+            Exit-SpektrafilmLaunch $launchLease
+            $launchLease = $null
+        }
+        return
     }
     if (!$CatalogPath) { return }
     # Keep catalog recovery, backup and process creation under the same
@@ -777,17 +818,7 @@ try {
     $recoveryOptions = @{SkipRecovery=$SkipCatalogLookRecovery; AcceptUpdated=$RecoverUpdatedCatalogLooks; AskAboutUpdated=$Shortcut}
     $plan = New-CatalogLaunchPlan $CatalogPath $AdditionalCatalogPath $restoreScript @recoveryOptions
     $database = $plan.Primary
-    $start = New-Object System.Diagnostics.ProcessStartInfo
-    $start.FileName = $app
-    # Windows file paths cannot contain double quotes and this is always a file, not a trailing directory path.
-    $start.Arguments = '"' + $database + '"'
-    $start.UseShellExecute = $false
-    $start.WorkingDirectory = $appDirectory
-    foreach ($name in @($start.EnvironmentVariables.Keys)) {
-        if ($name -like 'SPEKTRAFILM_*' -or $name -eq 'DOTNET_STARTUP_HOOKS') {
-            [void] $start.EnvironmentVariables.Remove($name)
-        }
-    }
+    $start = New-CaptureOneStart $app $database
     $start.EnvironmentVariables['DOTNET_STARTUP_HOOKS'] = $hook
     $start.EnvironmentVariables['SPEKTRAFILM_ROOT'] = $PSScriptRoot
     $start.EnvironmentVariables['SPEKTRAFILM_CATALOG'] = $database
@@ -814,7 +845,7 @@ try {
         Exit-SpektrafilmLaunch $launchLease
         $launchLease = $null
         try { Set-LauncherCatalog $historyFile $database Opened }
-        catch { Write-Warning 'Capture One opened, but the launcher could not update its recent catalogs.' }
+        catch { Write-Warning 'Capture One opened, but the launcher could not update its recent projects.' }
         Write-Output "Started Capture One ($($process.Id)). Catalog backup: $($plan.Backups[0])"
         foreach ($extraBackup in @($plan.Backups | Select-Object -Skip 1)) { Write-Output "Additional catalog backup: $extraBackup" }
         Write-Output "Launch status file: $launchStatus"

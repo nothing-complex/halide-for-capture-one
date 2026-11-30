@@ -25,6 +25,8 @@ internal static class NativeLutExporter
         var excluded = new List<string>();
         if (On("auto-exposure")) excluded.Add("automatic exposure");
         if (ChoiceOn("grain-model")) excluded.Add("optical grain");
+        if (Number("lens-distortion") != 0 || Number("lens-vignette") != 0 || Number("lens-fringe") != 0)
+            excluded.Add("lens effects");
         if (Number("halation-amount") > 0 || Number("scatter-amount") > 0) excluded.Add("halation and scattering");
         if (ChoiceOn("camera-diffusion-family") && Number("camera-diffusion-strength", 1) > 0) excluded.Add("camera diffusion");
         if (ChoiceOn("print-diffusion-family") && Number("print-diffusion-strength", 1) > 0) excluded.Add("print diffusion");
@@ -46,6 +48,7 @@ internal static class NativeLutExporter
             ("input-color", "srgb"), ("output-color", "srgb"), ("auto-exposure", "false"), ("grain-model", "off"),
             ("halation-amount", "0"), ("scatter-amount", "0"), ("camera-diffusion-family", "off"), ("print-diffusion-family", "off"),
             ("dir-diffusion", "0"), ("dir-tail-size", "0"), ("dir-tail-weight", "0"),
+            ("lens-distortion", "0"), ("lens-vignette", "0"), ("lens-fringe", "0"),
             ("enlarger-scale", "1"), ("enlarger-x", "0"), ("enlarger-y", "0"),
             ("scanner-mtf", "0"), ("scanner-unsharp-radius", "0"), ("scanner-unsharp-amount", "0"), ("scanner-glare", "0"),
         }) values["--" + key] = value;

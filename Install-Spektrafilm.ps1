@@ -216,17 +216,20 @@ function Get-ShortcutArguments([string] $launcher) {
     return '-NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "' + $launcher + '"'
 }
 
-function Save-DesktopShortcut([string] $path, [string] $target, [string] $launcher, [string] $install, [bool] $upgrade) {
+function Save-DesktopShortcut([string] $path, [string] $legacyTarget, [string] $launcher, [string] $install, [bool] $upgrade) {
+    $target = (Get-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\wscript.exe')).FullName
+    $arguments = '//nologo "' + (Join-Path $install 'LaunchSpektrafilm.vbs') + '"'
     $baseArguments = Get-ShortcutArguments $launcher
-    $arguments = $baseArguments + ' -Shortcut'
+    $oldArguments = $baseArguments + ' -Shortcut'
     $shell = New-Object -ComObject WScript.Shell
     try {
         if (Test-Path -LiteralPath $path) {
             Confirm-PlainItem (Get-Item -LiteralPath $path -Force)
             $existing = $shell.CreateShortcut($path)
             try {
-                if (!(Test-SamePath $existing.TargetPath $target) -or
-                    ($existing.Arguments -cne $arguments -and $existing.Arguments -cne $baseArguments)) {
+                $newOwner = (Test-SamePath $existing.TargetPath $target) -and $existing.Arguments -ceq $arguments
+                $oldOwner = (Test-SamePath $existing.TargetPath $legacyTarget) -and $existing.Arguments -cin @($oldArguments,$baseArguments)
+                if (!$newOwner -and !$oldOwner) {
                     throw "A different Desktop shortcut already uses the name $appName. Rename it before running the installer."
                 }
             } finally {
@@ -243,7 +246,7 @@ function Save-DesktopShortcut([string] $path, [string] $target, [string] $launch
                 $shortcut.Arguments = $arguments
                 $shortcut.WorkingDirectory = $install
                 $shortcut.IconLocation = (Join-Path $install 'assets\Spektrafilm.ico') + ',0'
-                $shortcut.Description = "Open a Capture One catalog with $appName"
+                $shortcut.Description = "Open a Capture One catalog or Session with $appName"
                 $shortcut.Save()
             } finally {
                 [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($shortcut)
@@ -263,7 +266,7 @@ function Save-DesktopShortcut([string] $path, [string] $target, [string] $launch
                     Confirm-PlainItem (Get-Item -LiteralPath $legacyPath -Force)
                     $legacy = $shell.CreateShortcut($legacyPath)
                     try {
-                        $owned = (Test-SamePath $legacy.TargetPath $target) -and
+                        $owned = (Test-SamePath $legacy.TargetPath $legacyTarget) -and
                             ($legacy.Arguments -ceq $legacyArguments -or $legacy.Arguments -ceq ($legacyArguments + ' -Shortcut'))
                     } finally {
                         [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($legacy)
@@ -320,8 +323,8 @@ try {
 
     $required = @(
         'Start Spektrafilm for Capture One.cmd', 'Start-Spektrafilm.ps1', 'CatalogIntegrity.ps1', 'Restore-SpektrafilmCatalog.ps1', 'ReferencePython.ps1', 'InstallUpgradeState.ps1',
-        'LauncherCatalogs.ps1', 'LauncherCatalogs.xaml',
-        'capture-one-hosts.json','stocks.json', 'panel\NativePanel.dll', 'assets\Spektrafilm.ico',
+        'LauncherCatalogs.ps1', 'LauncherCatalogs.xaml', 'LaunchSpektrafilm.vbs',
+        'capture-one-hosts.json','stocks.json', 'panel\NativePanel.dll', 'assets\Spektrafilm.ico', 'assets\Spektrafilm.png',
         'profiles\preview\Linear Rec.2020.icc', 'profiles\preview\ProPhoto RGB.icc',
         'renderer\SpektraStillRenderer.exe', 'renderer\SpektraHanatos2025Spectra.f32', 'renderer\SpektraOutputGamutCompression.f32',
         'renderer\parameter-capabilities.json'
@@ -333,7 +336,7 @@ try {
         'Install Spektrafilm for Capture One.cmd', 'Install-Spektrafilm.ps1', 'Setup LUT Export.cmd',
         'ReleaseManifest.ps1', 'build-manifest.json', 'package-manifest.json', 'runtime-manifest.required',
         'Setup-LutExport.ps1', 'lut_worker.py', 'requirements-lut.txt',
-        'README.md', 'CAPABILITIES.md', 'LICENSE', 'SOURCE.txt', 'THIRD-PARTY.md', 'UPSTREAM-CHANGES.md', 'assets\Spektrafilm.png',
+        'README.md', 'CAPABILITIES.md', 'LICENSE', 'SOURCE.txt', 'THIRD-PARTY.md', 'UPSTREAM-CHANGES.md', 'Source.zip',
         'upstream-ofx\LICENSE.txt', 'upstream-ofx\Legal\THIRD_PARTY_NOTICES.txt',
         'upstream-ofx\Legal\SPEKTRAFILM_OFX_LICENSE.txt', 'upstream-ofx\Legal\SPEKTRAFILM_OFX_LUT_LICENSE.txt'
     )

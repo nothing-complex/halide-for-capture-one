@@ -14,6 +14,7 @@ param(
     [switch] $CatalogIsolation,
     [switch] $NativeLookClipboard,
     [switch] $NativeQuickLook,
+    [switch] $NativeIndependentOptics,
     [switch] $NativeAdjustmentClipboardModel,
     [switch] $ConcurrentCatalogs,
     [switch] $ApprovedConcurrentCatalogs,
@@ -107,8 +108,8 @@ param(
     [string] $ResultsDirectory
 )
 $ErrorActionPreference='Stop'
-if ($NativeQuickLook) {
-    $allowed=@('NativeQuickLook','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','PackagedRuntime')
+if ($NativeQuickLook -or $NativeIndependentOptics) {
+    $allowed=@('NativeQuickLook','NativeIndependentOptics','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','PackagedRuntime')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
         throw 'The quick-look fixture needs its own disposable catalog and a verified preferences backup.'
     }
@@ -820,7 +821,7 @@ function Get-ScopedNativeFolder([string] $name) {
     }
     return $directory
 }
-if ($NativeExportReconnect -or $ApprovedConcurrentCatalogs -or $NativeBatchExport -or $NativeExportInterruption -in @('Published','PublishedNumbered','RecoveredCounter','GpuQueue') -or $NativeExportSelection -or $NativeOriginalReplacement -or $NativeDeliveryProfileApproval -or $NativeRetrySourceApproval -or $NativeEffectCompression -or $NativeEffectOutputProfiles -or $NativeEffectFolders -or $NativeEffectSourceRevision -or $NativeEffectMaskedSource -or $NativeEffectProfileSidecars -or $NativeEffectRecipeRestart -or $NativeEffectRecipeDestination -or $NativeMultiRecipeExport -or $NativeEffectInputSharpening -or $NativeEffectWatermark) {
+if ($NativeIndependentOptics -or $NativeExportReconnect -or $ApprovedConcurrentCatalogs -or $NativeBatchExport -or $NativeExportInterruption -in @('Published','PublishedNumbered','RecoveredCounter','GpuQueue') -or $NativeExportSelection -or $NativeOriginalReplacement -or $NativeDeliveryProfileApproval -or $NativeRetrySourceApproval -or $NativeEffectCompression -or $NativeEffectOutputProfiles -or $NativeEffectFolders -or $NativeEffectSourceRevision -or $NativeEffectMaskedSource -or $NativeEffectProfileSidecars -or $NativeEffectRecipeRestart -or $NativeEffectRecipeDestination -or $NativeMultiRecipeExport -or $NativeEffectInputSharpening -or $NativeEffectWatermark) {
     $recipeRoot=Get-ScopedNativeFolder $recipeFolderName
     $nativeRecipes=$recipeRoot.FullName
     $recipeBackup=Join-Path $folder 'native-recipes-before-test'
@@ -1093,7 +1094,7 @@ $names=@(
     'SPEKTRAFILM_PANEL_LOG','SPEKTRAFILM_HOST_SMOKE','SPEKTRAFILM_LAUNCH_ID','SPEKTRAFILM_HOST_SMOKE_COLOR_MATRIX',
     'SPEKTRAFILM_HOST_VIEWER_STRESS','SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS','SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE','SPEKTRAFILM_HOST_PANEL_INVENTORY','SPEKTRAFILM_EXPECTED_CONTROL_INVENTORY',
     'SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT','SPEKTRAFILM_HOST_MOVED_LOOK_BACKUP',
-    'SPEKTRAFILM_SHOW_TOOL','SPEKTRAFILM_HOST_PROOF_TEST','SPEKTRAFILM_HOST_CATALOG_ISOLATION','SPEKTRAFILM_HOST_QUICK_LOOK',
+    'SPEKTRAFILM_SHOW_TOOL','SPEKTRAFILM_HOST_PROOF_TEST','SPEKTRAFILM_HOST_CATALOG_ISOLATION','SPEKTRAFILM_HOST_QUICK_LOOK','SPEKTRAFILM_HOST_INDEPENDENT_OPTICS',
     'SPEKTRAFILM_HOST_VIEWER_LAYOUTS','SPEKTRAFILM_HOST_FLOATING_WORKSPACE','SPEKTRAFILM_HOST_NATIVE_TOOL_HEADER','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_ORDER','SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL',
     'SPEKTRAFILM_HOST_NATIVE_TAB_REVEAL_ONLY',
     'SPEKTRAFILM_HOST_DURABLE_EDITS','SPEKTRAFILM_HOST_JOURNAL_SAVES','SPEKTRAFILM_HOST_LOOSE_LOOK_SAVES','SPEKTRAFILM_HOST_DURABLE_VIEWER',
@@ -1141,6 +1142,7 @@ try {
     $env:SPEKTRAFILM_HOST_PROOF_TEST=if($NativeSettingsConfig -and !$CatalogIsolation -and !$ViewerLayouts -and !$DurableSliderEdits -and !$MetadataFixtureRoot -and !$ViewerChurn -and !$ConcurrentCatalogs){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_CATALOG_ISOLATION=if($NativeLookClipboard){'look-clipboard'}elseif($NativeAdjustmentClipboardModel){'native-clipboard-model'}elseif($CatalogIsolation){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_QUICK_LOOK=if($NativeQuickLook){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_INDEPENDENT_OPTICS=if($NativeIndependentOptics){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_LAYOUTS=if($ViewerLayouts){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_FLOATING_WORKSPACE=if($FloatingWorkspaceLayout){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_TOOL_HEADER=if($NativeToolHeader){'1'}else{$null}

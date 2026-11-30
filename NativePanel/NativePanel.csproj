@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../capture-one-hosts.json" LogicalName="Spektrafilm.CaptureOneHosts.json" />
+    <EmbeddedResource Include="../assets/Spektrafilm.ico" LogicalName="Spektrafilm.Brand.ico" />
     <Reference Include="CaptureOne" HintPath="$(CaptureOneDirectory)\CaptureOne.dll" Private="false" />
     <Reference Include="P1.AppCore" HintPath="$(CaptureOneDirectory)\P1.AppCore.dll" Private="false" />
     <Reference Include="P1.C1.Core" HintPath="$(CaptureOneDirectory)\P1.C1.Core.dll" Private="false" />

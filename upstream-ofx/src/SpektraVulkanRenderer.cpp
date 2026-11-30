@@ -1453,9 +1453,12 @@ struct VulkanCorePushConstants {
   uint32_t activeOriginY = 0;
   uint32_t activeWidth = 0;
   uint32_t activeHeight = 0;
+  float lensDistortion = 0.0f;
+  float lensVignette = 0.0f;
+  float lensFringe = 0.0f;
 };
 
-static_assert(sizeof(VulkanCorePushConstants) == 104u);
+static_assert(sizeof(VulkanCorePushConstants) == 116u);
 
 struct VulkanDiffusionInfo {
   uint32_t componentCount = 0;
@@ -1581,6 +1584,7 @@ struct TiledHalationPeak {
   float uvCut = 0.0f;
   bool irEnabled = false;
   float irCut = 0.0f;
+  std::array<float, 3> lens{};
   float value = 0.0f;
 
   bool matches(const TiledHalationPeak &other) const {
@@ -1588,7 +1592,8 @@ struct TiledHalationPeak {
       width == other.width && height == other.height && tileWidth == other.tileWidth && tileHeight == other.tileHeight &&
       film == other.film && inputSpace == other.inputSpace && spectralMethod == other.spectralMethod &&
       adaptationFlags == other.adaptationFlags && exposure == other.exposure &&
-      uvEnabled == other.uvEnabled && uvCut == other.uvCut && irEnabled == other.irEnabled && irCut == other.irCut;
+      uvEnabled == other.uvEnabled && uvCut == other.uvCut && irEnabled == other.irEnabled && irCut == other.irCut &&
+      lens == other.lens;
   }
 };
 
@@ -5260,6 +5265,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     std::max<uint64_t>(halationBoostMaxChunkCount, 1u) * 4u * sizeof(float)
   );
   const float filmPixelSizeUm = filmPixelSizeForLongEdge(params, std::max(coordinateWidth, coordinateHeight));
+  const bool opticsOnly = params.process == ProcessMode::OpticsOnly;
   const bool finalOutput = params.renderOutput == RenderOutputMode::FinalPreview;
   const bool rcmOutput = finalOutput && params.outputRole == OutputRole::Rcm;
   const bool finalPrintSimulation =
@@ -5270,7 +5276,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     finalOutput && params.process == ProcessMode::ProcessNegative;
   const bool printLikeFinalPath = finalPrintSimulation || finalProcessNegative;
   const bool finalPostProcessPath = finalPrintSimulation || finalScanNegative || finalProcessNegative;
-  const bool printScanPassEnabled = envFlagEnabledOrDefault(
+  const bool printScanPassEnabled = !opticsOnly && envFlagEnabledOrDefault(
     "SPEKTRAFILM_VULKAN_PRINT_SCAN_PASS",
     finalPostProcessPath
   );
@@ -5433,7 +5439,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     return passCount;
   };
   const uint32_t cameraDiffusionExtraPassCount = cameraDiffusionPath
-    ? diffusionBlurPassCount(cameraDiffusionComponents) + 2u + (halationPassEnabled ? 0u : 1u)
+    ? diffusionBlurPassCount(cameraDiffusionComponents) + 2u + (halationPassEnabled || opticsOnly ? 0u : 1u)
     : 0u;
   const uint32_t printDiffusionExtraPassCount = printDiffusionPath
     ? diffusionBlurPassCount(printDiffusionComponents) + 4u
@@ -5597,7 +5603,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       !ensurePrivateScratchBuffer(coreFrame.diffusedRaw, pixelStorageByteCount, "core diffused raw")) {
     return false;
   }
-  if (cameraDiffusionPath && opticsScratchCount < 5u &&
+  if (cameraDiffusionPath && !opticsOnly && opticsScratchCount < 5u &&
       !ensurePrivateScratchBuffer(coreFrame.opticalScratch[4], pixelStorageByteCount, "core diffusion log raw")) {
     return false;
   }
@@ -5693,6 +5699,9 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   pushConstants.hanatosHeight = staticFilm.hanatosHeight;
   pushConstants.filmPushPullMode = static_cast<int32_t>(params.filmPushPullMode);
   pushConstants.filmPushPullStops = params.filmPushPullStops;
+  pushConstants.lensDistortion = params.lensDistortion;
+  pushConstants.lensVignette = params.lensVignette;
+  pushConstants.lensFringe = params.lensFringe;
   pushConstants.fullWidth = coordinateWidth;
   pushConstants.fullHeight = coordinateHeight;
   pushConstants.tileOriginX = activeTileContext.enabled ? activeTileContext.tileOriginX : 0u;
@@ -6345,20 +6354,27 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     write.pBufferInfo = &bufferInfo;
   };
-  writeStorageBuffer(coreFrame.exposureDescriptorSet, 0, sourceBufferInfo);
-  writeStorageBuffer(coreFrame.exposureDescriptorSet, 1, filmRawBufferInfo);
-  writeStorageBuffer(coreFrame.exposureDescriptorSet, 2, logExposureBufferInfo);
-  writeStorageBuffer(coreFrame.exposureDescriptorSet, 3, densityCurvesBufferInfo);
-  writeStorageBuffer(coreFrame.exposureDescriptorSet, 4, inputToSrgbBufferInfo);
-  writeStorageBuffer(coreFrame.exposureDescriptorSet, 5, colorDecodeLutsBufferInfo);
-  writeStorageBuffer(coreFrame.exposureDescriptorSet, 6, colorTransferKindsBufferInfo);
-  writeStorageBuffer(coreFrame.exposureDescriptorSet, 7, mallettRawMatrixBufferInfo);
-  writeStorageBuffer(coreFrame.exposureDescriptorSet, 8, inputToReferenceXyzBufferInfo);
-  writeStorageBuffer(coreFrame.exposureDescriptorSet, 9, hanatosRawResponseBufferInfo);
-  writeStorageBuffer(coreFrame.developDescriptorSet, 0, developInputBufferInfo);
-  writeStorageBuffer(coreFrame.developDescriptorSet, 1, developOutputBufferInfo);
-  writeStorageBuffer(coreFrame.developDescriptorSet, 2, logExposureBufferInfo);
-  writeStorageBuffer(coreFrame.developDescriptorSet, 3, densityCurvesBufferInfo);
+  const auto writeExposureSet = [&](VkDescriptorSet set, const VkDescriptorBufferInfo &input,
+                                    const VkDescriptorBufferInfo &output) {
+    writeStorageBuffer(set, 0, input);
+    writeStorageBuffer(set, 1, output);
+    writeStorageBuffer(set, 4, inputToSrgbBufferInfo);
+    writeStorageBuffer(set, 5, colorDecodeLutsBufferInfo);
+    writeStorageBuffer(set, 6, colorTransferKindsBufferInfo);
+    writeStorageBuffer(set, 7, mallettRawMatrixBufferInfo);
+    writeStorageBuffer(set, 8, inputToReferenceXyzBufferInfo);
+    writeStorageBuffer(set, 9, hanatosRawResponseBufferInfo);
+  };
+  writeExposureSet(coreFrame.exposureDescriptorSet, sourceBufferInfo, filmRawBufferInfo);
+  if (opticsOnly) {
+    writeExposureSet(coreFrame.finalDescriptorSet,
+      cameraDiffusionPath ? diffusedRawBufferInfo : filmRawBufferInfo, destinationBufferInfo);
+  } else {
+    writeStorageBuffer(coreFrame.developDescriptorSet, 0, developInputBufferInfo);
+    writeStorageBuffer(coreFrame.developDescriptorSet, 1, developOutputBufferInfo);
+    writeStorageBuffer(coreFrame.developDescriptorSet, 2, logExposureBufferInfo);
+    writeStorageBuffer(coreFrame.developDescriptorSet, 3, densityCurvesBufferInfo);
+  }
   auto writePrintScanSet = [&](
     VkDescriptorSet set,
     const VkDescriptorBufferInfo &inputBufferInfo,
@@ -6458,7 +6474,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       cameraDiffusionInfoBufferInfo,
       cameraDiffusionComponentsBufferInfo
     );
-    if (!halationPassEnabled) {
+    if (!halationPassEnabled && !opticsOnly) {
       writeDiffusionSet(
         coreFrame.diffusionDescriptorSets[1],
         diffusedRawBufferInfo,
@@ -7010,7 +7026,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   };
 
   if (!finalProcessNegative && !reuseNegativeDensity) {
-    pushConstants._pad0 = preExposureRawPath ? 1u : 0u;
+    pushConstants._pad0 = opticsOnly ? 2u : preExposureRawPath ? 1u : 0u;
     pushConstants._pad1 = colorAdaptationFlags(params);
     pushConstants._pad2 = fullFrameSourcePath ? 1u : 0u;
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, filmExposurePipeline);
@@ -7040,7 +7056,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     if (cameraDiffusionPath) {
       dispatchDiffusionSequence(coreFrame.diffusionDescriptorSets[0], cameraDiffusionComponents);
       consumeSpatialRadius(cameraDiffusionRadius);
-      if (!halationPassEnabled) {
+      if (!halationPassEnabled && !opticsOnly) {
         dispatchDiffusion(coreFrame.diffusionDescriptorSets[1], kDiffusionOpRawToLog, 0u);
       }
     }
@@ -7070,11 +7086,14 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       }
     }
 
-    pushConstants._pad0 = 0u;
-    pushConstants._pad1 = colorAdaptationFlags(params);
+    pushConstants._pad0 = opticsOnly ? 3u : 0u;
+    pushConstants._pad1 = opticsOnly
+      ? (params.outputColorSpace == ColorSpace::LinearRec709 ? 1u : params.outputColorSpace == ColorSpace::Rec709Gamma24 ? 2u : 0u)
+      : colorAdaptationFlags(params);
     pushConstants._pad2 = 0u;
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, curveDevelopPipeline);
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, corePipelineLayout, 0, 1, &coreFrame.developDescriptorSet, 0, nullptr);
+    const VkDescriptorSet outputSet = opticsOnly ? coreFrame.finalDescriptorSet : coreFrame.developDescriptorSet;
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, opticsOnly ? filmExposurePipeline : curveDevelopPipeline);
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, corePipelineLayout, 0, 1, &outputSet, 0, nullptr);
     vkCmdPushConstants(commandBuffer, corePipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pushConstants), &pushConstants);
     vkCmdDispatch(commandBuffer, activeGroupsX(), activeGroupsY(), 1);
   }
@@ -7462,7 +7481,8 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   }
 
   RendererPassDiagnostics exposurePass{};
-  exposurePass.name = preExposureRawPath ? "spektrafilm_raw_exposure" : "spektrafilm_film_exposure";
+  exposurePass.name = opticsOnly ? "spektrafilm_optics_decode"
+    : preExposureRawPath ? "spektrafilm_raw_exposure" : "spektrafilm_film_exposure";
   exposurePass.width = static_cast<uint32_t>(width);
   exposurePass.height = static_cast<uint32_t>(height);
   exposurePass.threadgroupWidth = 32;
@@ -7562,7 +7582,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   };
   if (cameraDiffusionPath && !reuseNegativeDensity) {
     addDiffusionPasses("spektrafilm_camera", cameraDiffusionComponents);
-    if (!halationPassEnabled) {
+    if (!halationPassEnabled && !opticsOnly) {
       addComputePass("spektrafilm_raw_to_log_raw");
     }
   }
@@ -7597,7 +7617,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   }
 
   RendererPassDiagnostics developPass{};
-  developPass.name = "spektrafilm_curve_develop";
+  developPass.name = opticsOnly ? "spektrafilm_optics_encode" : "spektrafilm_curve_develop";
   developPass.width = static_cast<uint32_t>(width);
   developPass.height = static_cast<uint32_t>(height);
   developPass.threadgroupWidth = 32;
@@ -7933,6 +7953,9 @@ bool VulkanRenderer::Impl::computeTiledHalationPeak(
       pushConstants.hanatosHeight = staticFilm.hanatosHeight;
       pushConstants.filmPushPullMode = static_cast<int32_t>(params.filmPushPullMode);
       pushConstants.filmPushPullStops = params.filmPushPullStops;
+      pushConstants.lensDistortion = params.lensDistortion;
+      pushConstants.lensVignette = params.lensVignette;
+      pushConstants.lensFringe = params.lensFringe;
       pushConstants.fullWidth = static_cast<uint32_t>(fullWidth);
       pushConstants.fullHeight = static_cast<uint32_t>(fullHeight);
       pushConstants.tileOriginX = static_cast<uint32_t>(tileX0 - window.x1);
@@ -8095,7 +8118,8 @@ bool VulkanRenderer::Impl::prepareTiledHalationBoost(
     cacheable ? sourceRevision : 0u, window.x2 - window.x1, window.y2 - window.y1,
     centerTileWidth, centerTileHeight, params.film, params.inputColorSpace, params.rgbToRawMethod,
     colorAdaptationFlags(params), params.filmExposureEv, params.cameraUvFilterEnabled, params.cameraUvCutNm,
-    params.cameraIrFilterEnabled, params.cameraIrCutNm
+    params.cameraIrFilterEnabled, params.cameraIrCutNm,
+    {params.lensDistortion, params.lensVignette, params.lensFringe}
   };
   cacheHit = peak.matches(coreFrame.halationPeak);
   if (cacheHit) {

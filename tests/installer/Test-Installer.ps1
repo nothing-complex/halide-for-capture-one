@@ -41,7 +41,7 @@ function Invoke-Installer([bool] $expectSuccess = $true, [bool] $confirm = $true
 }
 Copy-Item -LiteralPath (Join-Path $repo 'Install-Spektrafilm.ps1') -Destination $payload
 Copy-Item -LiteralPath (Join-Path $repo 'InstallUpgradeState.ps1') -Destination $payload
-$files = @('Start Spektrafilm for Capture One.cmd','Start-Spektrafilm.ps1','LauncherCatalogs.ps1','LauncherCatalogs.xaml','CatalogIntegrity.ps1','Restore-SpektrafilmCatalog.ps1','ReferencePython.ps1','capture-one-hosts.json','stocks.json','panel\NativePanel.dll','assets\Spektrafilm.ico',
+$files = @('Start Spektrafilm for Capture One.cmd','Start-Spektrafilm.ps1','LauncherCatalogs.ps1','LauncherCatalogs.xaml','LaunchSpektrafilm.vbs','CatalogIntegrity.ps1','Restore-SpektrafilmCatalog.ps1','ReferencePython.ps1','capture-one-hosts.json','stocks.json','panel\NativePanel.dll','assets\Spektrafilm.ico','assets\Spektrafilm.png',
     'profiles\preview\Linear Rec.2020.icc','profiles\preview\ProPhoto RGB.icc',
     'renderer\SpektraStillRenderer.exe','renderer\SpektraHanatos2025Spectra.f32','renderer\SpektraOutputGamutCompression.f32',
     'renderer\parameter-capabilities.json')
@@ -51,12 +51,19 @@ foreach ($shader in @('Copy','CurveDevelop','Diffusion','Dir','FilmExposure','Fo
 foreach ($file in $files) { Write-Fixture (Join-Path $payload $file) "inert version one: $file" }
 Invoke-Installer
 Assert (Test-Path -LiteralPath (Join-Path $desktop 'Spektrafilm for Capture One.lnk')) 'Shortcut is created only on fixture Desktop'
+$checkLink = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'Spektrafilm for Capture One.lnk'))
+Assert ($checkLink.TargetPath -ieq (Join-Path $env:SystemRoot 'System32\wscript.exe') -and
+    $checkLink.Arguments -ceq ('//nologo "' + (Join-Path $install 'LaunchSpektrafilm.vbs') + '"')) 'Shortcut starts the windowless script host'
+Assert ($checkLink.IconLocation -ieq ((Join-Path $install 'assets\Spektrafilm.ico') + ',0')) 'Shortcut points to the shared Spektrafilm mark'
+$checkLink.TargetPath = $shellExe
+$checkLink.Arguments = '-NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "' + (Join-Path $install 'Start-Spektrafilm.ps1') + '" -Shortcut'
+$checkLink.Save()
 Assert (Test-Path -LiteralPath (Join-Path $install '.film-tools-owned.json')) 'Owned-file receipt is generated'
 $custom = @('profiles\nested\my look.spektra.json','my-top-level-look.spektra.json','.venv\retained.txt',
     '.reference-python\active.json','assets\custom icon.txt', ('profiles\espace ' + [char]0x00E9 + '\look final.spektra.json'))
 foreach ($file in $custom) { Write-Fixture (Join-Path $install $file) "user sentinel: $file" }
-Write-Fixture (Join-Path $install 'assets\Spektrafilm.png\notes.txt') 'directory collision sentinel'
-Write-Fixture (Join-Path $payload 'assets\Spektrafilm.png') 'new bundled file'
+Write-Fixture (Join-Path $install 'UPSTREAM-CHANGES.md\notes.txt') 'directory collision sentinel'
+Write-Fixture (Join-Path $payload 'UPSTREAM-CHANGES.md') 'new bundled file'
 Write-Fixture (Join-Path $install 'capabilities.md') 'user compatibility notes'
 Write-Fixture (Join-Path $payload 'CAPABILITIES.md') 'generated capability documentation'
 [void][IO.Directory]::CreateDirectory((Join-Path $install 'profiles\empty user folder'))

@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using P1.C1.Controls.Inspector.WPF;
 using P1.C1.Core.Messaging;
@@ -417,31 +418,45 @@ internal static class StartupHook
     private sealed class FilmToolsTab(string id, IMessageBus bus, ICaptureOneDocument document)
         : InspectorPaletteTabViewModel(id, bus, ProductName, document)
     {
-        private static readonly FilmstripTabInfoFactory FilmstripFactory = new();
+        private static readonly BrandTabInfoFactory BrandFactory = new();
 
-        protected override IInspectorPaletteTabInfoFactory TabInfoFactory => FilmstripFactory;
+        protected override IInspectorPaletteTabInfoFactory TabInfoFactory => BrandFactory;
     }
 
-    private sealed class FilmstripTabInfoFactory : IInspectorPaletteTabInfoFactory
+    private sealed class BrandTabInfoFactory : IInspectorPaletteTabInfoFactory
     {
+        private static readonly Rect IconBounds = new(0, 0, 32, 32);
+        private static readonly BitmapFrame Mark = LoadMark();
+        private static readonly ImageSource TabIcon = MakeTabIcon(new ImageDrawing(Mark, IconBounds));
+        private static readonly ImageSource SelectedIcon = MakeSelectedIcon();
         private readonly InspectorPaletteTabInfoFactory nativeFactory = new();
 
         public InspectorPaletteTabInfo Create(string name) => nativeFactory.Create(name) with
         {
-            Image = DrawFilmstrip(Color.FromRgb(196, 196, 196)),
-            CheckedImage = DrawFilmstrip(Color.FromRgb(253, 137, 20)),
+            Image = TabIcon,
+            CheckedImage = SelectedIcon,
         };
 
-        private static ImageSource DrawFilmstrip(Color color)
+        private static BitmapFrame LoadMark()
         {
-            // The same transparent bounds in both states keep the tab centered when selected.
-            var geometry = Geometry.Parse("F0 M 6,8 H 26 V 24 H 6 Z "
-                + "M 8,10 H 11 V 12 H 8 Z M 14,10 H 18 V 12 H 14 Z M 21,10 H 24 V 12 H 21 Z "
-                + "M 8,14 H 24 V 18 H 8 Z "
-                + "M 8,20 H 11 V 22 H 8 Z M 14,20 H 18 V 22 H 14 Z M 21,20 H 24 V 22 H 21 Z");
-            var drawing = new DrawingGroup();
-            drawing.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, 32, 32))));
-            drawing.Children.Add(new GeometryDrawing(new SolidColorBrush(color), null, geometry));
+            using var stream = typeof(BrandTabInfoFactory).Assembly.GetManifestResourceStream("Spektrafilm.Brand.ico")
+                ?? throw new InvalidOperationException("The Spektrafilm icon resource is missing.");
+            var decoder = new IconBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            var frame = decoder.Frames.OrderBy(frame => Math.Abs(frame.PixelWidth - 64)).First();
+            frame.Freeze();
+            return frame;
+        }
+
+        private static ImageSource MakeSelectedIcon()
+        {
+            var drawing = new DrawingGroup { OpacityMask = new ImageBrush(Mark) };
+            drawing.Children.Add(new GeometryDrawing(new SolidColorBrush(Color.FromRgb(253, 137, 20)),
+                null, new RectangleGeometry(IconBounds)));
+            return MakeTabIcon(drawing);
+        }
+
+        private static DrawingImage MakeTabIcon(Drawing drawing)
+        {
             var icon = new DrawingImage(drawing);
             icon.Freeze();
             return icon;

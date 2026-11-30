@@ -36,6 +36,7 @@ internal sealed record OpticalRequirement(string Hint, OpticalCondition Conditio
 internal sealed record OpticalSection(string? Key, string Label, IReadOnlyList<OpticalItem> Items,
     bool PrintOnly = false, OpticalRequirement? Requires = null) : OpticalItem;
 internal sealed record OpticalInput(PreviewInputSpace Space, string Id, string Label);
+internal readonly record struct OpticalColorEncoding(OpticalInput Input, OpticalOption Output);
 
 internal static class OpticalControls
 {
@@ -48,6 +49,37 @@ internal static class OpticalControls
     internal static IReadOnlyList<OpticalOption> Outputs { get; } = Array.AsReadOnly<OpticalOption>([
         new("srgb", "sRGB"), new("rec709_gamma24", "Rec.709 gamma 2.4"), new("linear_rec709", "Linear Rec.709"),
     ]);
+    internal const string OpticsInput = "optics-input-color";
+    internal const string OpticsOutput = "optics-output-color";
+    internal const string OpticsOverride = "manual-optics-color";
+    internal static readonly OpticalToggle OpticsColorOverride =
+        new(OpticsOverride, "Override optics color management", SendsToWorker: false);
+
+    internal static OpticalInput InputFor(string? id) => Inputs.FirstOrDefault(input => input.Id == id) ?? Inputs[0];
+    internal static OpticalOption OutputFor(string? id) => Outputs.FirstOrDefault(output => output.Id == id) ?? Outputs[0];
+
+    // Capture One develops to this verified ICC before rendering. Keep the
+    // processed frame linear until the Viewer or export recipe converts it.
+    internal static readonly OpticalColorEncoding AutomaticOpticsColor =
+        new(Inputs.Single(input => input.Space == PreviewInputSpace.LinearRec2020),
+            Outputs.Single(output => output.Id == "linear_rec709"));
+
+    internal static OpticalColorEncoding ResolveColor(bool opticsOnly, bool manual, OpticalInput input, OpticalOption output) =>
+        opticsOnly && !manual ? AutomaticOpticsColor : new(input, output);
+
+    internal static OpticalColorEncoding ResolveColor(bool opticsOnly, IReadOnlyDictionary<string, string> selections,
+        IReadOnlyDictionary<string, bool> switches)
+    {
+        var input = selections.GetValueOrDefault("input-color");
+        var output = selections.GetValueOrDefault("output-color");
+        if (opticsOnly)
+        {
+            input = selections.GetValueOrDefault(OpticsInput) ?? input;
+            output = selections.GetValueOrDefault(OpticsOutput) ?? output;
+        }
+        return ResolveColor(opticsOnly, switches.GetValueOrDefault(OpticsOverride), InputFor(input), OutputFor(output));
+    }
+
     private static readonly IReadOnlyList<OpticalOption> Diffusion = Array.AsReadOnly<OpticalOption>([
         new("off", "Off"), new("black_pro_mist", "Black Pro-Mist"), new("glimmerglass", "Glimmerglass"),
         new("pro_mist", "Pro-Mist"), new("cinebloom", "CineBloom"),
@@ -64,6 +96,24 @@ internal static class OpticalControls
     private const string SynthesisAmountHint = "Increase the Grain synthesis Amount to adjust the synthesized grain.";
     private static readonly OpticalCondition SynthesisAmount = new("grain-synthesis-amount", Above: 0);
     private static readonly OpticalRequirement Synthesizing = new(SynthesisAmountHint, SynthesisAmount);
+
+    internal const string DiffuseEnabled = "standalone-diffuse";
+    internal const string LensEnabled = "standalone-lens";
+    private const string StandaloneDiffusionPrefix = "standalone-diffusion-";
+    internal static readonly IReadOnlyList<OpticalToggle> EffectSwitches =
+        Array.AsReadOnly<OpticalToggle>([
+            new(DiffuseEnabled, "Enable Spektrafilm Diffuse", SendsToWorker: false),
+            new(LensEnabled, "Enable Spektrafilm Lens", SendsToWorker: false),
+        ]);
+
+    internal static bool IsStandaloneDiffusion(string key) =>
+        key.StartsWith(StandaloneDiffusionPrefix, StringComparison.Ordinal);
+    internal static string WorkerKey(string key) => key switch
+    {
+        OpticsInput => "input-color",
+        OpticsOutput => "output-color",
+        _ => IsStandaloneDiffusion(key) ? "camera-diffusion-" + key[StandaloneDiffusionPrefix.Length..] : key,
+    };
 
     internal static IReadOnlyList<OpticalSection> Sections { get; } = Array.AsReadOnly<OpticalSection>([
         new("optics-metering", "Exposure metering", [
@@ -100,6 +150,13 @@ internal static class OpticalControls
                 ], Requires: new("Increase Halation spread to adjust the stock channels.", new("halation-scale", Above: 0))),
             ], Requires: new("Increase Halation amount to adjust the stock channels.", new("halation-amount", Above: 0))),
         ]),
+        DiffusionSection("standalone", "Spektrafilm Diffuse", defaultFilter: "black_pro_mist",
+            requires: new("Enable Spektrafilm Diffuse to adjust the filter.", new(DiffuseEnabled))),
+        new("optics-lens", "Spektrafilm Lens", [
+            new OpticalSlider("lens-distortion", "Radial distortion", -.25, .25, 0, .005),
+            new OpticalSlider("lens-vignette", "Corner darkening (EV)", 0, 4, 0, .05),
+            new OpticalSlider("lens-fringe", "Lateral chromatic aberration", -.03, .03, 0, .0005),
+        ], Requires: new("Enable Spektrafilm Lens to adjust these settings.", new(LensEnabled))),
         DiffusionSection("camera", "Camera diffusion"),
         DiffusionSection("print", "Print diffusion", printOnly: true),
         new("optics-grain", "Spektrafilm grain", [
@@ -268,7 +325,9 @@ internal static class OpticalControls
     }
 
     internal static IReadOnlyDictionary<string, Binding> Parameters { get; } =
-        Sections.SelectMany(section => Bindings(section, false, [])).ToDictionary(x => x.Parameter.Key, StringComparer.Ordinal);
+        EffectSwitches.Append(OpticsColorOverride).Select(toggle => new Binding(toggle, false, []))
+            .Concat(Sections.SelectMany(section => Bindings(section, false, [])))
+            .ToDictionary(x => x.Parameter.Key, StringComparer.Ordinal);
 
     internal static IReadOnlyList<Binding> ConditionalParameters { get; } =
         Parameters.Values.Where(binding => binding.PrintOnly || binding.Requirements.Length > 0).ToArray();
@@ -289,8 +348,8 @@ internal static class OpticalControls
 
     internal static bool HasChoice(string key, string id) => key switch
     {
-        "input-color" => Inputs.Any(x => x.Id == id),
-        "output-color" => Outputs.Any(x => x.Id == id),
+        "input-color" or OpticsInput => Inputs.Any(x => x.Id == id),
+        "output-color" or OpticsOutput => Outputs.Any(x => x.Id == id),
         _ => Parameters.TryGetValue(key, out var binding) && binding.Parameter is OpticalChoice choice
             && choice.Options.Any(option => option.Id == id),
     };
@@ -300,7 +359,7 @@ internal static class OpticalControls
         renderer.VerifyOptions("input-color", Inputs.Select(option => option.Id));
         renderer.VerifyOptions("output-color", Outputs.Select(option => option.Id));
         foreach (var choice in Parameters.Values.Select(binding => binding.Parameter).OfType<OpticalChoice>())
-            renderer.VerifyOptions(choice.Key, choice.Options.Select(option => option.Id));
+            renderer.VerifyOptions(WorkerKey(choice.Key), choice.Options.Select(option => option.Id));
     }
 
     internal static void VerifyRendererToggles(RendererParameters renderer)
@@ -327,11 +386,12 @@ internal static class OpticalControls
         }
     }
 
-    private static OpticalSection DiffusionSection(string stage, string label, bool printOnly = false)
+    private static OpticalSection DiffusionSection(string stage, string label, bool printOnly = false,
+        string defaultFilter = "off", OpticalRequirement? requires = null)
     {
         var prefix = stage + "-diffusion-";
         return new OpticalSection("optics-" + stage + "-diffusion", label, [
-            new OpticalChoice(prefix + "family", "Filter", Diffusion, "off"),
+            new OpticalChoice(prefix + "family", "Filter", Diffusion, defaultFilter),
             new OpticalSection(null, "", [
                 new OpticalSlider(prefix + "strength", "Filter strength", 0, 2, .5, .125),
                 new OpticalSlider(prefix + "scale", "Spatial scale", 0, 4, 1, .05),
@@ -347,7 +407,7 @@ internal static class OpticalControls
                     ], Requires: new("Increase Spatial scale to tune the filter.", new(prefix + "scale", Above: 0))),
                 ], Requires: new("Increase Filter strength to tune the filter.", new(prefix + "strength", Above: 0))),
             ], Requires: new("Choose a diffusion filter to adjust this setting.", new(prefix + "family", "off", false))),
-        ], PrintOnly: printOnly);
+        ], PrintOnly: printOnly, Requires: requires);
     }
 
     private static OpticalSlider[] Channels(string key, string label, double min, double max,

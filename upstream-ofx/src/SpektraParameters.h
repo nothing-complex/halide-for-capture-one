@@ -8,6 +8,7 @@ enum class ProcessMode : int32_t {
   PrintSimulation = 0,
   ScanNegative = 1,
   ProcessNegative = 2,
+  OpticsOnly = 3,
 };
 
 //Outdated
@@ -257,6 +258,10 @@ struct RenderParams {
   float halationBoostEv = 0.0f;
   float halationBoostRange = 0.3f;
   float halationProtectEv = 4.0f;
+
+  float lensDistortion = 0.0f;
+  float lensVignette = 0.0f;
+  float lensFringe = 0.0f;
 
   bool cameraDiffusionEnabled = false;
   DiffusionFilterFamily cameraDiffusionFamily = DiffusionFilterFamily::BlackProMist;

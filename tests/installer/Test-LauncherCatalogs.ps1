@@ -12,13 +12,14 @@ $history = Join-Path $root 'catalogs.json'
 $first = Join-Path $root 'Pictures/Weekend/Weekend.cocatalogdb'
 $second = Join-Path $root 'Archive/Portraits & travel.cocatalogdb'
 $third = Join-Path $root 'Client work/Work.cocatalogdb'
+$session = Join-Path $root 'Studio.cosessiondb'
 $native = Join-Path $profile 'user.config'
 $xml = @"
 <configuration><setting name="DocumentManagerSettings"><value><DocumentManagerSettings>
 <LastOpenDocumentList><string>$first</string></LastOpenDocumentList>
 <RecentlyUsedDocuments><internalList>
 <string>$first</string><string>$([Security.SecurityElement]::Escape($second))</string>
-<string>$root\Studio.cosessiondb</string><string>relative.cocatalogdb</string>
+<string>$session</string><string>relative.cocatalogdb</string>
 </internalList></RecentlyUsedDocuments>
 </DocumentManagerSettings></value></setting></configuration>
 "@
@@ -31,18 +32,25 @@ function Assert([bool] $Condition, [string] $Message) {
 }
 
 $recent = @(Get-NativeLauncherRecents $root '16.4.6.2414')
-Assert ($recent.Count -eq 3 -and $recent[2] -eq $second) 'Native profile supplies compatible catalogs, including escaped names'
+Assert ($recent.Count -eq 4 -and $recent[2] -eq $second -and $recent[3] -eq $session) 'Native profile supplies both document formats and escaped names'
 Assert (@(Get-NativeLauncherRecents $root '16.9.1.1').Count -eq 0) 'Profile matches the selected host version'
-Assert (@(Get-LauncherCatalogs $history $recent).Count -eq 2) 'Native recents deduplicate without creating a file'
+Assert (@(Get-LauncherCatalogs $history $recent).Count -eq 3) 'Native recents deduplicate without creating a file'
+Assert (@(Get-LauncherCatalogs $history $recent RecentCatalogs).Count -eq 2) 'Recent catalogs excludes the Session'
+Assert ((Get-LauncherCatalogs $history $recent RecentSessions).Path -eq $session) 'Recent Sessions excludes catalogs'
+Assert ((Get-LauncherCatalogs $history $recent RecentSessions).Kind -eq 'Session') 'Session cards identify their document type'
 Assert (!(Test-Path -LiteralPath $history)) 'Reading history has no write side effect'
-Assert ((ConvertTo-LauncherCatalogPath '\\host\share\Archive.cocatalogdb') -eq '\\host\share\Archive.cocatalogdb') 'Network catalogs are listed without accessing storage'
-Assert (!(ConvertTo-LauncherCatalogPath 'C:relative.cocatalogdb')) 'Drive-relative inputs are ignored'
+$temporarySession = Join-Path $root 'Studio rehearsal.cosessiondb'
+Set-LauncherCatalog $history $temporarySession Opened
+Assert ((Get-LauncherCatalogs $history $recent RecentSessions)[0].Path -eq $temporarySession) 'Opening a Session updates its recents'
+[IO.File]::Delete($history)
+Assert ((ConvertTo-LauncherDocumentPath '\\host\share\Archive.cocatalogdb') -eq '\\host\share\Archive.cocatalogdb') 'Network catalogs are listed without accessing storage'
+Assert (!(ConvertTo-LauncherDocumentPath 'C:relative.cocatalogdb')) 'Drive-relative inputs are ignored'
 Set-LauncherCatalog $history $third Add
-Assert (@(Get-LauncherCatalogs $history $recent Recent).Count -eq 2) 'Adding a catalog leaves recents intact until launch'
+Assert (@(Get-LauncherCatalogs $history $recent RecentCatalogs).Count -eq 2) 'Adding a catalog leaves recents intact until launch'
 Set-LauncherCatalog $history $third Pin
 Assert ((Get-LauncherCatalogs $history $recent Pinned).Path -eq $third) 'A catalog can be pinned before opening'
 Set-LauncherCatalog $history $third.ToUpperInvariant() Opened
-Assert (@(Get-LauncherCatalogs $history $recent Recent)[0].Path -ieq $third) 'Successful launch updates recents and keeps the pin regardless of path casing'
+Assert (@(Get-LauncherCatalogs $history $recent RecentCatalogs)[0].Path -ieq $third) 'Successful launch updates recents and keeps the pin regardless of path casing'
 Set-LauncherCatalog $history $first Remove
 Assert (@(Get-LauncherCatalogs $history $recent All | Where-Object Path -eq $first).Count -eq 0) 'Removing a native recent hides it on reload'
 Set-LauncherCatalog $history $first Add
@@ -81,7 +89,11 @@ if ($Ui) {
             function Click([string] $Control) {
                 $window.FindName($Control).RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
             }
-            Assert ($list.Items.Count -eq 3) 'Launcher renders the three tracked and native catalog cards'
+            Assert ($list.Items.Count -eq 4) 'Launcher renders both document types and the tracked catalog'
+            Assert ($window.WindowStyle -eq 'None' -and $window.FindName('CloseLauncher').IsVisible) 'Custom chrome includes an in-body close button'
+            $window.FindName('RecentSessions').IsChecked = $true
+            Assert ($list.Items.Count -eq 1 -and $list.SelectedItem.Row['Path'] -eq $session -and $open.Content -eq 'Open Session') 'Session tab and native Open action agree'
+            $window.FindName('AllCatalogs').IsChecked = $true
             $window.UpdateLayout()
             $firstCard = $list.ItemContainerGenerator.ContainerFromIndex(0)
             function Has-Text([Windows.DependencyObject] $Parent, [string] $Text) {

@@ -2,24 +2,28 @@
 
 <p align="center"><a href="https://ko-fi.com/lukakauzlaric">Support this project on Ko-fi</a></p>
 
-<img src="assets/Spektrafilm.png" width="96" alt="Film strip icon with an orange viewfinder" />
+<img src="assets/Spektrafilm.png" width="96" alt="Two sweeping blue and violet leaves with three film perforations" />
 
 An independent Windows tool that brings the spektrafilm film and print simulation into Capture One. Develop your RAW in Capture One, adjust the film look in a docked or floating panel, and export the result as a 16-bit image.
+
+This page describes the v0.2.2 preview. You can also use the [stable v0.2.1 build and its instructions](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v0.2.1).
 
 **Supported host: Capture One 16.4.6.2414 on Windows x64.** You'll also need a GPU and driver that support Vulkan. The launcher and panel share the exact host compatibility manifest. A different Capture One build needs its own verified capabilities before the film tool can attach. This build works with catalogs (`.cocatalogdb`). Start with a test catalog when trying the integration.
 
 Capture One provides older installers in your account when your license supports them. [Capture One download guide](https://support.captureone.com/hc/en-us/articles/14996282988957-Download-an-Older-Version-of-Capture-One)
 
+Capture One 16.9.1 is the next Windows compatibility test, using Capture One's trial and a disposable catalog. [Capture One 16.9.1 release notes](https://support.captureone.com/hc/en-us/articles/40617282859677-Capture-One-16-9-1-release-notes)
+
 ## Install and open
 
-1. Download the **Windows x64 ZIP** from [GitHub Releases](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/latest) and extract it.
+1. Download the **Windows x64 ZIP** and extract it. [v0.2.2 preview download](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v0.2.2-preview.1)
 2. Run **Install Spektrafilm for Capture One.cmd**. It installs under your Windows account and creates the **Spektrafilm for Capture One** desktop shortcut. A fresh install uses `%LOCALAPPDATA%\Programs\Spektrafilm for Capture One`.
-3. Close Capture One. Use the new shortcut and select a catalog, or choose **Browse catalogs** to add an existing `.cocatalogdb` file. Select **Open in Capture One**. The launcher backs up the closed database before opening it.
-4. Select a photo and open the **Spektrafilm for Capture One** tab with the film-strip icon. Allow the Viewer to develop the first frame.
+3. Close Capture One. Use the new shortcut and select a catalog, or choose **Browse** to add an existing `.cocatalogdb` file. Select **Open with Spektrafilm**. The launcher backs up the closed database before opening it.
+4. Select a photo and open the **Spektrafilm for Capture One** tab with the Spektrafilm icon. Allow the Viewer to develop the first frame.
 
-For portable use, run **Start Spektrafilm for Capture One.cmd** from the extracted folder and choose a catalog. Use that launcher or the desktop shortcut when you want to open Capture One with Spektrafilm.
+For portable use, open **LaunchSpektrafilm.vbs** from the extracted folder. The launcher and desktop shortcut open without a console. The command file is also available for terminal arguments and diagnostics.
 
-**Recent** includes Capture One’s recent catalogs and catalogs opened through Spektrafilm. **Pin** makes a catalog easy to find in **Pinned**. Search matches names and paths. **Remove from list** hides a catalog from the launcher and keeps its files and saved film look intact. Use **Browse catalogs** to add it again.
+**Recent catalogs** and **Recent Sessions** come from Capture One's recent documents and the launcher's own history. Use **Pin** to keep a project in **Pinned**, or search by name or path. **Remove from list** hides a project and preserves its files and saved look. Use **Browse** to add it again. Catalogs open with Spektrafilm and its pre-launch backup. Sessions open with Capture One's native tools.
 
 ### Try the multi-catalog preview
 
@@ -44,6 +48,9 @@ The preset dialogs open in `%LOCALAPPDATA%\FilmToolsForCaptureOne\Presets` by de
 ## Use the panel
 
 - Turn **Enable Spektrafilm** on or off. The live look follows the selected photo and stays visible when you switch tool tabs. **Show source** temporarily displays the developed source for comparison.
+- **Enable Spektrafilm Diffuse** and **Enable Spektrafilm Lens** work independently of film and of each other. They start off on new photos. Expand their sections under **Spektrafilm optics** to adjust the diffusion filter, distortion, corner darkening, or lateral chromatic aberration. With Film and Diffuse both on, the standalone filter takes the place of Film’s Camera diffusion settings. All three switches and their values are saved per variant and follow **Copy Look** and **Apply Look**.
+- With Diffuse or Lens on its own, **Color management** is automatic. Capture One uses the source’s camera or embedded profile to develop into a verified Linear Rec.2020 working space. The Viewer handles display colour and native Export uses the recipe’s ICC profile. Turn on **Override optics color management** to save a working space and render output encoding for that variant. When Film is on, the effects share Film’s input and output settings.
+- **Save effect keywords** adds Capture One keywords for the selected photo’s active effects. The tags are for search and organization. Changing a switch changes the saved look, and existing keywords stay on the photo.
 - Choose **Window → Viewer** to see the live preview in Capture One’s separate Viewer. When both windows show the same selected photo and there is room for a second display surface, they share one film frame. The separate window controls Auto quality and shows zoomed drag previews. [Capture One Viewer window](https://support.captureone.com/hc/en-us/articles/360002474418-Full-Screen-mode)
 - In Capture One’s **Before/After → Split View Slider**, the left side shows Capture One’s Before image with composition changes applied. The right side shows the current edits and live Spektrafilm look. **Full View** shows Capture One’s Before image across the Viewer. [Capture One Before/After guide](https://support.captureone.com/hc/en-us/articles/360008828758-Comparing-images-with-the-Before-After-feature)
 - Select **Print Simulation** to pair a negative and print stock, or **Scan Film** to work from film alone. Use film exposure, print exposure and look strength to set the overall result. Double-click a slider to restore its default. The number fields accept direct entry.
@@ -244,4 +251,4 @@ Capture One integration by [Luka Kauzlaric](https://www.lukakauzlaric.com). I'm 
 
 ThomCoffee (tkawecki on GitHub) brought the integration to Windows Capture One 16.9.0.3894. Their Darkroom fork informed the visible-region Viewer, native recipe counters, render reuse across compatible recipes and the 16.9 Export dialog binding. Both projects use `%LOCALAPPDATA%\FilmToolsForCaptureOne` by default. Use separate test catalogs and look data when comparing them, and back up your saved looks first. [Spektrafilm Darkroom for Capture One](https://github.com/tkawecki/spektrafilm-darkroom-capture-one/releases/tag/v1.4.0)
 
-Spektrafilm for Capture One is an unofficial integration developed independently of Capture One and the upstream authors. The integration is distributed under the GNU GPL v3. Film profiles and direct derivatives have separate CC BY-SA 4.0 terms. [GPL v3](LICENSE) · [Profile and LUT license](upstream-spektrafilm/SPEKTRAFILM_LICENSE.txt)
+Spektrafilm for Capture One is an unofficial integration developed independently of Capture One and the upstream authors. The integration is distributed under the GNU GPL v3. The independent Diffuse option reuses Aedan Diez’s GPL Vulkan filter model. The Lens controls use an independently implemented radial RGB sampler. [Radial camera model](https://docs.opencv.org/3.4.1/d4/d94/tutorial_camera_calibration.html) Film profiles and direct derivatives have separate CC BY-SA 4.0 terms. [GPL v3](LICENSE) · [Profile and LUT license](upstream-spektrafilm/SPEKTRAFILM_LICENSE.txt)
