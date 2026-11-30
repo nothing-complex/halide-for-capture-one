@@ -55,9 +55,12 @@ internal static class PanelLogContracts
     {
         var file = Path.Combine(root, "bounded-diagnostic.log");
         var content = new string('x', PanelLog.MessageLimit + 128);
+        var sessions = new HashSet<string>(StringComparer.Ordinal);
         for (var pass = 0; pass < 3; pass++)
         {
-            var log = new PanelLog(file);
+            var session = Guid.NewGuid();
+            sessions.Add(session.ToString("N"));
+            var log = new PanelLog(file, session);
             for (var index = 0; index < 200; index++)
                 log.Write(content);
             log.Write("ending value\nwithout a second record");
@@ -68,12 +71,16 @@ internal static class PanelLogContracts
         check("diagnostic rotation retains two bounded generations",
             retained.All(path => File.Exists(path) && new FileInfo(path).Length <= PanelLog.FileLimit));
         var lines = retained.SelectMany(File.ReadLines).ToArray();
+        var observedSessions = new HashSet<string>(StringComparer.Ordinal);
         check("diagnostic lines are structured and message length is capped", lines.All(text =>
         {
             using var value = JsonDocument.Parse(text);
+            observedSessions.Add(value.RootElement.GetProperty("SessionId").GetString()!);
             return value.RootElement.GetProperty("Utc").GetDateTime().Kind == DateTimeKind.Utc
                 && value.RootElement.GetProperty("Message").GetString()!.Length <= PanelLog.MessageLimit + 1;
         }));
+        check("rotated records retain their original launch session IDs",
+            observedSessions.Count >= 2 && observedSessions.IsSubsetOf(sessions));
         using (var latest = JsonDocument.Parse(File.ReadLines(file).Last()))
             check("diagnostics escape embedded newlines and retain the latest complete entry",
                 latest.RootElement.GetProperty("Message").GetString() == "ending value\nwithout a second record");

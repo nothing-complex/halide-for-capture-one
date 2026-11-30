@@ -4,6 +4,8 @@ The source fixture targets Windows x64 Capture One **16.7.8.3529** and **16.9.1.
 
 ## Inspect a new reference build
 
+For candidate builds offering **Include Masks as Alpha Channels**, compare a 16-bit PSD or PSB recipe with that setting enabled and disabled. The current Spektrafilm path requires approval for a single-recipe omission and names the affected recipe in a multi-recipe batch. Check that a TIFF recipe works when the Photoshop option was previously enabled. Capture One adds these channels to Photoshop formats. [Capture One mask channel export](https://support.captureone.com/hc/en-us/articles/32398712990237-Export-masks-from-Capture-One-to-Photoshop)
+
 Use the application directory from an official installer or installation. The metadata check reads the DLL without launching Capture One. It reports the assembly fingerprint, the referenced .NET runtime and the document, Viewer and Export modal signatures. Compare the result with the current release reference before choosing a panel target framework or changing the adapter. A resolved signature still needs the licensed checks below. [Capture One downloads](https://support.captureone.com/hc/en-us/articles/360002470258-Download-install-and-update-Capture-One)
 
 ```powershell

@@ -64,6 +64,13 @@ internal static class NativeHostShapeContracts
             legacyFileType(new LegacyDestination()) == FileFormat.Tiff && currentFileType(new CurrentDestination()) == FileFormat.Png);
 
         NativeRecipeContentCredentials<ILegacyDestination>.RequireUnsigned(new LegacyDestination(), "Legacy TIFF");
+        var masks = new CurrentDestination { Include = true };
+        check("mask channels follow the enabled Photoshop recipe on hosts with the mask option",
+            !NativeRecipeMaskChannels<ILegacyDestination>.Requested(new LegacyDestination(), "Psd")
+            && NativeRecipeMaskChannels<ICurrentDestination>.Requested(masks, "Psd")
+            && NativeRecipeMaskChannels<ICurrentDestination>.Requested(masks, "Psb")
+            && !NativeRecipeMaskChannels<ICurrentDestination>.Requested(masks, "Tiff")
+            && !NativeRecipeMaskChannels<ICurrentDestination>.Requested(new CurrentDestination(), "Psd"));
         var credentialRecipe = new CurrentDestination();
         var effectsStarts = 0;
         reported.Clear();
@@ -153,7 +160,8 @@ internal static class NativeHostShapeContracts
     private enum ScaleByArea { ActiveCrop = 21, FullCrop = -2 }
     private enum FileFormat { Tiff, Png }
     private interface ILegacyDestination : IBasicProcessingSettings;
-    private interface ICurrentDestination : IFileTypeProcessSettings, IContentCredentialsProcessSettings;
+    private interface ICurrentDestination : IFileTypeProcessSettings, IContentCredentialsProcessSettings, IMetadataProcessingSettings;
+    private interface IMetadataProcessingSettings { bool IncludeMasksAsAlphaChannels { get; } }
     private interface IBasicProcessingSettings { FileFormat FileType { get; } }
     private interface IFileTypeProcessSettings { FileFormat FileType { get; } }
     private interface IContentCredentialsProcessSettings { bool IncludeContentCredentials { get; } }
@@ -164,6 +172,7 @@ internal static class NativeHostShapeContracts
     private sealed class CurrentDestination : ICurrentDestination
     {
         public bool Include { get; set; }
+        bool IMetadataProcessingSettings.IncludeMasksAsAlphaChannels => Include;
         bool IContentCredentialsProcessSettings.IncludeContentCredentials => Include;
         FileFormat IFileTypeProcessSettings.FileType => FileFormat.Png;
     }

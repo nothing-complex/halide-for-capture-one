@@ -21,7 +21,8 @@ public static partial class StartupHook
     private sealed record PublishedExport(Guid Job, Guid Variant, long Length, string Sha256, string Icc,
         int Width, int Height, double FilmDelta, int ProcessId);
 
-    private static async Task TestPublishedNativeExport(object bridge, object panel, object spatial, object window, bool numbered)
+    private static async Task TestPublishedNativeExport(object bridge, object panel, object spatial, object window, bool numbered,
+        bool stopAfterCounter = false, bool queued = false)
     {
         var phase = File.ReadAllText(Path.Combine(folder, "phase.txt"));
         var receiptPath = Path.Combine(folder, "published-native-export.json");
@@ -90,6 +91,12 @@ public static partial class StartupHook
                 Set("IncludeOverlay", false);
                 Set("IncludeGuides", false);
                 toggle.IsChecked = true;
+                if (queued)
+                {
+                    strengthValue.SetValue(strength, 100d);
+                    await TestNativeGpuQueue(bridge, panel, spatial, control);
+                    return;
+                }
                 strengthValue.SetValue(strength, 0d);
                 var normal = Field(Field(bridge, "normal")!, "command")!;
                 ShowNativeExportDialog(bridge, window, normal, () =>
@@ -201,6 +208,30 @@ public static partial class StartupHook
             && Prop(pending, "Publication") is not null && Prop(pending, "Finished") is false
             && new FileInfo(path).Length == expected.Length && Digest(path) == expected.Sha256,
             "restart finds the original unfinished receipt and the byte-exact published file");
+        if (phase == "counter")
+        {
+            // Call the real journal and native counter reconciler. Terminate in
+            // their callback, after the host accepts the number and before the
+            // journal regains control to record completion.
+            var recipe = ReadSelectedRecipeForTest(bridge, out var suppress);
+            suppress.SetValue(recipe, true);
+            recipe.GetType().GetProperty("DestinationFilename", Flags)!.SetValue(recipe, nameTemplate);
+            nativeCounter.SetValue(document, 7);
+            nativeIncrement.SetValue(document, 2);
+            Func<object, bool> advanceThenStop = intent =>
+            {
+                var accepted = Call(spatial, "ReconcileSingleCounter", intent,
+                    (Func<string, bool>)(message => message.Contains("from 7 to 44", StringComparison.Ordinal)), CancellationToken.None);
+                Check(accepted is true && Counter() == (nextNumber, 2) && Equals(Latest(), pending),
+                    "Capture One has accepted 44 and the original receipt is still unfinished");
+                File.WriteAllText(Path.Combine(folder, "counter.passed"), $"PASS {checks} checks at the native counter boundary");
+                using var process = Process.GetCurrentProcess();
+                process.Kill();
+                throw new InvalidOperationException("The fixture did not terminate at the counter boundary.");
+            };
+            Call(journal, "CompletePublished", pending, CancellationToken.None, advanceThenStop);
+            throw new InvalidOperationException("The verified output did not reach its native counter.");
+        }
         var selection = new FixtureSelection(panel);
         var other = selection.Variants.First(id => id != expected.Variant);
         selection.Select(other, other);
@@ -280,6 +311,18 @@ public static partial class StartupHook
             notifications.SetValue(recipe, true);
             try
             {
+                if (stopAfterCounter)
+                {
+                    Check(File.Exists(Path.Combine(folder, "counter.passed")) && expected.ProcessId != Environment.ProcessId
+                        && File.ReadAllText(Path.Combine(folder, "counter.pid")) != Environment.ProcessId.ToString(),
+                        "the recovery control is running in a third Capture One process");
+                    filename.SetValue(recipe, nameTemplate);
+                    Check(await Recover(message => message.Contains($"from {onReopen.Value} to {nextNumber}", StringComparison.Ordinal))
+                        && Counter() == (Math.Max(nextNumber, onReopen.Value), onReopen.Step)
+                        && prompts == (onReopen.Value < nextNumber ? 1 : 0) && !saveCalled,
+                        "recovery keeps an advanced counter or confirms the exact lost range without rendering again");
+                    return new { onReopen.Value, onReopen.Step, Final = Counter().Value, Prompts = prompts };
+                }
                 filename.SetValue(recipe, "Changed recipe");
                 nativeCounter.SetValue(document, 7);
                 nativeIncrement.SetValue(document, 2);

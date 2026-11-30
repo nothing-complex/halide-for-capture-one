@@ -126,6 +126,11 @@ public static partial class StartupHook
             var selected = DisplayedVariant(panel);
             Check(selected is Guid, "selected image bound to panel");
             var variant = (Guid)selected!;
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_QUICK_LOOK") == "1")
+            {
+                await TestNativeQuickLook(hosted, panel, spatial, store);
+                return;
+            }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_LOOK_PARITY") is { Length: > 0 } parityDirectory)
             {
                 await TestNativeLookParity(panel, spatial, store, parityDirectory);
@@ -139,6 +144,12 @@ public static partial class StartupHook
                 Call(spatial, "SetEnabled", true);
                 await TestProofing(panel, spatial, editWhileProofing: true, namedProfiles: true);
                 File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native proof profile assertions");
+                return;
+            }
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE") == "print-sources")
+            {
+                await MeasureNativePrintCache(panel, spatial);
+                File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native print-cache assertions");
                 return;
             }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE") == "1")
@@ -177,6 +188,12 @@ public static partial class StartupHook
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_FLOATING_WORKSPACE") == "1")
             {
                 await TestFloatingWorkspaceLayout(hosted, panel);
+                return;
+            }
+            if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_NATIVE_TOOL_HEADER") == "1")
+            {
+                await TestNativeToolHeader(hosted, (FrameworkElement)panel, spatial, store, variant);
+                File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native inspector header assertions");
                 return;
             }
             if (Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH") == "1")
@@ -302,7 +319,7 @@ public static partial class StartupHook
                 var assembly = panelAssembly!;
                 var inputHost = assembly.GetType("HostImageSource", true)!;
                 var inputTarget = assembly.GetType("HostProfile", true)!.GetMethod("CaptureTarget", Flags)!.Invoke(null, new[] { window })!;
-                await TestInputProfileReplacement(inputHost, window, inputTarget, spatial, verifyPicker: true);
+                await TestInputProfileReplacement(inputHost, window, inputTarget, spatial, verifyPicker: true, supportPanel: panel);
                 File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native input profile availability assertions");
                 return;
             }
@@ -365,9 +382,10 @@ public static partial class StartupHook
                 return;
             }
             var interruption = Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_EXPORT_INTERRUPTION");
-            if (interruption is "Published" or "PublishedNumbered")
+            if (interruption is "Published" or "PublishedNumbered" or "RecoveredCounter" or "GpuQueue")
             {
-                await TestPublishedNativeExport(exportHook!, panel, spatial, window, numbered: interruption == "PublishedNumbered");
+                await TestPublishedNativeExport(exportHook!, panel, spatial, window, numbered: interruption != "Published",
+                    stopAfterCounter: interruption == "RecoveredCounter", queued: interruption == "GpuQueue");
                 return;
             }
             if (interruption is "DevelopingSource" or "RenderingFilm" or "Encoding")
@@ -2212,9 +2230,10 @@ public static partial class StartupHook
                 "Controls", "Viewer", "ViewerPresentation", "NativeExportBridge", "NativeExportRoute", "LookStorage", "DroppedLogEntries" })
                 && report.RootElement.GetProperty("NativeExportRoute").GetString() == "Spektrafilm",
                 "support details contain only allow-listed versions and states after native Export reconnects");
-            Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 6
+            Check(report.RootElement.GetProperty("SchemaVersion").GetInt32() == 7
                 && presentation.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.Ordinal)
-                    .SetEquals(new[] { "Encoding", "RecipeProofing", "WindowsDisplaySource", "WindowsDisplayColorMode", "WindowsAssociatedIccSha256",
+                    .SetEquals(new[] { "Encoding", "SourceBitDepth", "LastFailure", "RecipeProofing",
+                        "WindowsDisplaySource", "WindowsDisplayColorMode", "WindowsAssociatedIccSha256",
                         "CaptureOneViewerIccSha256", "SpektrafilmAnalysisInput", "CaptureOneAnalysisInput" })
                 && presentation.GetProperty("WindowsDisplaySource").GetString() is "Unknown" or "Viewer" or "MainWindow"
                 && presentation.GetProperty("Encoding").GetString() == "sRGB"

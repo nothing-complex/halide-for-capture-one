@@ -4,6 +4,7 @@ import argparse
 from hashlib import sha256
 import json
 import math
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -68,13 +69,13 @@ def render_scanner(exe, frame, film, unsharp, physical=False):
                   f"{'--scanner-unsharp-physical true' if physical else ''}")
 
 
-def render(exe, frame, film, options):
+def render(exe, frame, film, options, env=None):
     height, width = frame.shape[:2]
     header = (f"FRAME {width} {height} --stock kodak_portra_400 --film-format {film}"
               " --grain-model off --output-color linear_rec709 "
               f"{options}\n").encode("ascii")
     result = subprocess.run([str(exe), "--native-preview-stream"], input=header + frame.tobytes(),
-                            capture_output=True, timeout=90)
+                            capture_output=True, timeout=90, env=env)
     if result.returncode or len(result.stdout) < 8:
         raise RuntimeError(result.stderr.decode("utf-8", errors="replace"))
     status, length = struct.unpack_from("<II", result.stdout)
@@ -259,20 +260,27 @@ def dir_profile(offset, base_sigma, tail_sigma, tail_weight, cap):
     )
 
 
-def measure_grain(exe, long_edges):
-    """Convolve seeded production grain independently and compare the observed scan."""
+def measure_grain(exe, long_edges, density=False):
+    """Convolve seeded production grain independently in scan or film-density space."""
     cases = []
     options = f"{ISOLATED_SCAN} --dir-amount 0"
     grain = ("--grain-model production --grain-seed 455 --grain-amount .08 "
              "--grain-sublayers false --grain-dye-cloud-blur 0 --grain-microstructure 0")
+    env = None
+    if density:
+        env = {key: value for key, value in os.environ.items() if not key.upper().startswith("SPEKTRAFILM_")}
+        # The Vulkan grain pass writes its final CMY densities directly to the
+        # destination when the downstream print/scan pass is disabled.
+        env["SPEKTRAFILM_VULKAN_PRINT_SCAN_PASS"] = "0"
+        grain += " --grain-amount 1 --grain-saturation 1"
     for film, width_mm in FILM_EDGE_MM.items():
         for width in long_edges:
             colors = np.full((40, width, 4), .18, dtype="<f4")
             rows, columns = np.ogrid[:40, :width]
             colors[:, :, 3] = np.where((columns // 11 + rows // 7) % 2, .125, .875)
-            flat = render(exe, colors, film, options)
-            immediate = render(exe, colors, film, f"{options} {grain} --grain-final-blur 0")
-            blurred = render(exe, colors, film, f"{options} {grain} --grain-final-blur 25")
+            flat = render(exe, colors, film, options, env)
+            immediate = render(exe, colors, film, f"{options} {grain} --grain-final-blur 0", env)
+            blurred = render(exe, colors, film, f"{options} {grain} --grain-final-blur 25", env)
             if not all(np.isfinite(frame).all() and np.array_equal(frame[..., 3], colors[..., 3])
                        for frame in (flat, immediate, blurred)):
                 raise ValueError(f"Invalid production grain scan for {film} mm at {width}.")
@@ -299,6 +307,9 @@ def measure_grain(exe, long_edges):
             if min(expected_rms.min(), observed_rms.min()) < 1e-6:
                 raise ValueError(f"Production grain has too little measurable signal: {film=}, {width=}.")
             gain = observed_rms / expected_rms
+            peak_error = float(np.max(np.abs(observed - expected)))
+            if density and peak_error > 1e-5:
+                raise ValueError(f"Production grain density differs from the CPU convolution: {film=}, {width=}, {peak_error=}")
             correlation = (expected_pattern * observed_pattern).mean(axis=(0, 1)) / (expected_rms * observed_rms)
             if not np.isfinite(correlation).all() or correlation.min() < .985 or np.max(np.abs(gain - 1)) > .15:
                 raise ValueError(f"Production grain differs from the finite CPU reference: "
@@ -310,6 +321,7 @@ def measure_grain(exe, long_edges):
                 "desiredSigmaUm": desired_sigma * pitch, "finiteReferenceSigmaUm": cap_sigma,
                 "minimumChannelCorrelation": float(correlation.min()), "channelRmsGain": gain.tolist(),
                 "meanRgbResidual": (observed - expected).mean(axis=(0, 1)).tolist(),
+                "maxAbsoluteResidual": peak_error,
             })
     return cases
 
@@ -369,6 +381,7 @@ def main():
     parser.add_argument("--measure-dir", action="store_true", help="Compare real Vulkan DIR with the finite CPU reference.")
     parser.add_argument("--wide-dir", action="store_true", help="Compare opt-in wide DIR with the uncapped CPU reference.")
     parser.add_argument("--measure-production-grain", action="store_true", help="Compare the seeded grain pattern with a CPU convolution.")
+    parser.add_argument("--measure-grain-density", action="store_true", help="Compare pre-scan CMY density samples to a CPU convolution.")
     parser.add_argument("--prototype-tent", action="store_true", help="Check an isolated CPU multiscale reference.")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
@@ -386,7 +399,7 @@ def main():
     if args.measure_optical_scales:
         result["rendererSha256"] = sha256(exe.read_bytes()).hexdigest()
         result["opticalScales"] = measure_optical_scales(exe, edges)
-    if args.measure_dir or args.wide_dir or args.measure_production_grain:
+    if args.measure_dir or args.wide_dir or args.measure_production_grain or args.measure_grain_density:
         result["rendererSha256"] = sha256(exe.read_bytes()).hexdigest()
         result["shaderSha256"] = {shader.name: sha256(shader.read_bytes()).hexdigest()
                                   for shader in sorted((exe.parent / "shaders").glob("*.spv"))}
@@ -396,6 +409,8 @@ def main():
         result["wideDirImpulse"] = measure_dir(exe, edges, physical=True)
     if args.measure_production_grain:
         result["productionGrain"] = measure_grain(exe, edges)
+    if args.measure_grain_density:
+        result["productionGrainDensity"] = measure_grain(exe, edges, density=True)
     if args.prototype_tent:
         result["prototypeTent"] = prototype_tent_kernels(result["kernels"])
     with args.output.open("x", encoding="utf-8") as output:

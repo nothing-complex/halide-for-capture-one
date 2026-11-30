@@ -17,7 +17,7 @@ internal sealed class VariantLookBatchJournal(string directory, Func<Guid, strin
 
     internal Writer Start(int selected)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(selected, 2);
+        ArgumentOutOfRangeException.ThrowIfLessThan(selected, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(selected, VariantLookBatch.MaxVariants);
         Directory.CreateDirectory(directory);
         var lease = AcquireLease();
@@ -54,7 +54,7 @@ internal sealed class VariantLookBatchJournal(string directory, Func<Guid, strin
         if (lines.Length == 0)
             throw InvalidJournal();
         var header = Parse(lines[0]);
-        if (header.Type != Kind.Header || header.Version != 1 || header.Selected is < 2 or > VariantLookBatch.MaxVariants)
+        if (header.Type != Kind.Header || header.Version != 1 || header.Selected is < 1 or > VariantLookBatch.MaxVariants)
             throw InvalidJournal();
 
         var applied = new List<Guid>();

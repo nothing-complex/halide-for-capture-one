@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -12,7 +13,8 @@ using System.Windows.Controls;
 
 public static partial class StartupHook
 {
-    private static async Task TestInputProfileReplacement(Type host, object window, object target, object spatial, bool verifyPicker = false)
+    private static async Task TestInputProfileReplacement(Type host, object window, object target, object spatial,
+        bool verifyPicker = false, object? supportPanel = null)
     {
         var input = (ComboBox)Field(spatial, "inputSpace")!;
         var priorInput = input.SelectedItem;
@@ -64,6 +66,22 @@ public static partial class StartupHook
             }
             finally { input.IsDropDownOpen = false; }
         }
+        void VerifySupport(int? bitDepth, string? failure)
+        {
+            if (supportPanel is null) return;
+            var text = (string)Call(supportPanel, "BuildSupportDetails")!;
+            using var json = JsonDocument.Parse(text);
+            var presentation = json.RootElement.GetProperty("ViewerPresentation");
+            var bits = presentation.GetProperty("SourceBitDepth");
+            int? actualBitDepth = bits.ValueKind == JsonValueKind.Null ? null : bits.GetInt32();
+            Check(json.RootElement.GetProperty("SchemaVersion").GetInt32() == 7 && actualBitDepth == bitDepth
+                && presentation.GetProperty("LastFailure").GetString() == failure
+                && !text.Contains(Path.GetFileName(folder), StringComparison.Ordinal)
+                && !text.Contains("ProPhoto RGB.icc", StringComparison.Ordinal),
+                failure is null ? "support reports the native RGB16 source and no active failure"
+                    : "support reports the profile failure category without the local profile path or a stale bit depth");
+            File.AppendAllText(Path.Combine(folder, "viewer-support-health.jsonl"), JsonSerializer.Serialize(presentation) + Environment.NewLine);
+        }
         var expanders = new System.Collections.Generic.List<(Expander Section, bool Expanded)>();
         try
         {
@@ -78,6 +96,7 @@ public static partial class StartupHook
             input.SelectedItem = selected;
             Call(spatial, "SetEnabled", true);
             await WaitFor(() => HasVerifiedImage(), "A verified ProPhoto native Viewer frame did not paint before replacement.");
+            VerifySupport(16, null);
             await WaitFor(() => Field(spatial, "pending") is null && Field(spatial, "pendingDraft") is null,
                 "The native source did not finish its outstanding work before replacement.");
             var first = Source()!;
@@ -93,6 +112,7 @@ public static partial class StartupHook
             var detection = Stopwatch.GetElapsedTime(replaced).TotalMilliseconds;
             Check(ReferenceEquals(input.SelectedItem, selected) && !ReferenceEquals(bitmap, Field(spatial, "viewerFrame")),
                 "an externally changed input ICC suspends pixels while preserving the selected input encoding");
+            VerifySupport(null, "InputProfileUnavailable");
             if (captured is not null)
             {
                 try
@@ -122,6 +142,7 @@ public static partial class StartupHook
             await WaitFor(() => HasVerifiedImage(first), "Restoring the original ICC did not automatically rebuild the preview.");
             Check(!ReferenceEquals(bitmap, Field(spatial, "viewerFrame")) && File.ReadAllBytes(path).SequenceEqual(original),
                 "restoring the original profile automatically rebuilds a fresh matching 16-bit frame");
+            VerifySupport(16, null);
             if (verifyPicker) await VerifyMenu(null);
             var restored = Source()!;
             var originalDescription = Prop(restored, "Description")!;

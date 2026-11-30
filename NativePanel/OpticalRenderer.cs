@@ -51,6 +51,8 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
     private bool negotiatedGpuPlan;
     private bool negotiatedGpuPlanLayouts;
     private IDisposable? gpuAdmission;
+    private volatile bool waitingForGpu;
+    internal bool WaitingForGpu => waitingForGpu;
     private static readonly TimeSpan CancellationGrace = TimeSpan.FromMilliseconds(600);
     private int sourceWidth, sourceHeight;
     private ulong requestSequence;
@@ -559,9 +561,17 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
 
     private async Task<bool> ReserveGpuAsync(Process child, GpuRenderPlan plan, GpuWorkPriority priority, CancellationToken token)
     {
-        var reservation = OperatingSystem.IsWindows()
-            ? await WindowsGpuRenderAdmission.AcquireAsync(plan, priority, child, token).ConfigureAwait(false)
-            : await GpuRenderAdmission.Shared.AcquireAsync(plan, priority, token).ConfigureAwait(false);
+        var pending = OperatingSystem.IsWindows()
+            ? WindowsGpuRenderAdmission.AcquireAsync(plan, priority, child, token)
+            : GpuRenderAdmission.Shared.AcquireAsync(plan, priority, token);
+        GpuRenderReservation reservation;
+        try
+        {
+            waitingForGpu = !pending.IsCompleted;
+            if (waitingForGpu) NotifyProgress(RendererStage.WaitingForGpu);
+            reservation = await pending.ConfigureAwait(false);
+        }
+        finally { waitingForGpu = false; }
         IDisposable? previous = null;
         bool accepted;
         lock (sync)
@@ -626,9 +636,14 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
             if (stage <= previous || stage > RendererStage.Sending)
                 throw new InvalidDataException("Renderer progress moved backwards or used an unsupported stage.");
             previous = stage;
-            try { ReportProgress?.Invoke(stage); }
-            catch (Exception error) { StartupHook.Log("Renderer progress observer: " + error.GetBaseException().Message); }
+            NotifyProgress(stage);
         }
+    }
+
+    private void NotifyProgress(RendererStage stage)
+    {
+        try { ReportProgress?.Invoke(stage); }
+        catch (Exception error) { StartupHook.Log("Renderer progress observer: " + error.GetBaseException().Message); }
     }
 
     private static async Task<(int Code, int Size)> ReadReplyAsync(Stream output, ulong request, CancellationToken token)
@@ -780,7 +795,7 @@ internal sealed class OpticalRenderer(bool export = false, bool nativePreview = 
                 ?? throw new InvalidOperationException("Start Capture One using the Spektrafilm launcher.");
             var exe = Path.Combine(root, "renderer", "SpektraStillRenderer.exe");
             if (!File.Exists(exe))
-                throw new IOException("The Spektrafilm Vulkan renderer is missing. See the project README.");
+                throw new FileNotFoundException("The Spektrafilm Vulkan renderer is missing. See the project README.", exe);
             var start = new ProcessStartInfo(exe)
             {
                 WorkingDirectory = Path.GetDirectoryName(exe)!, UseShellExecute = false, CreateNoWindow = true,

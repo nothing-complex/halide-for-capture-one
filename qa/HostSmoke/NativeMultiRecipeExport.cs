@@ -491,13 +491,13 @@ public static partial class StartupHook
             Choose("DestinationRootFolder", "CustomPath");
             Set("DestinationCustomRootFolder", output);
             Set("DestinationSubFolder", sharedSubfolder is null ? "" : Path.Combine("Delivery", sharedSubfolder));
-            if (smoke || sharedTokens)
+            if (smoke || sharedTokens || recover && !overwriteRecovery)
             {
                 Choose("ScaleType", "LongEdge");
                 Choose("ScaleUnit", "Pixel");
                 Set("MetadataIncludeCameraData", index == 0);
                 Set("MetadataIncludeAllOther", index == 0);
-                var edge = sharedTokens ? (index == 0 ? 512 : 384) : (index == 0 ? SmokeExportLongEdge : 896);
+                var edge = smoke ? (index == 0 ? SmokeExportLongEdge : 896) : (index == 0 ? 512 : 384);
                 Set("ScaleLongEdge", Convert.ChangeType(edge, set["ScaleLongEdge"].Property.PropertyType));
             }
             Set("DestinationFilename", template);
@@ -899,6 +899,12 @@ public static partial class StartupHook
             var changedRecipe = opened.Recipes[1] == firstName ? 0 : 1;
             var (item, capturedFields) = originalValues[changedRecipe];
             var profile = capturedFields["ColorProfilePath"].Property;
+            int Fingerprints() => File.ReadLines(Path.Combine(folder, "panel.log")).Count(line =>
+            {
+                using var entry = JsonDocument.Parse(line);
+                return entry.RootElement.GetProperty("Message").GetString() == "export.recipe-runtime-fingerprint.v1";
+            });
+            var fingerprintsBeforeResume = Fingerprints();
             selectedRecipe.SetValue(manager, originalValues[1 - changedRecipe].Item);
             profile.SetValue(item, deliveryProfiles[1 - changedRecipe]);
             try
@@ -915,6 +921,8 @@ public static partial class StartupHook
                 && Increment() == reopenedStep,
                 "restoring the recipe re-renders the interrupted output and finishes under the same job IDs and numbers");
             var (files, finalCounter) = await WaitForOutputs(output, 2);
+            Check(Fingerprints() - fingerprintsBeforeResume == 2,
+                "each approved resume hashes the renderer once across its remaining files, including a changed-recipe refusal");
             var expectedProfiles = deliveryProfiles.Select(Digest).ToArray();
             Check(files.Select(file => file.Path).ToHashSet(StringComparer.Ordinal)
                 .SetEquals(opened.Paths.Select(path => Path.GetRelativePath(output, path)))

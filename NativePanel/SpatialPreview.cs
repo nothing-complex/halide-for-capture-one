@@ -26,10 +26,23 @@ using P1.C1.Core.DestinationProcessing;
 using P1.C1.Core.ModelEntities;
 using P1.C1.Framework.Win10.ToastNotifications.Templates;
 
+internal enum ViewerFailureKind
+{
+    InputProfileUnavailable,
+    NativeDevelopmentTimedOut,
+    RendererTimedOut,
+    RendererConnectionLost,
+    DeviceLost,
+    MemoryLimit,
+    RequiredFileUnavailable,
+    ProcessingFailure,
+}
+
 internal sealed partial class SpatialPreview : IDisposable
 {
     private const int InitialPreviewLongEdge = 1200;
     private const int DragSettleDelay = 220;
+    private const string WaitingForGpuMessage = "Waiting for GPU rendering capacity…";
     private const int UnavailablePreviewRetentionMs = 1500;
     private const string ExportFailureTitleSuffix = " · Export failed";
     private static readonly Choice[] PreviewSizes =
@@ -70,6 +83,7 @@ internal sealed partial class SpatialPreview : IDisposable
     private int dragGesture;
     private long lastDragChange;
     private NativeImageRevision? failedRevision;
+    private ViewerFailureKind? lastFailure;
     private readonly PreviewRendererRetry<(Guid Variant, int Generation, NativeImageRevision Source)> rendererRetry = new();
     private PreviewInputSpace? failedSpace;
     private readonly ComboBox inputSpace = new()
@@ -196,12 +210,6 @@ internal sealed partial class SpatialPreview : IDisposable
             RequestRefresh();
         };
         var exportControls = new StackPanel();
-        interruptedBatch = exportActivity.BatchActive ? null : exportJobs.ReadPendingBatch();
-        var latest = exportActivity.Active is null ? exportJobs.ReadLatest() : null;
-        interruptedExport = latest is { Finished: false, BatchId: null } && (latest.Retry is { Valid: true } || latest.Publication is not null)
-            ? latest : null;
-        exportStatus.Text = exportActivity.Message ?? (interruptedBatch is null ? DescribePreviousExport(latest)
-            : "Interrupted batch · Review pending exports.");
         exportControls.Children.Add(exportStatus);
         exportControls.Children.Add(cancelExport);
         exportControls.Children.Add(stopExportBatch);
@@ -215,7 +223,7 @@ internal sealed partial class SpatialPreview : IDisposable
         discardExportBatch.Click += (_, _) =>
         {
             if (interruptedBatch is { } plan && ConfirmExportAction(discardExportBatch, "Discard this batch’s pending jobs? Existing files are preserved.")
-                && CloseBatchPlan(plan))
+                && !disposed && !OutputRenderActive && CloseBatchPlan(plan, discardPending: true))
                 exportActivity.Report(null, "Interrupted batch discarded.");
         };
         ExportControls = exportControls;
@@ -245,6 +253,11 @@ internal sealed partial class SpatialPreview : IDisposable
         : failedRevision is not null ? ViewerHealth.ProcessingError
         : renderSession.Pending is not null || renderSession.PendingDraft is not null ? ViewerHealth.Rendering
         : viewer.HasPainted ? ViewerHealth.Visible : ViewerHealth.WaitingForImage;
+
+    internal (int? SourceBitDepth, ViewerFailureKind? LastFailure) ReadViewerDiagnostics(Guid? variant) =>
+        enabled && !selectionUnavailable && !originalUnavailable && variant is not null && activeVariant == variant
+            ? (renderSession.Source?.BitDepth, lastFailure)
+            : (null, null);
 
     internal event Action? SettingsChanged;
     internal event Action<bool>? SliderGestureActivity;
@@ -708,7 +721,14 @@ internal sealed partial class SpatialPreview : IDisposable
     private void UpdateExportControls()
     {
         var active = exportActivity.Active;
-        if (exportActivity.Message is { } message)
+        var message = exportActivity.Message;
+        if (exportActivity.ReadIdleRecovery(exportJobs) is { } recovery)
+        {
+            interruptedBatch = recovery.Batch;
+            interruptedExport = recovery.Single;
+            message ??= recovery.Batch is null ? DescribePreviousExport(recovery.Latest) : "Interrupted batch · Review pending exports.";
+        }
+        if (message is not null)
             exportStatus.Text = message;
         cancelExport.Visibility = active is { IsAccepted: true } ? Visibility.Visible : Visibility.Collapsed;
         stopExportBatch.Visibility = exportActivity.BatchActive && !exportActivity.BatchStopped ? Visibility.Visible : Visibility.Collapsed;
@@ -717,10 +737,7 @@ internal sealed partial class SpatialPreview : IDisposable
         var resume = exportWasActive && !busy;
         exportWasActive = busy;
         if (resume)
-        {
-            interruptedBatch = exportJobs.ReadPendingBatch();
             RequestRefresh();
-        }
         retryExport.Visibility = !busy && interruptedBatch is null && interruptedExport is not null ? Visibility.Visible : Visibility.Collapsed;
         retryExport.IsEnabled = enabled || interruptedExport?.Publication is not null;
         retryExport.Content = interruptedExport?.Publication is not null ? "Check interrupted export…" : "Retry interrupted export…";
@@ -1042,11 +1059,28 @@ internal sealed partial class SpatialPreview : IDisposable
             item.DeliveryProfile, followRecipe: true, token, held, originalSha256, runtimeDigests);
     }
 
-    private bool CloseBatchPlan(ExportBatchPlan plan)
+    private static async Task<ExportRuntimeFingerprint> CaptureBatchRuntimeAsync(CancellationToken token)
+    {
+        var root = Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT")
+            ?? throw new IOException("The Spektrafilm renderer folder is unavailable.");
+        var runtime = await Task.Run(() => ExportRuntimeFingerprint.CaptureAsync(root, RuntimeAssets.RequiredFiles, token), token);
+        StartupHook.Log("export.recipe-runtime-fingerprint.v1", new { Bytes = runtime.BytesHashed, Files = RuntimeAssets.RequiredFiles.Count });
+        return runtime;
+    }
+
+    private bool CloseBatchPlan(ExportBatchPlan plan, bool discardPending = false)
     {
         try
         {
-            exportJobs.SaveBatch(plan with { Closed = true });
+            if (discardPending)
+            {
+                if (!exportJobs.DiscardPendingBatch(plan.Id))
+                {
+                    exportActivity.Report(null, "The pending batch changed. Review the current export status.");
+                    return false;
+                }
+            }
+            else exportJobs.SaveBatch(plan with { Closed = true });
             interruptedBatch = null;
             return true;
         }
@@ -1067,6 +1101,7 @@ internal sealed partial class SpatialPreview : IDisposable
         var alreadySaved = 0;
         var pending = plan.Entries.Length;
         var approvedRecovery = false;
+        ExportRuntimeFingerprint? runtime = null;
         string? detail = null;
         var token = exportActivity.BeginBatch(lifetime.Token);
         try
@@ -1143,8 +1178,10 @@ internal sealed partial class SpatialPreview : IDisposable
                     if (entry.Retry is null)
                         throw new InvalidOperationException("A pending image could not be verified at approval.");
                     await using var held = await OpenBatchOriginalAsync(source.Original, token);
-                    var descriptor = await CaptureBatchDescriptorAsync(source, token, held);
-                    if (descriptor != entry.Retry)
+                    if (source.Strength > 0 && source.RetryModel is not null)
+                        runtime ??= await CaptureBatchRuntimeAsync(token);
+                    var descriptor = await CaptureBatchDescriptorAsync(source, token, held, runtimeDigests: runtime?.Digests ?? default);
+                    if (entry.Retry.Mismatch(descriptor) is { } mismatch)
                     {
                         StartupHook.Log("export.batch.retry-mismatch.v1", new
                         {
@@ -1153,12 +1190,12 @@ internal sealed partial class SpatialPreview : IDisposable
                             NativeModelChanged = descriptor is not null && descriptor.NativeModel != entry.Retry.NativeModel,
                             DeliveryChanged = descriptor is not null && descriptor.Delivery != entry.Retry.Delivery,
                         });
-                        throw new InvalidOperationException("A queued image, its saved look or the Export Recipe changed.");
+                        throw new InvalidOperationException(mismatch);
                     }
                     if (exportActivity.BatchStopped) break;
                     token.ThrowIfCancellationRequested();
                     if (await RunExportWithDestinationAsync(true, null, ChooseExportDestination, null,
-                        source with { Destination = approved, Plan = plan, Entry = entry }))
+                        source with { Destination = approved, Plan = plan, Entry = entry }, approvedRuntime: runtime))
                         saved++;
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
@@ -1182,6 +1219,7 @@ internal sealed partial class SpatialPreview : IDisposable
         }
         finally
         {
+            runtime?.Dispose();
             var summary = approvedRecovery ? $"Resumed batch · {saved} saved"
                 + (alreadySaved > 0 ? $" · {alreadySaved} already saved" : "")
                 + $" · {occupied} skipped · {pending} pending"
@@ -1626,7 +1664,9 @@ internal sealed partial class SpatialPreview : IDisposable
                     var previous = sharedRecipeRender?.Previous;
                     var reused = previous is not null && previous.RuntimeFingerprint == runtimeFingerprint;
                     var developStarted = Stopwatch.GetTimestamp();
-                    var modelToVerify = verifiedNativeModel ?? (runtimeFingerprint is not null ? reusableModel : null);
+                    // A journalled batch entry approved the native model too. Check it
+                    // around development even when this job cannot reuse earlier pixels.
+                    var modelToVerify = verifiedNativeModel ?? (batch?.Entry?.Retry is not null ? batch.RetryModel : reusableModel);
                     var rendered = reused ? previous!.Frame : modelToVerify is null
                         ? snapshot.RenderExport(null, work.Token, useRecipeSize)
                         : snapshot.RenderVerifiedExport(work.Token, useRecipeSize, modelToVerify);
@@ -1650,6 +1690,7 @@ internal sealed partial class SpatialPreview : IDisposable
                             {
                                 var text = stage switch
                                 {
+                                    RendererStage.WaitingForGpu => WaitingForGpuMessage,
                                     RendererStage.SourceAccepted => "Checking the source pixels…",
                                     RendererStage.Preparing => "Preparing the film render…",
                                     RendererStage.Vulkan => "Rendering the Spektrafilm look…",
@@ -2013,6 +2054,7 @@ internal sealed partial class SpatialPreview : IDisposable
         rendererRetry.Reset();
         ResetViewportQuality();
         failedRevision = null;
+        lastFailure = null;
         retryViewer.Visibility = Visibility.Collapsed;
         failedSpace = null;
         failedSize = null;
@@ -2049,7 +2091,7 @@ internal sealed partial class SpatialPreview : IDisposable
         }
         if (checkedProfileHash is not null) InvalidateSourceProfile();
         checkedProfileHash = null;
-        ClearFrame(error!);
+        ClearFrame(error!, ViewerFailureKind.InputProfileUnavailable);
         return false;
     }
 
@@ -2306,7 +2348,16 @@ internal sealed partial class SpatialPreview : IDisposable
             return;
         }
         if (admission.Work == PreviewWork.Wait)
+        {
+            if (!wantsDrag && renderSession.Pending is { Rendering: true, IsCancellationRequested: false })
+            {
+                if (renderSession.Renderer?.WaitingForGpu == true)
+                    status.Text = WaitingForGpuMessage;
+                else if (status.Text == WaitingForGpuMessage)
+                    status.Text = nativeSize ? "Rendering at native resolution…" : "Rendering Viewer preview…";
+            }
             return;
+        }
 
         if (admission.Work != PreviewWork.Settled || getSettings() is not { } look)
         {
@@ -2731,8 +2782,18 @@ internal sealed partial class SpatialPreview : IDisposable
             StartupHook.Log($"Spektrafilm Viewer renderer processes exited before export in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms.");
     }
 
-    private void ClearFrame(Exception error)
+    private void ClearFrame(Exception error, ViewerFailureKind? failure = null)
     {
+        lastFailure = failure ?? (error switch
+        {
+            HostImageSource.DevelopmentDeadlineException => ViewerFailureKind.NativeDevelopmentTimedOut,
+            RendererDeadlineException => ViewerFailureKind.RendererTimedOut,
+            RendererConnectionInterruptedException => ViewerFailureKind.RendererConnectionLost,
+            RendererDeviceLostException => ViewerFailureKind.DeviceLost,
+            InsufficientMemoryException => ViewerFailureKind.MemoryLimit,
+            FileNotFoundException or DirectoryNotFoundException => ViewerFailureKind.RequiredFileUnavailable,
+            _ => ViewerFailureKind.ProcessingFailure,
+        });
         viewer.Clear();
         viewerFrame = null;
         frameCurrent = false;
@@ -2748,6 +2809,7 @@ internal sealed partial class SpatialPreview : IDisposable
     private void PublishFrame(Guid variant, BitmapSource frame, ViewerFrameStage stage, string detail,
         ViewerFrameTiming? timing, bool refreshPresentation = false)
     {
+        lastFailure = null;
         viewer.ClearRegion();
         viewerFrame = frame;
         frameCurrent = stage == ViewerFrameStage.Settled;

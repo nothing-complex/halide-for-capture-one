@@ -38,7 +38,7 @@ internal sealed class LookClipboard(string path)
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    internal void Write(VariantLook look, LookSections sections)
+    internal static CopiedLook Capture(VariantLook look, LookSections sections)
     {
         var value = new CopiedLook(1, sections,
             sections.HasFlag(LookSections.Film) ? look.Look : null,
@@ -46,6 +46,12 @@ internal sealed class LookClipboard(string path)
             sections.HasFlag(LookSections.Grain) ? look.Grain : null,
             sections.HasFlag(LookSections.Enabled) ? look.Enabled : null);
         value.Validate();
+        return value;
+    }
+
+    internal void Write(VariantLook look, LookSections sections)
+    {
+        var value = Capture(look, sections);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var bytes = PanelFiles.EncodeCompactPreset(value);
         PanelFiles.WriteAtomically(path, stream => stream.Write(bytes), discardOnProcessExit: true);

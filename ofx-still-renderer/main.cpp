@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <emmintrin.h>
@@ -17,6 +18,8 @@
 #include <iterator>
 #include <limits>
 #include <locale>
+#include <memory>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -558,9 +561,44 @@ std::vector<float> resampleEnlarger(const std::vector<float> &frame, int width, 
     return enlarged;
 }
 
+// A validation client can supply a separate, inherited anonymous pipe.
+// Leave both process standard handles alone for the loader and its layers.
+using ReplyFile = std::unique_ptr<FILE, decltype(&std::fclose)>;
+ReplyFile privateReplyPipe(nullptr, &std::fclose);
+FILE *replyStream = stdout;
+
 void enableBinaryPipes() {
-    if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1)
+    char value[32]{};
+    const auto length = GetEnvironmentVariableA("SPEKTRAFILM_REPLY_PIPE", value, sizeof(value));
+    if (length >= sizeof(value)) throw std::runtime_error("Invalid renderer reply pipe.");
+    if (length) {
+        uintptr_t address = 0;
+        const auto end = value + length;
+        const auto parsed = std::from_chars(value, end, address);
+        auto handle = reinterpret_cast<HANDLE>(address);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || GetFileType(handle) != FILE_TYPE_PIPE)
+            throw std::runtime_error("Invalid renderer reply pipe.");
+        const int fd = _open_osfhandle(static_cast<intptr_t>(address), _O_WRONLY | _O_BINARY);
+        if (fd == -1) throw std::runtime_error("Could not attach the renderer reply pipe.");
+        privateReplyPipe.reset(_fdopen(fd, "wb"));
+        if (!privateReplyPipe) {
+            _close(fd);
+            throw std::runtime_error("Could not open the renderer reply pipe.");
+        }
+        replyStream = privateReplyPipe.get();
+    }
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(replyStream), _O_BINARY) == -1)
         throw std::runtime_error("Could not establish binary frame pipes.");
+}
+
+void writeBytes(const void *data, size_t size) {
+    if (std::fwrite(data, 1, size, replyStream) != size)
+        throw std::runtime_error("Could not send the rendered frame to Capture One.");
+}
+
+void flushReply() {
+    if (std::fflush(replyStream) != 0)
+        throw std::runtime_error("Could not send the rendered frame to Capture One.");
 }
 
 struct FrameSize {
@@ -710,7 +748,12 @@ uint64_t estimateFullFrameGpuBytes(FrameSize size, const RenderParams &params) {
     if (params.printDiffusionEnabled) perPixel += 64;
     if (params.dirCouplersAmount > 1.0f) perPixel += 24;
     if (params.scannerEnabled) perPixel += 32;
-    if (params.grainEnabled) perPixel += params.grainModel == GrainModel::GrainSynthesis ? 160 : 32;
+    if (params.grainEnabled) {
+        if (params.grainModel == GrainModel::Production)
+            perPixel += VulkanRenderer::productionGrainBytesPerPixel(size.width, size.height, params);
+        else
+            perPixel += params.grainModel == GrainModel::GrainSynthesis ? 160 : 32;
+    }
     return 64ull * 1024ull * 1024ull + pixels * perPixel;
 }
 
@@ -830,9 +873,8 @@ void process(int argc, char **argv) {
     const auto renderer = startRenderer();
     std::vector<float> output;
     renderFrame(*renderer, input, params, output);
-    std::cout.write(reinterpret_cast<const char *>(output.data()), byteCount(output.size()));
-    if (!std::cout)
-        throw std::runtime_error("Could not send the rendered frame to Capture One.");
+    writeBytes(output.data(), byteCount(output.size()));
+    flushReply();
 }
 
 bool readCommand(std::string &line) {
@@ -862,18 +904,12 @@ void writeReplyHeader(uint32_t status, uint32_t length, std::optional<uint64_t> 
     if (request)
         for (std::size_t byte = 0; byte < 8; ++byte)
             header[byte + 8] = static_cast<char>((*request >> (byte * 8)) & 0xff);
-    std::cout.write(header.data(), request ? header.size() : 8);
-}
-
-void flushReply() {
-    std::cout.flush();
-    if (!std::cout)
-        throw std::runtime_error("Could not send the rendered frame to Capture One.");
+    writeBytes(header.data(), request ? header.size() : 8);
 }
 
 void writeReply(uint32_t status, const char *data, uint32_t length, std::optional<uint64_t> request = std::nullopt) {
     writeReplyHeader(status, length, request);
-    if (length != 0) std::cout.write(data, length);
+    if (length != 0) writeBytes(data, length);
     flushReply();
 }
 
@@ -948,8 +984,7 @@ void writePackedPreview(const InputFrame &input, const std::vector<float> &rende
             const auto pixel = _mm_cvtsi128_si32(_mm_packus_epi16(words, _mm_setzero_si128()));
             std::memcpy(buffer.data() + offset, &pixel, sizeof(pixel));
         }
-        if (!std::cout.write(buffer.data(), count))
-            throw std::runtime_error("Could not send the rendered frame to Capture One.");
+        writeBytes(buffer.data(), count);
     }
     flushReply();
 }
@@ -1314,7 +1349,7 @@ void processStream(const FrameLimit &limit) {
             }
         }
     } catch (const std::exception &error) {
-        if (std::cout) writeError(error.what(), request, ReplyError::Desynchronized);
+        if (!std::ferror(replyStream)) writeError(error.what(), request, ReplyError::Desynchronized);
         throw;
     }
 }

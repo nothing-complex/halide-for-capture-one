@@ -247,7 +247,7 @@ function Test-ReleaseManifest([string] $Root, [string] $Name = 'build-manifest.j
 }
 
 function Confirm-ReleaseContractSummary([object[]] $Results) {
-    $required=@('RendererContracts','StateContracts','ViewerContracts','runner-environment','manifest','launch-status',
+    $required=@('RendererContracts','StateContracts','ViewerContracts','runner-environment','manifest','launch-status','launcher-catalogs',
         'reference-selection','catalog-backup','installer','renderer-smoke')
     $observed=@{}
     foreach ($result in $Results) {
@@ -287,7 +287,8 @@ function Write-ReleaseBuildManifest([string] $Root, $SourceIdentity, [string] $C
         host=[ordered]@{ version=$version; architecture=$verified.Architecture; capabilities=$verified.Capabilities; files=$hostRecords }
         tools=[ordered]@{ dotnet=(& dotnet --version); cmake=((& cmake --version | Select-Object -First 1)); python=(& $PythonPath --version); vulkanSdk=$VulkanSdkPath }
         validation=[ordered]@{ rendererSmoke=$SmokeStatus; panelBuild='passed' }
-        files=@(Get-ReleaseRuntimeFiles | ForEach-Object { Get-ReleaseFileRecord $Root $_ })
+        files=@((@(Get-ReleaseRuntimeFiles) + 'LauncherCatalogs.ps1','LauncherCatalogs.xaml') |
+            ForEach-Object { Get-ReleaseFileRecord $Root $_ })
     }
     $destination = Join-Path $Root 'build-manifest.json'
     $temporary = $destination + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'

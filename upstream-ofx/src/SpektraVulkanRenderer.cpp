@@ -1220,7 +1220,62 @@ DirBlurPlan planDirBlur(const RenderParams &params, float filmPixelSizeUm, bool 
 }
 
 float filmPixelSizeForLongEdge(const RenderParams &params, uint32_t longEdge);
+float filmFormatLongEdgeMm(FilmFormat format);
 uint32_t scannerPostSupport(const RenderParams &params, float pixelSizeUm, bool glare, bool mtf, bool unsharp);
+
+float grainFinalSigma(const RenderParams &params, float pitch) {
+  const float formatScale = std::pow(std::max(filmFormatLongEdgeMm(params.filmFormat) / 35.0f, 1.0e-6f), 0.62f);
+  return std::max(params.grainFinalBlurUm, 0.0f) * formatScale / std::max(pitch, 1.0e-6f);
+}
+
+struct ProductionGrainPlan {
+  bool sublayers;
+  bool dyeBlur;
+  bool microBlur;
+  bool finalBlur;
+  uint32_t overlap;
+
+  uint32_t passes() const {
+    return 3u + 2u * dyeBlur + sublayers + 2u * microBlur + 2u * finalBlur;
+  }
+};
+
+ProductionGrainPlan planProductionGrain(const RenderParams &p, float pitch) {
+  const auto radius = [](float sigma) {
+    // Allow one pixel for CPU versus shader rounding at a ceil boundary.
+    return static_cast<uint32_t>(std::min(std::ceil(3.0f * sigma) + 1.0f, 64.0f));
+  };
+  const float finalSigma = grainFinalSigma(p, pitch);
+  const float microSigma = p.grainMicroStructureScale / std::max(pitch, 1.0e-6f);
+  const bool layered = p.grainSublayersEnabled;
+  const bool micro = layered && microSigma > 0.4f;
+  const bool dye = layered && p.grainBlurDyeCloudsUm > 0.0f;
+  const bool final = finalSigma > (layered ? 0.0f : 0.4f);
+  uint32_t dyeRadius = 0;
+  if (dye) {
+    const auto *film = filmProfileCurves(p.film);
+    dyeRadius = kVulkanGrainSpatialRadiusPx;
+    if (film && film->densityCurveLayerMaxima) {
+      // In grainLayerBlurSigma the layer fraction cancels out of density
+      // per particle. The shader's density and particle floors add a 0.001 bound.
+      const auto *m = film->densityCurveLayerMaxima;
+      const float densityMin[] = {p.grainDensityMinR, p.grainDensityMinG, p.grainDensityMinB};
+      const float channelScale[] = {p.grainParticleScaleR, p.grainParticleScaleG, p.grainParticleScaleB};
+      const float largestLayer = std::max({p.grainParticleScaleLayer0, p.grainParticleScaleLayer1,
+        p.grainParticleScaleLayer2, 1.0e-3f});
+      float maxDensityPerParticle = 0.001f;
+      for (int c = 0; c < 3; ++c) {
+        const float total = std::max(std::max(m[c], 0.0f) + std::max(m[3+c], 0.0f) + std::max(m[6+c], 0.0f), 1.0e-6f);
+        const float area = std::max(p.grainParticleAreaUm2 * std::max(channelScale[c], 1.0e-3f) * largestLayer, 1.0e-4f);
+        maxDensityPerParticle = std::max(maxDensityPerParticle,
+          (total + std::max(densityMin[c], 0.0f)) * area / std::max(pitch * pitch, 1.0e-6f));
+      }
+      dyeRadius = radius(p.grainBlurDyeCloudsUm * std::sqrt(maxDensityPerParticle));
+    }
+  }
+  // Microstructure and dye run in parallel. Final density blur consumes their result.
+  return {layered, dye, micro, final, std::max(dyeRadius, micro ? radius(microSigma) : 0u) + (final ? radius(finalSigma) : 0u)};
+}
 
 bool usesHalationScatter(const RenderParams &params) {
   return params.scatterAmount > 0.0f && params.scatterScale > 0.0f;
@@ -1303,7 +1358,8 @@ uint32_t estimateVulkanTileOverlap(const RenderParams &params, uint32_t longEdge
       params.process != ProcessMode::ProcessNegative &&
       (params.grainModel == GrainModel::Production ||
        params.grainModel == GrainModel::GrainSynthesis)) {
-    overlap += kVulkanGrainSpatialRadiusPx;
+    overlap += params.grainModel == GrainModel::Production
+      ? planProductionGrain(params, filmPixelSizeForLongEdge(params, longEdge)).overlap : kVulkanGrainSpatialRadiusPx;
   }
   if ((finalPrintSimulation || finalProcessNegative) &&
       params.printDiffusionEnabled &&
@@ -5394,15 +5450,16 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   const uint32_t unsharpPassCount = !scannerUnsharpPath ? 0u : unsharpFactor > 1u ? 5u : 2u;
   const uint32_t scannerPostExtraPassCount = scannerPostPath ? scannerBasePassCount + unsharpPassCount + 1u : 0u;
   diagnostics.scannerUnsharpReduction = unsharpFactor;
-  const uint32_t grainExtraPassCount =
-    previewGrainPath ? 1u : ((productionGrainPath || synthesizeGrainLayers) ? 10u : (grainSynthesisPath ? 4u : 0u));
+  const auto production = productionGrainPath ? planProductionGrain(params, filmPixelSizeUm) : ProductionGrainPlan{};
+  const uint32_t grainExtraPassCount = productionGrainPath ? production.passes() :
+    (previewGrainPath ? 1u : (synthesizeGrainLayers ? 10u : (grainSynthesisPath ? 4u : 0u)));
   const uint32_t cameraDiffusionRadius = cameraDiffusionPath ? kVulkanSpatialEffectRadiusPx : 0u;
   const auto bounceSigmas = halationBounceSigmas(params, staticFilm.curves);
   const auto halationSupport = halationTileSupport(params, filmPixelSizeUm, bounceSigmas,
     halationScatterEnabled, halationBounceEnabled);
   const uint32_t dirRadius = dirBlurPath ? dirPlan.overlap : 0u;
   const uint32_t grainRadius =
-    (productionGrainPath || grainSynthesisPath) ? kVulkanGrainSpatialRadiusPx : 0u;
+    productionGrainPath ? production.overlap : (grainSynthesisPath ? kVulkanGrainSpatialRadiusPx : 0u);
   const uint32_t printDiffusionRadius = printDiffusionPath ? kVulkanSpatialEffectRadiusPx : 0u;
   const uint32_t scannerPostRadius = scannerPostSupport(
     params, filmPixelSizeUm, printGlareBlurPath, scannerBlurPath, scannerUnsharpPath
@@ -5561,10 +5618,10 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     return false;
   }
   if ((productionGrainPath || grainSynthesisPath) &&
-      (!ensurePrivateScratchBuffer(coreFrame.grainMicroA, pixelStorageByteCount, "core grain micro A") ||
-       !ensurePrivateScratchBuffer(coreFrame.grainMicroB, pixelStorageByteCount, "core grain micro B") ||
-       !ensurePrivateScratchBuffer(coreFrame.grainLayerA, grainLayerByteCount, "core grain layer A") ||
-       !ensurePrivateScratchBuffer(coreFrame.grainLayerB, grainLayerByteCount, "core grain layer B"))) {
+      (!ensurePrivateScratchBuffer(coreFrame.grainLayerA, grainLayerByteCount, "core grain layer A") ||
+       ((grainSynthesisPath || production.dyeBlur) && !ensurePrivateScratchBuffer(coreFrame.grainLayerB, grainLayerByteCount, "core grain layer B")) ||
+       ((grainSynthesisPath || production.sublayers) && !ensurePrivateScratchBuffer(coreFrame.grainMicroA, pixelStorageByteCount, "core grain micro A")) ||
+       ((grainSynthesisPath || production.microBlur) && !ensurePrivateScratchBuffer(coreFrame.grainMicroB, pixelStorageByteCount, "core grain micro B")))) {
     return false;
   }
   if (frameParamsEnabled &&
@@ -5757,12 +5814,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     frameFloats[61] = params.grainUniformityR;
     frameFloats[62] = params.grainUniformityG;
     frameFloats[63] = params.grainUniformityB;
-    const float grainFormatScale = std::pow(
-      std::max(filmFormatLongEdgeMm(params.filmFormat) / 35.0f, 1.0e-6f),
-      0.62f
-    );
-    frameFloats[64] = std::max(params.grainFinalBlurUm, 0.0f) * grainFormatScale /
-      std::max(filmPixelSizeUm, 1.0e-6f);
+    frameFloats[64] = grainFinalSigma(params, filmPixelSizeUm);
     frameFloats[65] = params.grainBlurDyeCloudsUm;
     frameFloats[66] = params.grainMicroStructureScale;
     frameFloats[67] = params.grainMicroStructureSigmaNm * 0.001f / std::max(filmPixelSizeUm, 1.0e-6f);
@@ -6246,30 +6298,20 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   grainDensityBBufferInfo.buffer = coreFrame.grainDensityB.buffer;
   grainDensityBBufferInfo.offset = 0;
   grainDensityBBufferInfo.range = pixelStorageByteCount;
-  VkDescriptorBufferInfo grainMicroABufferInfo{};
-  grainMicroABufferInfo.buffer = coreFrame.grainMicroA.buffer != VK_NULL_HANDLE
-    ? coreFrame.grainMicroA.buffer
-    : coreFrame.grainDensityA.buffer;
-  grainMicroABufferInfo.offset = 0;
-  grainMicroABufferInfo.range = coreFrame.grainMicroA.buffer != VK_NULL_HANDLE ? pixelStorageByteCount : coreFrame.grainDensityA.capacity;
-  VkDescriptorBufferInfo grainMicroBBufferInfo{};
-  grainMicroBBufferInfo.buffer = coreFrame.grainMicroB.buffer != VK_NULL_HANDLE
-    ? coreFrame.grainMicroB.buffer
-    : coreFrame.grainDensityB.buffer;
-  grainMicroBBufferInfo.offset = 0;
-  grainMicroBBufferInfo.range = coreFrame.grainMicroB.buffer != VK_NULL_HANDLE ? pixelStorageByteCount : coreFrame.grainDensityB.capacity;
-  VkDescriptorBufferInfo grainLayerABufferInfo{};
-  grainLayerABufferInfo.buffer = coreFrame.grainLayerA.buffer != VK_NULL_HANDLE
-    ? coreFrame.grainLayerA.buffer
-    : coreFrame.grainDensityA.buffer;
-  grainLayerABufferInfo.offset = 0;
-  grainLayerABufferInfo.range = coreFrame.grainLayerA.buffer != VK_NULL_HANDLE ? grainLayerByteCount : coreFrame.grainDensityA.capacity;
-  VkDescriptorBufferInfo grainLayerBBufferInfo{};
-  grainLayerBBufferInfo.buffer = coreFrame.grainLayerB.buffer != VK_NULL_HANDLE
-    ? coreFrame.grainLayerB.buffer
-    : coreFrame.grainDensityB.buffer;
-  grainLayerBBufferInfo.offset = 0;
-  grainLayerBBufferInfo.range = coreFrame.grainLayerB.buffer != VK_NULL_HANDLE ? grainLayerByteCount : coreFrame.grainDensityB.capacity;
+  // Unused shader bindings still need valid descriptors. A retained buffer
+  // from a previous, smaller frame may be too small for the current range.
+  const auto grainBinding = [](bool used, const ScratchBuffer &buffer, VkDeviceSize bytes,
+                               VkDescriptorBufferInfo fallback) -> VkDescriptorBufferInfo {
+    return used ? VkDescriptorBufferInfo{buffer.buffer, 0, bytes} : fallback;
+  };
+  const auto grainMicroABufferInfo = grainBinding(grainSynthesisPath || production.sublayers,
+    coreFrame.grainMicroA, pixelStorageByteCount, grainDensityABufferInfo);
+  const auto grainMicroBBufferInfo = grainBinding(grainSynthesisPath || production.microBlur,
+    coreFrame.grainMicroB, pixelStorageByteCount, grainDensityBBufferInfo);
+  const auto grainLayerABufferInfo = grainBinding(grainSynthesisPath || productionGrainPath,
+    coreFrame.grainLayerA, grainLayerByteCount, grainDensityABufferInfo);
+  const auto grainLayerBBufferInfo = grainBinding(grainSynthesisPath || production.dyeBlur,
+    coreFrame.grainLayerB, grainLayerByteCount, grainDensityBBufferInfo);
   const VkDescriptorBufferInfo &dirCorrectionFinalBufferInfo = dirPath
     ? (dirTailPath ? dirCorrectionBBufferInfo : (dirBlurPath ? dirCorrectionCBufferInfo : dirCorrectionABufferInfo))
     : dirCorrectionABufferInfo;
@@ -7069,15 +7111,21 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     if (previewGrainPath) {
       dispatchGrain(coreFrame.grainDescriptorSets[0], kGrainOpPreview, 1u);
     } else if (productionGrainPath) {
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpProductionLayers, 9u);
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpLayerBlurX, 9u);
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpLayerBlurY, 9u);
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroSource, 1u);
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroBlurX, 1u);
-      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroBlurY, 1u);
+      dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpProductionLayers, production.sublayers ? 9u : 3u);
+      if (production.dyeBlur) {
+        dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpLayerBlurX, 9u);
+        dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpLayerBlurY, 9u);
+      }
+      if (production.sublayers) dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroSource, 1u);
+      if (production.microBlur) {
+        dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroBlurX, 1u);
+        dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpMicroBlurY, 1u);
+      }
       dispatchGrain(coreFrame.grainDescriptorSets[1], kGrainOpResolveDensity, 1u);
-      dispatchGrain(coreFrame.grainDescriptorSets[2], kGrainOpDensityBlurX, 1u);
-      dispatchGrain(coreFrame.grainDescriptorSets[3], kGrainOpDensityBlurY, 1u);
+      if (production.finalBlur) {
+        dispatchGrain(coreFrame.grainDescriptorSets[2], kGrainOpDensityBlurX, 1u);
+        dispatchGrain(coreFrame.grainDescriptorSets[3], kGrainOpDensityBlurY, 1u);
+      }
       dispatchGrain(coreFrame.grainDescriptorSets[4], kGrainOpApplyControls, 1u);
       consumeSpatialRadius(grainRadius);
     } else if (grainSynthesisPath) {
@@ -7591,15 +7639,21 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   if (previewGrainPath && !reuseGrainDensity) {
     addComputePass("spektrafilm_preview_grain_from_density");
   } else if (productionGrainPath && !reuseGrainDensity) {
-    addComputePassDepth("spektrafilm_production_grain_layers", 9u);
-    addComputePassDepth("spektrafilm_grain_layer_blur_x", 9u);
-    addComputePassDepth("spektrafilm_grain_layer_blur_y", 9u);
-    addComputePass("spektrafilm_grain_microstructure_source");
-    addComputePass("spektrafilm_grain_micro_blur_x");
-    addComputePass("spektrafilm_grain_micro_blur_y");
+    addComputePassDepth("spektrafilm_production_grain_layers", production.sublayers ? 9u : 3u);
+    if (production.dyeBlur) {
+      addComputePassDepth("spektrafilm_grain_layer_blur_x", 9u);
+      addComputePassDepth("spektrafilm_grain_layer_blur_y", 9u);
+    }
+    if (production.sublayers) addComputePass("spektrafilm_grain_microstructure_source");
+    if (production.microBlur) {
+      addComputePass("spektrafilm_grain_micro_blur_x");
+      addComputePass("spektrafilm_grain_micro_blur_y");
+    }
     addComputePass("spektrafilm_grain_resolve_density");
-    addComputePass("spektrafilm_grain_density_blur_x");
-    addComputePass("spektrafilm_grain_density_blur_y");
+    if (production.finalBlur) {
+      addComputePass("spektrafilm_grain_density_blur_x");
+      addComputePass("spektrafilm_grain_density_blur_y");
+    }
     addComputePass("spektrafilm_grain_apply_controls");
   } else if (grainSynthesisPath && !reuseGrainDensity) {
     if (synthesizeGrainLayers) {
@@ -8467,6 +8521,12 @@ VulkanMemoryBudget VulkanRenderer::availableDeviceLocalMemory() const {
   VulkanHeapAllocations heaps{};
   impl_->transientAllocationBytes(&heaps);
   return impl_->backend->availableDeviceLocalMemory(heaps);
+}
+
+uint32_t VulkanRenderer::productionGrainBytesPerPixel(uint32_t width, uint32_t height, const RenderParams &params) {
+  const auto plan = planProductionGrain(params, filmPixelSizeForLongEdge(params, std::max(width, height)));
+  // Two RGBA density buffers, one nine-float layer buffer, plus active scratch.
+  return 32u + 36u + 36u * plan.dyeBlur + 16u * plan.sublayers + 16u * plan.microBlur;
 }
 
 VulkanTileMemoryPlan VulkanRenderer::tiledMemoryPlan(uint32_t width, uint32_t height, const RenderParams &params,

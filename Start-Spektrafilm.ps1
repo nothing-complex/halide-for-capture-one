@@ -699,7 +699,7 @@ if ($NetworkCatalogOperation) {
 $launchLease = $null
 try {
     if (![Environment]::Is64BitOperatingSystem) { throw "$appName requires 64-bit Windows." }
-    if (!$CheckOnly) { Confirm-CaptureOneIsClosed }
+    if (!$CheckOnly -and $CatalogPath) { Confirm-CaptureOneIsClosed }
     . (Join-Path $PSScriptRoot 'ReleaseManifest.ps1')
     $hostProfiles = @(Get-CaptureOneHostProfiles $PSScriptRoot)
     if ((Test-Path -LiteralPath (Join-Path $PSScriptRoot 'runtime-manifest.required')) -and
@@ -750,12 +750,29 @@ try {
         return
     }
 
-    if (!$CatalogPath) { $CatalogPath = Select-ExistingFile 'Choose an existing Capture One catalog database' 'Capture One catalog database|*.cocatalogdb' }
+    if ($UserDataDirectory) { $userData = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UserDataDirectory) }
+    $historyFile = Join-Path $userData 'Launcher catalogs.json'
+    . (Join-Path $PSScriptRoot 'LauncherCatalogs.ps1')
+    if (!$CatalogPath) {
+        $recents = @(Get-NativeLauncherRecents ([Environment]::GetFolderPath('LocalApplicationData')) $appVersion)
+        $CatalogPath = Show-LauncherCatalogs $PSScriptRoot $historyFile $recents {
+            param($owner)
+            $dialog = [Microsoft.Win32.OpenFileDialog]::new()
+            $dialog.Title = 'Choose a Capture One catalog'
+            $dialog.Filter = 'Capture One catalog database|*.cocatalogdb'
+            if ($dialog.ShowDialog($owner) -eq $true) { $dialog.FileName }
+        } {
+            param($selectedPath)
+            Confirm-CaptureOneIsClosed
+            if (!(Test-NetworkCatalogPath $selectedPath) -and ![IO.File]::Exists($selectedPath)) {
+                throw 'This catalog could not be found. Reconnect its drive or browse to its current location.'
+            }
+        }
+    }
     if (!$CatalogPath) { return }
     # Keep catalog recovery, backup and process creation under the same
     # Windows session lease. Readiness waits belong to the started process.
     $launchLease = Enter-SpektrafilmLaunch
-    if ($UserDataDirectory) { $userData = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UserDataDirectory) }
     $restoreScript = Join-Path $PSScriptRoot 'Restore-SpektrafilmCatalog.ps1'
     $recoveryOptions = @{SkipRecovery=$SkipCatalogLookRecovery; AcceptUpdated=$RecoverUpdatedCatalogLooks; AskAboutUpdated=$Shortcut}
     $plan = New-CatalogLaunchPlan $CatalogPath $AdditionalCatalogPath $restoreScript @recoveryOptions
@@ -796,6 +813,8 @@ try {
     try {
         Exit-SpektrafilmLaunch $launchLease
         $launchLease = $null
+        try { Set-LauncherCatalog $historyFile $database Opened }
+        catch { Write-Warning 'Capture One opened, but the launcher could not update its recent catalogs.' }
         Write-Output "Started Capture One ($($process.Id)). Catalog backup: $($plan.Backups[0])"
         foreach ($extraBackup in @($plan.Backups | Select-Object -Skip 1)) { Write-Output "Additional catalog backup: $extraBackup" }
         Write-Output "Launch status file: $launchStatus"

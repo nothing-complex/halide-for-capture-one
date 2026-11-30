@@ -6,6 +6,46 @@
   "source_plan": "../Audit-2026-11-16/IMPLEMENTATION-PLAN.json",
   "scope": "Incremental implementation and testing of the 70-task audit in the isolated audit worktree.",
   "full_audit_complete": false,
+  "desktop_shortcut_checkpoint": {
+    "date": "2026-11-30",
+    "delivery": "The desktop shortcut opens the catalog manager and the locally tested default-off and quick-look panel. The installed legacy and public builds predate the manager and this panel.",
+    "build": "../Spektrafilm Desktop Quick Look 2026-11-30",
+    "receipt": "../Spektrafilm Desktop Quick Look 2026-11-30/desktop-shortcut-receipt.json",
+    "quick_look_evidence": ".test-results/host-quick-look-single-20261130/host-smoke.log",
+    "launcher_ui_evidence": ".test-results/launcher-catalogs-815f459d844b45f3abac8856a4090fdc/launcher.png",
+    "host_evidence": ".test-results/host-inspector-header-fixed-20261130/inspector-header.log"
+  },
+  "handoff_review": {
+    "date": "2026-11-29",
+    "development": "resumed_local_work",
+    "document": "AUDIT-HANDOFF-2026-11-29.md",
+    "source_head": "7d6459d4c063ab7843437be329fa796af6c15825",
+    "latest_local_checkpoint": {
+      "delivery": "Uncommitted audit worktree; the public release and regular installation predate these changes.",
+      "primary_fix_closed": "RC-14",
+      "advanced": ["NI-03", "RQ-09", "VE-02", "VE-08", "VE-13"],
+      "tested_host": "16.4.6.2414",
+      "reference_builds_only": ["16.7.8.3529", "16.9.1.3943"],
+      "native_export_evidence": ".test-results/host-counter-boundary-20261129/published-native-export-restart.json",
+      "print_cache_evidence": ".test-results/print-cache-raw-20261129/native-print-cache.json",
+      "queued_viewer_and_export_evidence": ".test-results/host-viewer-after-gpu-queue-20261129/native-gpu-queue.json",
+      "session_backup_evidence": ".test-results/session-backup-final-20261129/session-backup.json",
+      "native_session_adjustment_reopen": "Open: 16.4.6 accepted a native +0.75 EV adjustment; the closed fixture had no .cos sidecar and restore correctly stopped before native reopen.",
+      "recipe_policy_evidence": ".test-results/native-mask-recovery-20261129/recipe-delivery.log"
+    },
+    "working_tree_evidence": {
+      "task": "HS-20",
+      "status": "tested_uncommitted",
+      "changed_source_and_fixture_files": 10,
+      "native_assertions_before_final_log_edits": 28,
+      "final_state_assertions": 1236,
+      "paths": [
+        ".test-results/host-viewer-support-health-20261129/host-smoke.log",
+        ".test-results/host-viewer-support-health-20261129/viewer-support-health.jsonl",
+        ".test-results/sfx-support-session-20261129/state.log"
+      ]
+    }
+  },
   "status_definitions": {
     "implemented": "The primary bounded fix is implemented. Proof and remaining validation are explicitly bounded; this is not a claim of full platform or every acceptance-matrix coverage.",
     "partial": "A mitigation or prerequisite is implemented, but material requested architecture/behavior or validation remains.",
@@ -1107,6 +1147,7 @@
       "priority": "P2",
       "status": "partial",
       "implemented": [
+        "The Production Grain fixture now checks six settings with float and packed output, forced tiles and the optional previous worker. All 12 full-frame results matched the previous worker byte for byte. The float tiles stayed within 0.000002 and packed tiles matched exactly. Synchronization validation found no errors, and 71 separate cache comparisons matched recomputation.",
         "HELLO and METRICS expose bounded protocol/float/contract data and Vulkan timings, uploads and allocations; synthetic GPU/LUT and no-GPU suites exist.",
         "Windows worker benchmark saves per-request transport wall time, renderer stages and Vulkan allocations, working-set/commit samples, cold request versus reused-source edit percentiles, and renderer fingerprint in machine-readable JSON.",
         "Actual Vulkan parity compares full and multi-tile pixels across color, 8 mm halation/scatter, 35 mm diffusion, 70 mm DIR, metering/grain/scanner, and enlarger. Worst code difference was 1.79e-7 on this GPU, with independently checked alpha.",
@@ -1119,6 +1160,8 @@
         "Add numerical reference checks for DIR and production grain on synthetic Vulkan float scans. All 18 DIR core and tail-mixture responses match the finite Gaussian shape in three channels, with worst normalized L1 error 0.00677. All nine production-grain cases match independently convolved seeded grain patterns with minimum channel correlation 0.9979 and RMS gain within 2.3 percent. The grain comparison concerns the final scan pattern around a flat field. Exact alpha and unchanged RGB are verified separately on a spatially varied chart for Preview, Production and Synthesis. No images or paths enter the reports."
       ],
       "evidence_paths": [
+        ".test-results/grain-density-20261129/memory-plan.log",
+        ".test-results/grain-density-20261129/cache.log",
         "ofx-still-renderer/main.cpp",
         "NativePanel/OpticalRenderer.cs",
         "tests/renderer",
@@ -1196,6 +1239,7 @@
       "priority": "P1",
       "status": "partial",
       "implemented": [
+        "Calculate the active Production Grain scratch allocation before admitting a full frame. Depending on the grain layers and blur settings the worker now charges 68 to 136 bytes per pixel. The unlayered 1537 by 193 case allocated 20171600 fewer bytes than the previous worker. Real low-memory device qualification remains open.",
         "Measure peak worker working set and Vulkan allocation counters at 0.96, 6 and 24 MP for color and optics in packed Viewer and float export routes. Separate benchmark measured 2-sample draft synthesis and renderer-default synthesis.",
         "Shared system RAM admission estimates and reserves physical/commit headroom for native development, worker transport, and output encoding. Verified reusable reservations and pressure in synthetic 4/6/8 GiB system headroom cases, plus an actual full 24 MP export under guard.",
         "Query VK_EXT_memory_budget on the selected adapter where available and fall back to the conservative heap-based allocator budget. Use estimated graph bytes and reserved headroom to choose full-size tiling or refuse an infeasible frame. Grain synthesis retains the full-frame requirement.",
@@ -1214,6 +1258,7 @@
         "Reserve GPU memory for guaranteed tiled renders using the shared optical overlap and tile geometry, the largest applicable adaptive tile, and prior counted device-local allocations. Keep full-frame estimates for jobs that can still choose full-frame rendering and for legacy workers. Physical Vulkan measurements under a 1536 MiB simulated limit record two 3.1 MP tiled frames below their planned 376 and 339 MB reservations. A cold 50 MP plan independently reports 5.70 GB full-frame, 3.83 GB packed tiled and 1.74 GB float tiled. The 228-check managed suite verifies an active job safely admitting a smaller tiled reservation and an older worker waiting. The panel builds and no photo files are produced."
       ],
       "evidence_paths": [
+        ".test-results/grain-density-20261129/memory-plan.log",
         "qa/renderer-benchmark.py",
         ".test-results/renderer-benchmark-color-optics-20261119.json",
         ".test-results/renderer-benchmark-grain-quality-20261119.json",
@@ -1490,6 +1535,7 @@
       "priority": "P2",
       "status": "partial",
       "implemented": [
+        "Compose tile support from the actual stock, physical grain pitch, dye and microstructure radii, and final density blur. The six-case tiled fixture needed zero to 73 pixels, including a stacked case beyond the old fixed 64. A separate CPU convolution matched raw CMY final-blur density across six single-layer cases at 8, 35 and 70 mm, with maximum absolute error below 0.00000059.",
         "Added a compiled-parameter-aware baseline probe. It measures discrete capped-kernel mass, second moment and normalized L1 error in 48 cases across Standard 8, Standard 35 and IMAX 70, plus 12 genuine Vulkan scanner impulse responses with unchanged alpha.",
         "At 16,384 px on Standard 8, a 100 µm scanner unsharp sigma measured 41.81 µm with the current 256 px cap. The same setting measured 99.53 µm at 1,200 px. The ideal finite 3-sigma kernel predicts 98.66 µm at 16,384 px.",
         "A CPU centered-impulse prototype tests globally aligned tent reduction, reduced Gaussian convolution and linear reconstruction at four subpixel phases where the production cap clips. All 16 cases preserve mass and centroid within numerical noise, with at most 0.316% sigma error and 0.00184 normalized L1 error.",
@@ -1505,6 +1551,8 @@
         "Verify the large-frame wide-optics stack using the same Nikon NEF, Capture One 16.4.6 native RGB16 development, and no image writes. At 4352 by 2896, Standard 8, the wide DIR tail, reduced scanner unsharp mask, halation and scatter agree between full and four-tile Vulkan renders on the RTX 3090 and Intel integrated graphics. The RTX 3090 pair is exact and both Intel renders differ from the RTX 3090 baseline by just 0.00001159 peak and 0.0000001167 mean in float RGB. These Intel summaries coincide. Original alpha, the donor and all nine recipe files verify. The fixture passes 26 assertions."
       ],
       "evidence_paths": [
+        ".test-results/grain-density-20261129/final-density.json",
+        ".test-results/grain-density-20261129/memory-plan.log",
         "qa/blur-support.py",
         ".test-results/physical-blur-support-reference-20261120.json",
         ".test-results/physical-blur-tent-verified-20261120.json",
@@ -1547,7 +1595,7 @@
       ],
       "remaining_work": [
         "Expand corrected finite-support coverage to further effect graphs and calibrate large working tiles. Keep the verified float geometry until arbitrary optical combinations and hardware pass; the physical blur radius cap remains independent.",
-        "Extend impulse and energy measurements to remaining blur backends and to production grain in density space to isolate the nonlinear scan. The nine production grain checks verify output pattern and gain around a flat field. The Nikon NEF verifies wide DIR plus scanner with halation and scatter on two real GPU adapters at 12.6 MP. Leave higher resolution stacks with camera and print diffusion to the outstanding tile geometry and admission work.",
+        "Extend impulse and energy measurements to remaining blur backends. Production Grain final blur now has a single-layer density-space reference on three film formats. Camera and print diffusion at higher resolutions still need affordable tile geometry and admission. The 12.6 MP Nikon NEF evidence covers wide DIR plus scanner with halation and scatter on two real adapters.",
         "Retain the verified audit branch geometry until the actual diffusion margins from 26a9c90 pass an affordable memory plan and the strict residual parity check. Validate large high-contrast fixtures across physical layouts. Explore staged reduced-grid surfaces so wide reduced kernels do not require a whole-frame full-resolution working allocation.",
         "Version appearance changes and coordinate upstream"
       ],
@@ -1907,6 +1955,7 @@
       "priority": "P1",
       "status": "partial",
       "implemented": [
+        "Read the optional Photoshop mask-channel recipe flag on newer Capture One builds. Automatic file delivery now requires explicit approval for the omitted masks and the saved receipt names the omission. Multi-recipe preparation names the recipe and omitted settings before writing anything. 25 recipe policy checks and 23 host-signature checks pass. Local Release builds passed for 16.4.6, 16.7.8 and 16.9.1 references. The 16.9 build retains one known MSBuild reference warning. Actual editable masks need licensed-host validation and implementation.",
         "Panel/export dialog now explicitly disclose fixed 16-bit sRGB TIFF/PNG output and unsupported recipe fields.",
         "Recipe print resolution now reaches the encoder. The selector and help text state the 16-bit sRGB TIFF/PNG output policy and which recipe settings carry over.",
         "Recipe metadata flags now gate the explicit supported metadata subset captured before Save. Both native command paths produce a verified 16-bit image and normalized orientation under the TIFF/PNG policy.",
@@ -1982,6 +2031,10 @@
         "Verify shared Job Name and Subfolder tokens with two enabled Capture One recipes and two selected RAWs. On licensed 16.4.6, ordinary native Export, Spektrafilm native confirmation and Previous Settings match all four relative names, per-photo folders, dimensions, RGB16 depth and two exact recipe ICCs. The nested and direct filename Counter tokens match for each RAW in both recipes. All three commands end at 47 from 41 with increment 3. Film changes at least 256 codes in 97.45 percent of the enabled image TIFF RGB values and 99.24 percent of its PNG RGB values in both commands. The disabled image stays on the no-film route. Pass 49 assertions and verify the original catalog and all nine recipes. The twelve compact files total 9,763,805 bytes and are removed after verification."
       ],
       "evidence_paths": [
+        ".test-results/native-mask-recovery-20261129/recipe-delivery.log",
+        ".test-results/native-mask-recovery-20261129/host-signatures.log",
+        ".test-results/native-mask-recovery-20261129/compile67.log",
+        ".test-results/native-mask-recovery-20261129/compile69.log",
         "NativePanel/SpektraFilmTool.cs",
         "NativePanel/SpatialPreview.cs",
         "README.md",
@@ -2174,7 +2227,7 @@
         "Current interleaved render reuse requires a fresh compatible set and headroom for at most 256 MiB of retained frame buffers. Larger frames, low-memory cases and recovery jobs develop independently. Measure pressure and larger frame reuse before changing this policy. The licensed version 5 fixture covers interruption before publication at native development, recipe-specific settings changes, and numbered recovery. The licensed version 4 fixture covers reconciliation of a file published just before restart.",
         "The wider location token matrix, tiling and other format and quality settings remain open. Both commands match the native shared Job Name, Subfolder and nested Counter on licensed 16.4.6 for single-photo and two-recipe exports. Verify shared-token recovery across restarts and behaviour on newer licensed hosts. Direct NTFS batch Overwrite, duplicate-path ordering, identity-checked restart, numbered Overwrite and mixed Skip and Overwrite are verified. Cover additional filesystems and exact licensed host builds. Extend multi-folder checks to native confirmation, different filesystem and alias cases, and the outstanding interrupted retry in VE-13.",
         "Determine whether the first existing-folder TIFF's repeatability outlier has a reproducible cause. Preserve the November 28 comparison rather than repeating the unchanged fixture.",
-        "Verify editable guides with a licensed Studio or Enterprise document and selected native PSB recipes on an admitted Capture One 16.7 host. Cover 16.7 mask export metadata, watermark tokens, output profiles, post-film Screen and Print sharpening, remaining delivery settings and sidecars. Direct single-photo overwrite is verified on local NTFS, while redirected destinations still require explicit Save approval."
+        "Verify editable guides with a licensed Studio or Enterprise document and selected native PSB recipes on an admitted Capture One 16.7 host. Implement editable PSD/PSB mask alpha channels and qualify them on a licensed host with that feature. The current adapter discloses their omission. Cover watermark tokens, output profiles, post-film Screen and Print sharpening, remaining delivery settings and sidecars. Direct single-photo overwrite is verified on local NTFS, while redirected destinations still require explicit Save approval."
       ],
       "original_acceptance_tests": [
         "Table-driven JPEG, PNG, TIFF 8/16-bit, unknown-format, custom ICC, image-folder/custom-folder/subfolder/token/suffix and duplicate-name cases.",
@@ -3138,6 +3191,7 @@
       "status": "implemented",
       "implemented": [
         "Floating bounds are persisted at close/dispose and restored with an offscreen fallback; quality preferences are independent of looks.",
+        "On licensed Capture One 16.4.6 the native Float Tool action can start with the inspector collapsed. Dock Tool expands the restored panel and selects Spektrafilm even while another native tool tab is selected. The same panel and look survive. See the 25-check inspector header fixture.",
         "Stable section keys persist comparison-independent expand/collapse state. Nested events leave ancestor state intact. Floating scroll and bounds survive reopen; the isolated store test covers legacy and future preference data.",
         "Launcher and licensed fixtures can now bind one exact data directory for both saved looks and layout. Fixture section persistence was exercised without writing the ordinary panel preference file.",
         "The actual Capture One floating DockableWindow is fitted inside its current monitor work area without replacing the tool controls. Placement is stored before WPF destroys the native window. The same panel docked, reopened at the fitted position, and docked again on both licensed launches. Pure contracts also cover an oversized window, negative monitor coordinates and invalid work areas.",
@@ -3155,6 +3209,7 @@
         ".test-results/host-viewer-histogram-20261120/host-smoke.log",
         "NativePanel/FloatingWindowBounds.cs",
         "qa/HostSmoke/FloatingHost.cs",
+        ".test-results/host-inspector-header-fixed-20261130/inspector-header.log",
         ".test-results/contracts-floating-and-logs-20261120/ViewerContracts.log",
         ".test-results/host-floating-save-before-close-20261120/host-smoke.log",
         ".test-results/host-native-export-hidden-and-floating-20261120/host-smoke.log",
@@ -3269,8 +3324,10 @@
       "id": "RC-14",
       "title": "Cache pipeline milestones by parameter dependency graph",
       "priority": "P2",
-      "status": "partial",
+      "status": "implemented",
       "implemented": [
+        "Close the bounded cache item after paired native print-slider measurements on Nikon NEF, Canon CR3 and Fujifilm RAF with a settled 2048px Viewer. All 12 crossover edits on a warm worker verified the requested hit or miss and identical displayed bytes at native RGB16 input. Miss/hit median milliseconds: Nikon 104.44/89.32, Canon 89.19/133.23, Fujifilm 99.04/59.72. Two samples per condition describe this run. Previous mutation, fixed-source parity, memory and scanner benchmarks remain in force.",
+        "Run four renderer entry points and 97 cached versus recomputed scanner replies with Khronos synchronization validation active. Let the validation client supply an inherited, dedicated reply pipe while preserving the standalone stdout protocol. All float, packed and tiled comparisons matched byte for byte. Run smoke.py with --validation-transport --scanner-cache.",
         "The Vulkan renderer keeps one metering value for the immutable developed source revision, dimensions, input colour and meter method. Both full and tiled paths reuse it. A mutable or unidentifiable source runs the original measurement.",
         "Sixteen full/tiled fixture renders matched fresh computations byte for byte. Changes to source, input profile and metering method invalidate the value. Print and unrelated stock changes reuse it. A 100-request sweep found 99 reuse hits and stable bounded worker allocations.",
         "The first measured metering stage took 0.851–1.540 ms in these fixtures. The 1200 × 800 worker median/p95 changed from 10.26/10.85 ms to 9.69/10.16 ms. The 4095 × 2731 end-to-end worker median was effectively unchanged.",
@@ -3289,6 +3346,9 @@
         "Retain the linear print result before glare and MTF in existing full-frame GPU scratch. Glare, MTF and sharpening can update without rerunning eligible print work. Fall back to the earlier scanner cache if the required buffers cannot coexist. A physical Vulkan cache mutation matrix matches 97 recomputed replies byte for byte, with unchanged scratch on every case. The paired 21-request RTX 3090 MTF benchmark at 6 MP matches every hash and scratch report. Warm worker median and p95 fall from 34.94/36.32 ms to 24.18/25.39 ms while skipping 45 passes in the stacked optics case. In the licensed 115-check Viewer run, real MTF and glare edits both hit the print checkpoint, paint the changed result, and preserve the donor catalog."
       ],
       "evidence_paths": [
+        ".test-results/print-cache-raw-20261129/native-print-cache.json",
+        ".test-results/print-cache-raw-20261129/first.passed",
+        ".test-results/audit-transport-recovery-20261129/validation-final.log",
         "upstream-ofx/src/SpektraVulkanRenderer.cpp",
         "upstream-ofx/src/SpektraRenderer.h",
         "ofx-still-renderer/smoke.py",
@@ -3327,8 +3387,7 @@
         ".test-results/host-post-print-scanner-20261129/host-smoke.log"
       ],
       "remaining_work": [
-        "Run paired native print-slider timings on displayed frames with additional RAW sources. The installed 16.4.6 fixture measures actual paint and proves Production reuse on one DNG. Use GPU timestamps where supported for individual stage attribution.",
-        "Shelve the optional synchronization validation repeat until the test harness can isolate Vulkan layer diagnostics from the binary worker reply. The environment-based activation reported VALIDATION-SETTINGS into stdout and the separate layer settings and log configuration still yielded a diagnostic prefix in the reply stream. The ordinary physical Vulkan smoke and exact recomputation matrix pass."
+        "The bounded cache implementation and the requested multi-RAW native paint comparison are complete. Per-dispatch GPU timestamp attribution when available and representative release performance budgets remain wider RC-16 / RQ-09 work."
       ],
       "original_acceptance_tests": [
         "Parameter mutation invalidation matrix",
@@ -3409,6 +3468,7 @@
       "status": "implemented",
       "implemented": [
         "Launcher CheckOnly/runtime manifest verification and explicit export-bridge warning improve launch diagnostics.",
+        "Add a Windows catalog chooser with Capture One recents, pinned catalogs, search and removal from the list. Catalog history is separate from catalog databases, backups and saved looks. Successfully creating a Capture One process adds the catalog to recents through the existing checked launch path. Pass 22 Windows PowerShell 5.1 dialog and history assertions and 101 private installer assertions. The exact desktop snapshot passes the installed 16.4.6 and Vulkan preflight. The new chooser has no end-to-end host launch receipt because a regular Capture One session was open.",
         "Every launcher session now has an atomic status record tied to its random session ID, Capture One PID and exact active host version. The optional bounded wait reads only that process and session and distinguishes absent startup, delayed catalog, unsupported host, inaccessible catalog and hook failure.",
         "Tool readiness, native Export binding and Viewer health update separately. The disposable host reported a disabled Viewer, a missing renderer, abrupt termination of its actual in-flight Vulkan worker, and unavailable native Export for each malformed binding.",
         "The production readiness reader observed two genuine startup sessions (120 first-launch and 123 restart assertions). The corresponding ordinary Capture One launch opened the same disposable catalog without any Spektrafilm startup report. The original database hash stayed unchanged.",
@@ -3446,6 +3506,7 @@
       "priority": "P2",
       "status": "partial",
       "implemented": [
+        "Add a licensed three-RAW comparison for the complete print-slider-to-displayed-frame path. The 12 edits use the same 0 to +0.4 EV gesture, warm worker and immutable RGB16 source in both conditions. All requested cache hits and misses were confirmed by renderer telemetry. Canon was slower with reuse in this sample. Keep the measurements descriptive pending larger hardware qualification.",
         "Tracked pure/GPU/host probes establish initial correctness evidence and retain explicit skipped prerequisites.",
         "Windows worker benchmark saves per-request transport wall time, renderer stages and Vulkan allocations, working-set/commit samples, cold request versus reused-source edit percentiles, and renderer fingerprint in machine-readable JSON.",
         "Added an opt-in native RAW quality matrix for four actual cameras and four working spaces, with raw frame and independent colour metrics written as machine-readable evidence.",
@@ -3462,6 +3523,7 @@
         "Separate the worker benchmark into cold, warm resident-source and warm replacement-source cohorts. The opt-in reference comparison requires the same measured Vulkan adapter and heap, case options, parameter contract, source sequence, and exact frame hashes. Validate p50 and p95 with 25 percent plus 15 ms headroom and sampled memory with 20 percent plus 64 MiB headroom. Two physical Vulkan runs of 25 requests per route pass for stacked effects at 1200 by 800. Reject altered pixels, timing, adapter, options, source sequence and undersampled data. Existing per-request reports remain available."
       ],
       "evidence_paths": [
+        ".test-results/print-cache-raw-20261129/native-print-cache.json",
         "tests",
         "ofx-still-renderer/smoke.py",
         "qa/HostSmoke",
@@ -3871,6 +3933,7 @@
       "status": "partial",
       "implemented": [
         "Added explicit, panel-local Copy selected settings and Apply copied settings actions. Apply intersects the originally copied sections and the current checkbox choices and targets the captured primary native variant.",
+        "New variants start with film disabled in selection, Viewer and native Export routing. The standard native Copy command captures the current existing Spektrafilm look for quick Apply. Dedicated Copy Look saves a private copy and Apply Look handles one or several selected variants through the same guarded journal and native Undo. The licensed launch/restart passed 29/22 checks, with exact copied settings, declined Apply, two-photo Undo, native copy clearing an older film copy from an untouched source, and explicit off surviving reopen. The focused harness activated the shortcut's dispatcher action. A physical keystroke and first-class native Apply still need separate qualification.",
         "Live WPF Copy and Apply between two variants preserved source look, destination master, optics and native Grain. A single named Capture One Undo restored the complete destination look. The 139 first-launch and 142 restart checks passed, with the source database unchanged.",
         "The opt-in Apply to selected variants action snapshots up to 1,000 native UUIDs before confirmation, validates selected sections against each saved baseline and commits each changed look using the existing atomic store. The panel reports progress and can stop before the next write. Changed baselines and pending saves are refused. Failed optional writes schedule no background retry. One named Capture One Undo and Redo cover the successfully saved group.",
         "The licensed four-RAW fixture passed 25 launch and 19 restart assertions. It changed the selection after capture, preserved source and unselected looks, retained separate master settings, optics and grain, exercised real native Undo and Redo, and stopped with exactly one committed look. Restart matched all four serialized looks. A 281-assertion state campaign includes 1,000 durable target writes, group Undo and Redo, conflict refusal and optional-write failure.",
@@ -3909,6 +3972,9 @@
         ".test-results/host-clone-ordered-siblings-verified-20261128/independent-same-raw-clones.json",
         ".test-results/clone-siblings-state-20261128.log",
         "NativePanel/LookClipboard.cs",
+        "NativePanel/NativeLookShortcuts.cs",
+        "qa/HostSmoke/NativeQuickLook.cs",
+        ".test-results/host-quick-look-single-20261130/host-smoke.log",
         ".test-results/host-cross-catalog-copy-20261128/host-smoke.log",
         ".test-results/cross-catalog-copy-state-20261128.log",
         ".test-results/clipboard-host-shape-20261128",
@@ -3970,6 +4036,7 @@
       "status": "partial",
       "implemented": [
         "Ordinary launches keep Capture One’s existing workspace selection while they initialize the attached Spektrafilm tool, Viewer and Export bridge. An explicit -ShowTool or desktop shortcut request selects it once.",
+        "Use native content sizing for the Spektrafilm inspector. Before the fix, the native chevron and Dock Tool both completed internally but left the container at 24 pixels. The licensed 16.4.6 fix verifies the same saved look and native paint during collapse, expand, float and dock. The restored container measured 594 pixels, and a subsequent toggle reopened it normally.",
         "The production slot selector refuses all 18 occupied native IDs and selects only an available registered custom position. The real workspace contains one attached instance. Tests do not populate the user’s saved workspace with extra tabs.",
         "Licensed ordinary mode passed 197 initial and 201 restart assertions. An explicit tool-show launch passed 196 checks with a copied catalog.",
         "Verify exactly one attached tool after removing the live palette entry in the fixture and after Capture One's actual Default workspace menu command. Both native effect export routes remain connected after Default and the original workspace files verify.",
@@ -3982,6 +4049,9 @@
       "evidence_paths": [
         "NativePanel/StartupHook.cs",
         "Start-Spektrafilm.ps1",
+        "qa/HostSmoke/NativeToolHeader.cs",
+        ".test-results/host-inspector-header-before-20261130/inspector-header.log",
+        ".test-results/host-inspector-header-fixed-20261130/inspector-header.log",
         ".test-results/host-workspace-selection-20261120/host-smoke.log",
         ".test-results/host-workspace-explicit-20261120/host-smoke.log",
         ".test-results/host-default-workspace-reset-20261121/host-smoke.log",
@@ -4196,6 +4266,8 @@
       "priority": "P2",
       "status": "partial",
       "implemented": [
+        "Report GPU admission waits before sending source pixels. Native Export with Previous Settings on licensed 16.4.6 displayed the wait, retained the accepted job, and canceled it without writing an image or stopping the competing process. All 19 host assertions passed, all nine recipes matched their backups, and the donor catalog remained unchanged. A separate Windows run passed 228 renderer contracts. The peer imposed a controlled limit on the actual Viewer heap. The settled Viewer also displays the wait using its existing refresh timer. A 21-check licensed run held the queue through an export cancellation and a film exposure edit. On release the current frame for +0.7 EV reached the native viewer attachment without another edit. No images were written. Both runs preserved the donor catalog and nine recipe backups.",
+        "The smaller licensed retry fixture independently identified a native model mismatch on the second RAW while the original file digest agreed. It refused publication. Preserve the prior stop rule and wait for evidence explaining that native model difference.",
         "Starting image export cancels pending previews, pauses refresh and separates export status; preview refresh resumes afterward.",
         "Image and LUT output share the panel output slot. Both retire active and idle Viewer workers and await process exit before starting new GPU work. Preview resumes from the latest queued controls when the output slot releases. Real Vulkan worker PIDs and exclusion verified live.",
         "The synchronized worker benchmark measures serialized and overlapped 6 MP packed Viewer and 24 MP float export on RTX 3090 with stacked optics. All 24 paired replies match their serial SHA-256. Warm Viewer p50/p95 grows from 117/118 to 194/198 ms, and export from 1,574/1,590 to 1,674/1,682 ms. This isolates worker transport and optics before adding cross-context admission.",
@@ -4211,6 +4283,11 @@
         "Use the same heap queue for measured idle Viewer leases from independent Windows hosts. Low-priority warmup waits without requesting retirement. An edit racing an already requested retirement releases the old worker and can negotiate a fresh process. The physical same-host test waits for the active frame to finish before reclaiming and refreshes GPU admission after exit. The cross-process pressure regression retains byte-exact replies during paired 6 MP preview and 60.22 MP float output. Licensed 16.4.6 passes 114 Viewer stress assertions on launch and restart and 106 native multi-recipe export assertions."
       ],
       "evidence_paths": [
+        ".test-results/host-export-queue-peer-20261129/native-gpu-queue.json",
+        ".test-results/host-viewer-after-gpu-queue-20261129/native-gpu-queue.json",
+        ".test-results/queued-export-20261129/renderer-contracts.log",
+        "qa/HostSmoke/NativeGpuQueue.cs",
+        ".test-results/host-compact-recipe-recovery-20261129/panel.log",
         "NativePanel/SpatialPreview.cs",
         "NativePanel/ExportOperation.cs",
         "NativePanel/OpticalRenderer.cs",
@@ -4270,7 +4347,7 @@
         ".test-results/host-shared-idle-export-20261128/native-multi-recipe.json"
       ],
       "remaining_work": [
-        "Collect a synchronized, unheld p50/p95 comparison using the cross-process scheduler across more GPUs, parent memory, tile allocations and cancellation stages. Verify the queue-stage change under deliberate cross-process pressure in the licensed Viewer and export routes.",
+        "Collect a synchronized, unheld p50/p95 comparison using the cross-process scheduler across more GPUs, parent memory, tile allocations and cancellation stages. Controlled cross-process queue status, cancellation and recovery were verified in the licensed Viewer and native Export.",
         "Verify the naturally occurring in-development counter update as distinct from the earlier before-development wait, and measure normal, masked and sidecar source comparison overhead. Extend physical coverage to additional mask families, including luma and repair layers, and independently verify external profile-library changes and a same-ID LCC payload change. Pending edits, missing handles, unresolved local profiles, an unavailable lock and changed checksums keep the strict export guard.",
         "Shelved after recurrence. The audit.34 drain change and the normalized native-model comparison in audit.35 improved single-photo handling. The November 28 Image Folder batch attempts still observe a spontaneous high-resolution-only revision advance before the first native development and refuse publication. Keep the input checks and preserve the recorded evidence."
       ],
@@ -4378,6 +4455,7 @@
       "priority": "P2",
       "status": "partial",
       "implemented": [
+        "November 29 live GitHub check found only fork PR 2. It targets experimental/unchecked-capture-one and reports CodeRabbit. It cannot verify the audited fork PR workflow.",
         "Least-permission Windows public contract workflow and separate opt-in host/GPU paths are tracked.",
         "Observed GitHub Windows contracts success run43916882324 on ffc4819; no secrets or licensed host binaries are required.",
         "Public Windows contracts now run on separate Server 2022 and Server 2025 runners with read-only permissions and no persisted checkout credentials.",
@@ -4546,6 +4624,10 @@
       "priority": "P2",
       "status": "partial",
       "implemented": [
+        "Cancel an accepted native Export job while it is waiting for GPU admission. The native 16.4.6 fixture observed the queue message and enabled Cancel button then verified the original job ID and destination in a Canceled receipt, no image file and the other process still running.",
+        "Hold the per-job Windows mutex across publication proof, the native counter callback and the completed receipt. A separate real process cannot enter the callback while its peer is holding it. 21 Windows recovery checks pass. Licensed 16.4.6 verified actual native Export and Export with Previous Settings, stopped after publication, then stopped a second time immediately after Capture One accepted counter 44 and before the receipt completed. On the third launch the host counter was 0; one confirmation restored 44 without rendering again. RGB48 pixels, applied film, recipe ICC, original job ID, unchanged TIFF, all nine recipes and donor catalog verified. The three phases passed 23, 18 and 30 checks.",
+        "Both views of the same document now re-read single and batch recovery together when idle. Reconciling a published file and discarding an interrupted batch clear the actions in all subscribed views. A delayed discard checks the current saved batch ID under the journal lock. Nine focused Windows checks cover shared activity notifications, publication, stale confirmation and late attachment, alongside the eight existing recovery-input checks. The panel compiled with zero warnings. Floating and docked WPF interaction still needs a licensed gesture check.",
+        "On resume, hash and hold the 17 renderer assets once per accepted attempt. Each pending film output verifies the leased paths before rendering. A batch with a retry descriptor now rechecks its native source model around RAW development, including jobs without reusable pixels. Report original file, native model and delivery mismatches independently. Eight Windows recovery-input checks pass. A 16.4.6 two-RAW fixture passed 18 checks before intentional termination, recorded one 17-file fingerprint across three pending entries on resume, rejected the changed delivery and refused the second RAW when its native model differed. The end-to-end recovery fixture failed at that existing blocker. The one published image was 547347 bytes. Keep the multi-RAW acceptance open.",
         "Image export has dedicated visible cancel/status controls outside the enabled look-control subtree.",
         "After the user approves an output path, atomically store the variant, immutable destination and real export stage. The panel reports waiting, native development, film rendering and encoding. Completion, cancel and failure are distinct terminal outcomes. Reopening displays the most recent durable outcome or unfinished export.",
         "Each accepted export has its own receipt. Tests prove a late completion cannot replace the newer job, malformed history stays preserved and unavailable progress storage does not change an authorized output transaction.",
@@ -4591,6 +4673,14 @@
         "Replace the modeled released-stage fixture with a real Windows process stop inside the exact writer boundary. The disposable child uses the guarded production 16-bit TIFF encoder, writes its verified receipt, releases the delete disposition and closes the stage. A test-only hook pauses before rename. The parent independently verifies the surviving stage and the old output, refuses cleanup while the writer is alive, then terminates it. The reopened journal preserves changed stages, same-byte replacements, hardlinks, the prior TIFF, source and unrelated sibling. It removes only the abandoned stage with the original identity and checksum, and keeps the interrupted receipt available. Pass 12,764 Viewer and export assertions. The pause hook is absent from the shipping panel."
       ],
       "evidence_paths": [
+        ".test-results/host-export-queue-peer-20261129/native-gpu-queue.json",
+        ".test-results/host-counter-boundary-20261129/published-native-export-restart.json",
+        ".test-results/host-counter-boundary-20261129/counter.passed",
+        ".test-results/host-counter-boundary-20261129/host-smoke.log",
+        ".test-results/shared-export-recovery-20261129/result.json",
+        ".test-results/host-compact-recipe-recovery-20261129/host-smoke.log",
+        ".test-results/host-compact-recipe-recovery-20261129/panel.log",
+        ".test-results/host-compact-recipe-recovery-20261129/failed.txt",
         "NativePanel/SpatialPreview.cs",
         "NativePanel/ExportOperation.cs",
         "NativePanel/ExportJobJournal.cs",
@@ -4726,7 +4816,7 @@
       "remaining_work": [
         "Extend verified retry tests to other mask families and external camera ICC files resolved through the native profile library. Verify remaining native interruption stages, including the specific OS and publication boundaries below. Extend restart fingerprint coverage beyond the demonstrated metadata timestamp case. Verify re-rendering of the interrupted image after a changed film setting is restored. Fresh multi-recipe approval under VE-02 reuses verified source and renderer asset hashes. Restarted jobs continue to recalculate their fingerprints. End-to-end preparation on large network-backed originals remains unmeasured.",
         "Test genuine disk-full and OS or power interruption. The real Windows writer is verified before and after delete-disposition release and before final rename in a disposable child process. Storage without reliable file identity or disposition support still needs coverage. Verify native notification presentation across Windows focus and notification settings. Preflight errors remain modal before acceptance.",
-        "Cover additional batch publication timing cases and a hard stop immediately after numbered single-photo recovery updates the native counter. The numbered and unnumbered TIFF checks, token-path batch reconciliation and retained Skip are verified. The multi-folder run verifies independent restart rendering and the same retained Skip. The interruption before publication still fails its restored-look retry. Shelve that check after recurrence. The restored Nikon look has a matching delivery fingerprint and original RAW, while the native fingerprint differs and the field comparison identifies only highresProcessCounter."
+        "Cover additional batch publication timing cases. The licensed hard stop immediately after numbered single-photo recovery updates the native counter is verified. The numbered and unnumbered TIFF checks, token-path batch reconciliation and retained Skip are verified. The multi-folder run verifies independent restart rendering and the same retained Skip. The interruption before publication still fails its restored-look retry. Shelve that check after recurrence. The restored Nikon look has a matching delivery fingerprint and original RAW, while the native fingerprint differs and the field comparison identifies only highresProcessCounter."
       ],
       "original_acceptance_tests": [
         "Close dialog during each stage: documented continuation/cancellation and no dangling native command.",
@@ -4746,6 +4836,7 @@
       "priority": "P3",
       "status": "partial",
       "implemented": [
+        "Qualify an offline backup and restore of one self-contained session created by licensed 16.4.6. The test leases every ordinary file against writes and replacement, checks SQLite integrity, resolves registered image paths inside the root, and publishes to a new archive. Restored the original DNG, native database and cache, empty directories and two synthetic adjustment sidecars. All six files matched SHA-256. A transaction sidecar, active writer and external folder were refused. Scratch archives and copies were retired after verification.",
         "Verified two byte-identical disposable Capture One catalogs share an isolated plugin data root while keeping different durable looks for the same native document UUID, variant UUID, RAW path and catalog basename.",
         "Four licensed launches passed 22, 25, 25 and 25 assertions. Opposite film exposure edits persisted independently. WPF drew the correct settled bitmap and native full-size RGB48 export produced the expected distinct output after both restarts. Original catalog and RAW hashes matched.",
         "An installed-assembly metadata probe identified ICaptureOneDocument identity and lifecycle, ISessionDocument folder selectors and DocumentManager's open-document enumeration without creating a session.",
@@ -4756,6 +4847,12 @@
         "Pass 39 licensed in-session checks for actual native Export while switching two approved catalog windows. The native Export dialog in A and Previous Settings in B independently export the same selected variant to RGB16 TIFF at 960 by 640 with the exact selected sRGB ICC. Distinct film exposures change 99.3% of 4,284 sampled RGB values by more than four codes. The second export preserves both saved looks and the first file. The two images total 8.8 MiB. The runner uses a uniquely named disposable recipe and verifies all nine originals and the donor after completion. One earlier fixture changed an original recipe and all nine checksums verified after restoring it from backup."
       ],
       "evidence_paths": [
+        ".test-results/session-backup-final-20261129/session-backup.json",
+        ".test-results/host-session-restore-focused-20261129/host-smoke.log",
+        ".test-results/host-session-restore-focused-20261129/failed.txt",
+        ".test-results/host-session-restore-focused-20261129/proof-settings-receipt.json",
+        ".test-results/host-session-restore-20261129/failed.txt",
+        "qa/session-backup-check.py",
         "qa/HostSmoke/CatalogIsolation.cs",
         "qa/HostSmoke/Run-HostSmoke.ps1",
         ".test-results/host-catalog-isolation-painted-20261120",
@@ -4780,7 +4877,7 @@
       ],
       "remaining_work": [
         "Shelve a third independent close attempt for the two approved exact copies. Native CloseDocument and the real WinForms Close both stalled after in-session verification. Clean close and reopen for the two approved catalogs remain open.",
-        "Verify a physical tethered-camera arrival and a safe scoped session backup before approving sessions. Actual native session creation, independent window lifetime and a filesystem RAW arrival are verified while the session is unapproved."
+        "The offline scoped backup and restore passed for one closed self-contained 16.4 Session. A focused licensed run created and closed a real Session with a +0.75 EV native edit, but its folder contained only the database, DNG and two preview-cache files. The restore refused the missing .cos. Native reopen of an actual adjustment sidecar remains unverified. Resume with an independently confirmed native sidecar, or a documented native edit/commit that creates one before close. The scoped fixture now skips the old unrelated catalog CloseDocument stall. Physical tethering and external Session folders also remain open."
       ],
       "original_acceptance_tests": [
         "Two disposable documents with same filenames/variant-like identities never share state or viewer/export output.",
@@ -4798,8 +4895,8 @@
   ],
   "counts": {
     "total": 70,
-    "implemented": 45,
-    "partial": 25,
+    "implemented": 46,
+    "partial": 24,
     "pending": 0
   },
   "last_reconciled": "2026-11-29",

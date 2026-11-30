@@ -73,6 +73,26 @@ internal static class NativeRecipeContentCredentials<TRecipe>
     }
 }
 
+internal static class NativeRecipeMaskChannels<TRecipe>
+{
+    private static readonly Func<TRecipe, bool> Included = Bind();
+
+    internal static bool Requested(TRecipe recipe, string format) =>
+        format is ("Psd" or "Psb") && Included(recipe);
+
+    private static Func<TRecipe, bool> Bind()
+    {
+        var contract = typeof(TRecipe).GetInterfaces().Prepend(typeof(TRecipe))
+            .SingleOrDefault(type => type.Name == "IMetadataProcessingSettings");
+        // 16.4 has the metadata interface but predates mask channel export.
+        var property = contract?.GetProperty("IncludeMasksAsAlphaChannels", BindingFlags.Public | BindingFlags.Instance);
+        if (property is null) return static _ => false;
+        if (property.PropertyType != typeof(bool) || property.GetMethod is null || property.GetIndexParameters().Length != 0)
+            throw new InvalidOperationException("Capture One’s Export Recipe mask channel setting has an unsupported shape.");
+        return property.GetMethod.CreateDelegate<Func<TRecipe, bool>>();
+    }
+}
+
 internal sealed class NativeBitmapMetadata<TDestination>
 {
     private readonly FieldInfo? author;

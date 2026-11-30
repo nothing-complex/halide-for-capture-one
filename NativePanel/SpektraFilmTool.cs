@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -22,6 +23,7 @@ using P1.C1.Components.Docking.WPF.Floating;
 using P1.C1.Components.InspectorTools;
 using P1.C1.Controls.Inspector.Dummy;
 using P1.C1.Core.DestinationProcessing;
+using P1.C1.Core.Adjustments;
 using P1.C1.Core.Interfaces;
 using P1.C1.Core.Messaging;
 using P1.C1.Core.ModelEntities;
@@ -57,6 +59,10 @@ internal static class SpektraFilmTool
             tool.SetProperties(new Dictionary<string, object>());
             initialize.Invoke(tool, new object[] { hosted.DockedContent, EmptyInspectorToolContentViewModel.Instance, header });
             tool.DockingLogic.DockableArea = DockableArea.ScrollableArea;
+            // The dummy tool defaults to a constrained height. After collapse it can
+            // keep the header height when the inspector expands or regains content.
+            tool.DockingLogic.ConstrainHeight = false;
+            tool.DockingLogic.SizeOption = default;
             // Move the content between windows without registering the dummy tool as a native workspace tool.
             tool.DockingLogic.CanDragDrop = false;
             return hosted;
@@ -77,6 +83,8 @@ internal static class SpektraFilmTool
         private readonly System.Windows.Forms.Form mainWindow;
         private readonly LookPanel panel;
         private NativeVariantCloneHook? cloneHook;
+        private NativeLookShortcuts? lookShortcuts;
+        private AdjustmentsClipboard? nativeClipboard;
         private DockableWindow? floating;
         private ScrollViewer? floatingScroll;
         private HwndSource? floatingSource;
@@ -112,6 +120,9 @@ internal static class SpektraFilmTool
         internal void LoadControls()
         {
             panel.InitializeControls();
+            if (disposed) return;
+            lookShortcuts ??= new NativeLookShortcuts(mainWindow, panel.Dispatcher, panel.CopyQuickLook, panel.BeginApplyQuickLook);
+            BindNativeCopy();
             if (cloneHook is not null || disposed) return;
             try { cloneHook = new NativeVariantCloneHook(mainWindow, panel.Document, panel.CaptureCloneLook,
                 panel.SaveClonedLook, panel.ReportCloneStatus); }
@@ -119,6 +130,29 @@ internal static class SpektraFilmTool
             {
                 StartupHook.Log("Could not bind the native Clone command: " + error.GetBaseException().Message);
             }
+        }
+
+        private void BindNativeCopy()
+        {
+            if (nativeClipboard is not null) return;
+            try
+            {
+                var program = mainWindow.GetType().Assembly.GetType("P1.C1.Program");
+                nativeClipboard = program?.GetField("s_adjustmentsClipboard", BindingFlags.Static | BindingFlags.NonPublic)
+                    ?.GetValue(null) as AdjustmentsClipboard;
+                if (nativeClipboard is not null) nativeClipboard.PropertyChanged += OnNativeClipboardChanged;
+            }
+            catch (Exception error)
+            {
+                StartupHook.Log("Could not follow Capture One Copy Adjustments: " + error.GetBaseException().Message);
+            }
+        }
+
+        private void OnNativeClipboardChanged(object? sender, PropertyChangedEventArgs args)
+        {
+            if (!disposed && panel.Dispatcher.CheckAccess() && args.PropertyName == nameof(AdjustmentsClipboard.Entries)
+                && nativeClipboard is { } clipboard)
+                panel.RememberNativeCopy(clipboard.SourceUUID);
         }
         internal bool LookRecoveryPending => panel.HasPendingLookWrites || panel.AwaitingLookRead;
         internal void CheckSelectionAndSave()
@@ -303,7 +337,7 @@ internal static class SpektraFilmTool
             }
         }
 
-        private static DockableWindow CreateFloatingWindow(ScrollViewer scroll, LookPanel panel)
+        private DockableWindow CreateFloatingWindow(ScrollViewer scroll, LookPanel panel)
         {
             var layout = new DockPanel
             {
@@ -327,8 +361,13 @@ internal static class SpektraFilmTool
             {
                 Background = DefaultConstants.CaptureOneBrushHeaderBackground,
                 DataContext = new InspectorToolHeaderViewModel(StartupHook.ProductName,
-                    argActionMenuGenerator: new PanelActionMenu(() => "Dock Tool", window.Close, panel)),
+                    argActionMenuGenerator: new PanelActionMenu(() => "Dock Tool", () =>
+                    {
+                        window.Close();
+                        if (window.IsClosed && !disposed) StartupHook.ShowDockedTool(this);
+                    }, panel)),
             };
+            if (lookShortcuts is { } shortcuts) window.PreviewKeyDown += shortcuts.OnFloatingKeyDown;
             // The Inspector header handles its action-menu input before it reaches this handler.
             header.MouseLeftButtonDown += (_, args) =>
             {
@@ -374,7 +413,10 @@ internal static class SpektraFilmTool
                 return;
             RestoreDock(window);
             if (!disposed)
+            {
+                Tool.DockingLogic.Collapsed = false;
                 StartupHook.Log($"{StartupHook.ProductName} panel is docked.");
+            }
         }
 
         private void SaveFloatingPlacement(DockableWindow window, bool open)
@@ -419,6 +461,8 @@ internal static class SpektraFilmTool
             public IEnumerable<IMenuItemViewModel> Generate()
             {
                 yield return new CommandMenuItemViewModel(label(), action);
+                yield return new CommandMenuItemViewModel("Copy Spektrafilm Look", panel.CopyQuickLook);
+                yield return new CommandMenuItemViewModel("Apply Spektrafilm Look", panel.BeginApplyQuickLook);
                 if (panel.HasPendingLookWrites)
                     yield return new CommandMenuItemViewModel("Retry look save", panel.RetryPendingLookWrites);
                 yield return new CommandMenuItemViewModel("Copy support details", panel.CopySupportDetails);
@@ -437,6 +481,10 @@ internal static class SpektraFilmTool
             workspaceManager = null;
             workspaceLayoutUpdate?.Abort();
             workspaceLayoutUpdate = null;
+            lookShortcuts?.Dispose();
+            lookShortcuts = null;
+            if (nativeClipboard is not null) nativeClipboard.PropertyChanged -= OnNativeClipboardChanged;
+            nativeClipboard = null;
             try { cloneHook?.Dispose(); }
             finally
             {
@@ -464,6 +512,8 @@ internal static class SpektraFilmTool
         private readonly ComboBox paper = new() { DisplayMemberPath = nameof(Stock.Label) };
         private readonly PanelChoices panelChoices = new(Path.Combine(PanelPreferences.UserDataDirectory(), "Stock favourites and recent presets.json"), StartupHook.Log);
         private readonly LookClipboard lookClipboard = new(Path.Combine(PanelPreferences.UserDataDirectory(), "Copied Spektrafilm settings.json"));
+        private static CopiedLook? nativeCopiedLook;
+        private static bool nativeCopiedLast;
         private readonly ComboBox spectralMethod = new() { DisplayMemberPath = nameof(Stock.Label) };
         private readonly ComboBox filmPushPullMode = new() { DisplayMemberPath = nameof(Stock.Label) };
         private readonly CheckBox scanInvert = new() { Content = "Invert negative scan", Margin = new Thickness(0, 5, 0, 2),
@@ -471,7 +521,7 @@ internal static class SpektraFilmTool
         private readonly CheckBox enableSpektraFilm = new()
         {
             Content = "Enable " + StartupHook.BrandName,
-            IsChecked = true,
+            IsChecked = false,
             Focusable = true,
             IsTabStop = true,
             Margin = new Thickness(0, 0, 0, 6),
@@ -552,6 +602,14 @@ internal static class SpektraFilmTool
             enableSpektraFilm.IsEnabled = false;
             var layout = new StackPanel { Margin = new Thickness(8, 5, 8, 9) };
             layout.Children.Add(enableSpektraFilm);
+            var quickLookActions = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var copyQuick = Button("Copy Look", () => { CopyQuickLook(); return Task.CompletedTask; });
+            copyQuick.ToolTip = "Copy Spektrafilm Look (Ctrl+Alt+C)";
+            var applyQuick = Button("Apply Look", () => ApplyQuickLookAsync(ConfirmBatchApply));
+            applyQuick.ToolTip = "Apply Spektrafilm Look (Ctrl+Alt+V)";
+            quickLookActions.Children.Add(copyQuick);
+            quickLookActions.Children.Add(applyQuick);
+            layout.Children.Add(quickLookActions);
             layout.Children.Add(saveError);
             recoverSavedLook = Button("Recover saved look…", TryRecoverSelectedLook);
             recoverSavedLook.Visibility = Visibility.Collapsed;
@@ -946,9 +1004,11 @@ internal static class SpektraFilmTool
                 {
                     if (ReadCopy() is { } entry && defaultLook is { } defaults)
                         await ApplyCopiedToSelectionAsync(entry.ToPreset(defaults), Selected() & entry.Sections, count =>
-                            MessageBox.Show($"Apply the copied Spektrafilm sections to {count:N0} selected variants?",
-                                StartupHook.ProductName, MessageBoxButton.OKCancel, MessageBoxImage.Question,
-                                MessageBoxResult.Cancel) == MessageBoxResult.OK);
+                        {
+                            if (count == 1)
+                                throw new InvalidOperationException("Select two or more variants, or use Apply copied settings for one variant.");
+                            return ConfirmBatchApply(count);
+                        });
                 }
                 catch (Exception error) { Report(error); }
             });
@@ -960,6 +1020,7 @@ internal static class SpektraFilmTool
                     try
                     {
                         lookClipboard.Write(look, sections);
+                        nativeCopiedLast = false;
                         status.Text = "Spektrafilm settings copied.";
                         applyBatch.IsEnabled = apply.IsEnabled = true;
                     }
@@ -1026,6 +1087,70 @@ internal static class SpektraFilmTool
             }
         }
 
+        private static bool ConfirmBatchApply(int count) =>
+            MessageBox.Show($"Apply the copied Spektrafilm settings to {count:N0} selected variants?",
+                StartupHook.ProductName, MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+
+        internal void CopyQuickLook()
+        {
+            try
+            {
+                if (CaptureCopySource() is not { } look)
+                {
+                    status.Text = "Select an image with a Spektrafilm look to copy.";
+                    return;
+                }
+                lookClipboard.Write(look, LookSections.All);
+                nativeCopiedLast = false;
+                status.Text = "Spektrafilm look copied.";
+            }
+            catch (Exception error) { Report(error); }
+        }
+
+        internal void RememberNativeCopy(Guid? source)
+        {
+            nativeCopiedLast = true;
+            nativeCopiedLook = null;
+            if (source is null || source == Guid.Empty) return;
+            try
+            {
+                if (CaptureCopySource(source) is { } look)
+                {
+                    nativeCopiedLook = LookClipboard.Capture(look, LookSections.All);
+                    status.Text = "Spektrafilm look copied. Press Ctrl+Alt+V to apply it.";
+                }
+            }
+            catch (Exception error) { StartupHook.Log("Could not copy the Spektrafilm look: " + error.GetBaseException().Message); }
+        }
+
+        private VariantLook? CaptureCopySource(Guid? expected = null)
+        {
+            if (!SyncSelection() || DisplayedVariant is not { } variant || (expected is { } source && variant != source)
+                || !enableSpektraFilm.IsEnabled)
+                return null;
+            var saved = looks.ReadOutcome(variant);
+            return !saved.ReadOnly && (saved.Look is not null || IsSpektraFilmEnabled) ? CaptureLook() : null;
+        }
+
+        internal async void BeginApplyQuickLook() => await ApplyQuickLookAsync(ConfirmBatchApply);
+
+        private async Task<int> ApplyQuickLookAsync(Func<int, bool> confirm)
+        {
+            try
+            {
+                if (disposed || defaultLook is not { } defaults) return 0;
+                var copied = nativeCopiedLast ? nativeCopiedLook : lookClipboard.Read();
+                if (copied is null)
+                {
+                    status.Text = "Copy a Spektrafilm look first.";
+                    return 0;
+                }
+                return await ApplyCopiedToSelectionAsync(copied.ToPreset(defaults), copied.Sections,
+                    count => count == 1 || confirm(count));
+            }
+            catch (Exception error) { Report(error); return 0; }
+        }
+
         private async Task<int> ApplyCopiedToSelectionAsync(LookPreset preset, LookSections sections, Func<int, bool> confirm)
         {
             if (disposed || batchWork is not null || sections == LookSections.None || defaultLook is not { } defaults)
@@ -1035,8 +1160,6 @@ internal static class SpektraFilmTool
             preset.Validate();
             var variants = HostProfile.CaptureSelectionSet(window, document)
                 .Select(item => (item.Variant.UUID, item.Variant.CoreImage?.UUID)).ToArray();
-            if (variants.Length < 2)
-                throw new InvalidOperationException("Select two or more variants, or use Apply copied settings for one variant.");
             UpdateHistoryGesture(false);
             using var work = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             batchWork = work;
@@ -1219,7 +1342,7 @@ internal static class SpektraFilmTool
         internal bool NeedsBatchLook(Guid variant)
         {
             var outcome = looks.ReadOutcome(variant);
-            return outcome.ReadOnly || outcome.Look?.Enabled != false;
+            return outcome.ReadOnly || outcome.Look?.Enabled == true;
         }
         internal Task<bool> ExportAsync(Window? owner) =>
             IsSpektraExportActive ? opticalPreview.ExportAsync(owner) : Task.FromResult(false);
@@ -1264,9 +1387,10 @@ internal static class SpektraFilmTool
             // Export only the enumerated state and version identities. The log,
             // variant, paths, metadata and control values stay on the computer.
             var display = opticalPreview.ReadDisplayPresentation();
+            var diagnostics = opticalPreview.ReadViewerDiagnostics(DisplayedVariant);
             return JsonSerializer.Serialize(new
             {
-                SchemaVersion = 6,
+                SchemaVersion = 7,
                 Build = version,
                 CaptureOne = LaunchHealth.HostVersion,
                 RendererProtocol = RendererProtocol.Version,
@@ -1276,6 +1400,8 @@ internal static class SpektraFilmTool
                 ViewerPresentation = new
                 {
                     Encoding = "sRGB",
+                    diagnostics.SourceBitDepth,
+                    LastFailure = diagnostics.LastFailure?.ToString(),
                     RecipeProofing = P1.C1.ApplicationSettings.Default.IsProofingRecipeSettings,
                     WindowsDisplaySource = display.Source.ToString(),
                     WindowsDisplayColorMode = display.Mode.ToString(),
@@ -1486,7 +1612,7 @@ internal static class SpektraFilmTool
                 {
                     var outcome = lookEdits.Load(variant, static () => Environment.TickCount64);
                     var saved = outcome.Look;
-                    ApplyControls(saved?.Look, saved?.Optics, saved?.Enabled ?? !outcome.ReadOnly, saved?.Grain ?? DefaultGrain);
+                    ApplyControls(saved?.Look, saved?.Optics, saved?.Enabled == true, saved?.Grain ?? DefaultGrain);
                     if (!outcome.ReadOnly)
                         lookEdits.AcceptLoaded(variant, CaptureLook());
                     if (outcome.Detail is { } detail)
@@ -2028,7 +2154,7 @@ internal static class SpektraFilmTool
                 options = available with { Films = SortStocks(available.Films, false), Papers = SortStocks(available.Papers, true) };
                 SetDefaults();
                 if (CurrentSettings() is { } initial)
-                    defaultLook = new VariantLook(initial, opticalPreview.CaptureSettings(), true, Grain: DefaultGrain);
+                    defaultLook = new VariantLook(initial, opticalPreview.CaptureSettings(), false, Grain: DefaultGrain);
                 controlsLoadFailed = false;
                 SyncSelection();
 

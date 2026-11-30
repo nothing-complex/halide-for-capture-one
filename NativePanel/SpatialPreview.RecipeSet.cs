@@ -131,6 +131,9 @@ internal sealed partial class SpatialPreview
                     var policy = new SpektraExport.RecipeDelivery(current.FormatId, current.TiffBits, current.CropMode,
                         current.Omissions, HasPsdCropPath: current.CropPath is not null, HasPsdGuides: current.Guides is { Length: > 0 });
                     var location = current.Location;
+                    if (policy.OmittedSettings is { } missing)
+                        throw new InvalidOperationException($"Export Recipe '{current.Name}' requests {missing}. "
+                            + "Disable those recipe options or export this recipe separately to review the omissions.");
                     if (!policy.CanWriteRecipeDestination || RequiresLargeDocument(current)
                         || location.Root is null || (!string.IsNullOrWhiteSpace(current.Subfolder) && location.RelativeSubfolder is null)
                         || current.SuggestedFilename is not { } filename)
@@ -188,12 +191,7 @@ internal sealed partial class SpatialPreview
                         {
                             if (source.Strength > 0 && runtime is null)
                             {
-                                var runtimeRoot = Environment.GetEnvironmentVariable("SPEKTRAFILM_ROOT")
-                                    ?? throw new IOException("The Spektrafilm renderer folder is unavailable.");
-                                runtime = await Task.Run(() => ExportRuntimeFingerprint.CaptureAsync(
-                                    runtimeRoot, RuntimeAssets.RequiredFiles, token), token);
-                                StartupHook.Log("export.recipe-runtime-fingerprint.v1",
-                                    new { Bytes = runtime.BytesHashed, Files = RuntimeAssets.RequiredFiles.Count });
+                                runtime = await CaptureBatchRuntimeAsync(token);
                             }
                             var originalSha256 = await sourceFingerprint.ReadAsync(source.Original, token);
                             descriptor = await CaptureBatchDescriptorAsync(source, token, originalSha256: originalSha256,

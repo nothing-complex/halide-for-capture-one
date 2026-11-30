@@ -46,7 +46,8 @@ internal static class StartupHook
     private static string? lastState;
     private static readonly Lazy<PanelLog?> PanelLogger = new(() =>
         Environment.GetEnvironmentVariable("SPEKTRAFILM_PANEL_LOG") is { } path && Path.IsPathFullyQualified(path)
-            ? new PanelLog(path) : null);
+            ? new PanelLog(path, Guid.TryParseExact(Environment.GetEnvironmentVariable("SPEKTRAFILM_LAUNCH_ID"), "N", out var session)
+                ? session : null) : null);
 
     public static void Initialize()
     {
@@ -332,6 +333,12 @@ internal static class StartupHook
             Log("Could not add the Spektrafilm command to Capture One’s Window menu: " + error.GetBaseException().Message);
         }
         hosted.LoadControls();
+    }
+
+    internal static void ShowDockedTool(SpektraFilmTool.HostedTool tool)
+    {
+        if (ReferenceEquals(tool, hostedTool) && window is { } form)
+            RevealTool(form);
     }
 
     private static void RevealTool(Forms.Form form)

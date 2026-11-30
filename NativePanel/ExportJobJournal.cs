@@ -16,6 +16,18 @@ internal sealed record ExportRetryDescriptor(bool FollowRecipe, string NativeMod
 {
     internal bool Valid => IsDigest(NativeModel) && IsDigest(Original) && IsDigest(Delivery);
     internal static bool IsDigest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+
+    internal string? Mismatch(ExportRetryDescriptor? current)
+    {
+        if (current is null) return "Spektrafilm could not verify the inputs for this export.";
+        if (this == current) return null;
+        var reasons = new List<string>(3);
+        if (Original != current.Original) reasons.Add("The original image contents changed.");
+        if (NativeModel != current.NativeModel) reasons.Add("Capture One’s source settings no longer match the approved image.");
+        if (Delivery != current.Delivery || FollowRecipe != current.FollowRecipe)
+            reasons.Add("The film settings, renderer or Export Recipe changed.");
+        return string.Join(" ", reasons);
+    }
 }
 
 internal sealed record ExportSingleCounter(Guid Document, int First, int Increment, string Recipe, string Template)
@@ -141,6 +153,12 @@ internal sealed record ExportReceipt([property: JsonRequired] int Version, [prop
     internal bool Finished => Stage is ExportStage.Completed or ExportStage.Canceled or ExportStage.Failed or ExportStage.Skipped;
 }
 
+internal sealed record ExportRecovery(ExportBatchPlan? Batch, ExportReceipt? Latest)
+{
+    internal ExportReceipt? Single => Latest is { Finished: false, BatchId: null }
+        && (Latest.Retry is { Valid: true } || Latest.Publication is not null) ? Latest : null;
+}
+
 internal sealed class ExportJobJournal(string directory, Action<string> log)
 {
     internal const int MaxBatchEntries = 1000;
@@ -155,6 +173,23 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
     {
         lock (FileGate)
             return ReadLatestUnderLock();
+    }
+
+    internal ExportRecovery ReadRecovery()
+    {
+        lock (FileGate)
+            return new(ReadPendingBatch(), ReadLatestUnderLock());
+    }
+
+    internal bool DiscardPendingBatch(Guid expectedId)
+    {
+        lock (FileGate)
+        {
+            if (ReadPendingBatch() is not { } current || current.Id != expectedId)
+                return false;
+            SaveBatch(current with { Closed = true });
+            return true;
+        }
     }
 
     internal ExportBatchPlan? ReadPendingBatch()
@@ -410,22 +445,27 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         if (receipt is not { Stage: ExportStage.Encoding, Publication: { Valid: true } publication })
             return null;
         stop.ThrowIfCancellationRequested();
+        ExportReceipt? result = null;
+        WithPublicationLease(receipt.JobId, () => result = CompleteUnderLease(receipt, publication, stop, reconcileCounter));
+        return result;
+    }
+
+    private ExportReceipt? CompleteUnderLease(ExportReceipt receipt, ExportPublication publication, CancellationToken stop,
+        Func<ExportSingleCounter, bool>? reconcileCounter)
+    {
         if (OperatingSystem.IsWindows() && publication.StagingName is { } stage)
         {
-            WithPublicationLease(receipt.JobId, () =>
+            lock (FileGate) VerifyCurrentReceipt();
+            var path = Path.Combine(Path.GetDirectoryName(receipt.Destination)!, stage);
+            try
             {
-                lock (FileGate) VerifyCurrentReceipt();
-                var path = Path.Combine(Path.GetDirectoryName(receipt.Destination)!, stage);
-                try
-                {
-                    if (!OutputPathGuard.DiscardVerifiedStage(path, publication, stop))
-                        log("Preserved an interrupted export's temporary path because the file no longer matches the saved stage.");
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    log("Could not remove the verified interrupted export stage: " + error.GetBaseException().Message);
-                }
-            });
+                if (!OutputPathGuard.DiscardVerifiedStage(path, publication, stop))
+                    log("Preserved an interrupted export's temporary path because the file no longer matches the saved stage.");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                log("Could not remove the verified interrupted export stage: " + error.GetBaseException().Message);
+            }
         }
         FileStream file;
         try
@@ -473,7 +513,7 @@ internal sealed class ExportJobJournal(string directory, Action<string> log)
         using var lease = new Mutex(false, @"Local\Spektrafilm.Export." + jobId.ToString("N"));
         try
         {
-            if (!lease.WaitOne(0)) throw new IOException("This export job is still publishing.");
+            if (!lease.WaitOne(0)) throw new IOException("Another operation is publishing or verifying this export.");
         }
         catch (AbandonedMutexException)
         {

@@ -14,6 +14,153 @@ using System.Windows.Media.Imaging;
 
 internal static partial class Program
 {
+    private static void TestExportRecoveryInputs()
+    {
+        var scratch = Directory.CreateTempSubdirectory("Spektrafilm-export-inputs-");
+        try
+        {
+            string[] assets = ["renderer", "shader"];
+            var paths = assets.Select(name => Path.Combine(scratch.FullName, name)).ToArray();
+            File.WriteAllBytes(paths[0], [1, 2]);
+            File.WriteAllBytes(paths[1], [3, 4, 5]);
+            var expected = paths.SelectMany(path => System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))).ToArray();
+            using (var held = ExportRuntimeFingerprint.CaptureAsync(scratch.FullName, assets, default).GetAwaiter().GetResult())
+            {
+                Check(held.BytesHashed == 5 && held.Digests.Span.SequenceEqual(expected), "recovery preserves the approved ordered file hashes");
+                foreach (var path in paths)
+                {
+                    bool denied = false;
+                    try { using var writer = File.OpenWrite(path); }
+                    catch (IOException) { denied = true; }
+                    Check(denied, "a writer cannot replace an asset between approval and rendering");
+                }
+                held.VerifyPaths(scratch.FullName, default);
+            }
+            File.WriteAllBytes(paths[1], [6, 7, 8]);
+            using var next = ExportRuntimeFingerprint.CaptureAsync(scratch.FullName, assets, default).GetAwaiter().GetResult();
+            Check(!next.Digests.Span.SequenceEqual(expected), "a later resume sees an independently changed shader");
+            var original = new ExportRetryDescriptor(true, "model", "raw", "delivery");
+            Check(original.Mismatch(original with { }) is null && original.Mismatch(null)!.Contains("could not verify"),
+                "a matching job and unavailable inputs are distinct");
+            var nativeOnly = original.Mismatch(original with { NativeModel = "other" })!;
+            Check(nativeOnly.Contains("source settings") && !nativeOnly.Contains("Recipe"), "source drift names only Capture One settings");
+            Check(original.Mismatch(original with { Delivery = "other" }) == original.Mismatch(original with { FollowRecipe = false }),
+                "recipe mode and delivery settings both identify a delivery mismatch");
+            var combined = original.Mismatch(original with { Original = "other", NativeModel = "other", Delivery = "other" })!;
+            Check(combined.Contains("original image") && combined.Contains("source settings") && combined.Contains("Export Recipe"),
+                "simultaneous changes report all three independent causes");
+            TestSharedExportRecovery(scratch.FullName);
+            TestCounterRecoveryAcrossProcesses(scratch.FullName);
+        }
+        finally { scratch.Delete(recursive: true); }
+    }
+
+    private static void HoldExportCounter(string directory)
+    {
+        var journal = new ExportJobJournal(directory, _ => { });
+        journal.CompletePublished(journal.ReadLatest()!, default, counter =>
+        {
+            // Stand in for the host having persisted its Output Counter before
+            // the journal can mark the checked image complete.
+            var staged = Path.Combine(directory, "counter.pending");
+            File.WriteAllText(staged, counter.Next.ToString(CultureInfo.InvariantCulture));
+            File.Move(staged, Path.Combine(directory, "counter"));
+            Thread.Sleep(TimeSpan.FromSeconds(25));
+            throw new TimeoutException("The fixture did not interrupt counter recovery.");
+        });
+    }
+
+    private static void TestCounterRecoveryAcrossProcesses(string folder)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(folder, "counter-recovery")).FullName;
+        var path = Path.Combine(directory, "Film 041.tif");
+        var bytes = new byte[] { 14, 18, 25 };
+        File.WriteAllBytes(path, bytes);
+        var journal = new ExportJobJournal(directory, _ => { });
+        var receipt = journal.Report(journal.Accept(Guid.NewGuid(), path), ExportStage.Encoding, 1, 1);
+        using (var file = File.OpenRead(path))
+            receipt = journal.RecordPublication(receipt, ExportPublication.Read(file, default, identifyFile: true)
+                with { Counter = new(Guid.NewGuid(), 41, 3, "Test recipe", "Film [3 Digit Counter]") });
+        var counterPath = Path.Combine(directory, "counter");
+        using (var child = StartStorageFixture("--hold-export-counter", directory))
+        {
+            try
+            {
+                Check(SpinWait.SpinUntil(() => child.HasExited || File.Exists(counterPath), TimeSpan.FromSeconds(12))
+                    && !child.HasExited && File.ReadAllText(counterPath) == "44", "the child owns the job after persisting the counter advance");
+                bool refused = false;
+                try { journal.CompletePublished(receipt, default, _ => throw new InvalidOperationException("Duplicate counter confirmation")); }
+                catch (IOException) { refused = true; }
+                Check(refused && journal.ReadLatest() == receipt, "a concurrent process cannot prompt for or complete the same numbered export");
+            }
+            finally
+            {
+                if (!child.HasExited) child.Kill();
+                Check(child.WaitForExit(10000), "the exact fixture process stops before its receipt commits");
+            }
+        }
+        var reopened = new ExportJobJournal(directory, _ => { });
+        var completed = reopened.CompletePublished(reopened.ReadLatest()!, default,
+            counter => int.Parse(File.ReadAllText(counterPath), CultureInfo.InvariantCulture) >= counter.Next);
+        Check(completed is { Stage: ExportStage.Completed } && completed.JobId == receipt.JobId
+            && reopened.ReadLatest() == completed && File.ReadAllText(counterPath) == "44" && File.ReadAllBytes(path).SequenceEqual(bytes),
+            "the surviving process completes the original receipt, retaining the saved output and advanced counter");
+    }
+
+    private static void TestSharedExportRecovery(string folder)
+    {
+        var directory = Path.Combine(folder, "shared-journal");
+        var docked = new ExportJobJournal(directory, _ => { });
+        var floating = new ExportJobJournal(directory, _ => { });
+        var activity = new ExportActivity();
+        ExportRecovery? first = null, second = null;
+        activity.Changed += () => first = activity.ReadIdleRecovery(docked);
+        activity.Changed += () => second = activity.ReadIdleRecovery(floating);
+
+        var variant = Guid.NewGuid();
+        var destination = Path.Combine(folder, "published.bin");
+        var receipt = docked.Accept(variant, destination);
+        var digest = new string('A', 64);
+        var retry = new ExportRetryDescriptor(true, digest, digest, digest);
+        receipt = docked.RecordRetry(receipt, retry);
+        activity.Report(null, "Review interrupted export");
+        Check(first?.Single?.JobId == receipt.JobId && second?.Single?.JobId == receipt.JobId,
+            "both idle views see the same interrupted single export");
+        using (var work = new ExportOperation(variant))
+        {
+            activity.Begin(work);
+            receipt = docked.Report(receipt, ExportStage.Encoding, 1, 1);
+            File.WriteAllBytes(destination, [10, 20, 30]);
+            using (var bytes = File.OpenRead(destination))
+                receipt = docked.RecordPublication(receipt, ExportPublication.Read(bytes, default));
+            Check(first is null && second is null, "active export hides recovery in both views");
+            Check(docked.CompletePublished(receipt, default)?.Stage == ExportStage.Completed, "publication reconciles against the actual saved bytes");
+            activity.End(work);
+            Check(first is { Single: null, Latest.Stage: ExportStage.Completed } && second is { Single: null, Latest.Stage: ExportStage.Completed },
+                "both views drop the stale single-export action when publication is reconciled");
+        }
+
+        var entry = new ExportBatchEntry(Guid.NewGuid(), Guid.NewGuid(), variant, Path.Combine(folder, "original.raw"),
+            Path.Combine(folder, "queued.tif"), retry);
+        var plan = ExportBatchPlan.Create(folder, [entry]);
+        activity.BeginBatch(default);
+        docked.SaveBatch(plan);
+        var queued = docked.BeginBatchItem(plan, entry);
+        Check(first is null && second is null, "recovery stays hidden during batch preparation and between images");
+        activity.EndBatch("Interrupted batch");
+        Check(first?.Batch?.Id == plan.Id && second?.Batch?.Id == plan.Id && second.Single is null && second.Latest?.JobId == queued.JobId,
+            "both views recover the batch and neither offers its latest entry as a single export");
+        var replacement = ExportBatchPlan.Create(folder, [entry with { JobId = Guid.NewGuid() }]);
+        floating.SaveBatch(replacement);
+        Check(!docked.DiscardPendingBatch(plan.Id) && docked.ReadPendingBatch()?.Id == replacement.Id,
+            "an old discard confirmation preserves a newer pending batch");
+        Check(floating.DiscardPendingBatch(replacement.Id), "the current batch can be discarded from the floating view");
+        activity.Report(null, "Interrupted batch discarded");
+        Check(first is { Batch: null, Single: null } && second is { Batch: null, Single: null } &&
+            activity.ReadIdleRecovery(new ExportJobJournal(directory, _ => { })) is { Batch: null, Single: null },
+            "idle discard clears both views and a newly attached view sees the durable result");
+    }
+
     private const int InterruptedStageBytes = 1024 * 1024;
     private const string PublicationNote = "The recipe requested PNG. Saved 16-bit TIFF.";
 

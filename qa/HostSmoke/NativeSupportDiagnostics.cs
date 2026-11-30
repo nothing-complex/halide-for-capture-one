@@ -33,7 +33,7 @@ public static partial class StartupHook
             using (var report = JsonDocument.Parse((string)Call(panel, "BuildSupportDetails")!))
                 Check(warning.IsVisible && warning.Text.Contains("Open Export again", StringComparison.Ordinal)
                     && report.RootElement.GetProperty("NativeExportRoute").GetString() == "Unavailable"
-                    && report.RootElement.GetProperty("SchemaVersion").GetInt32() == 6
+                    && report.RootElement.GetProperty("SchemaVersion").GetInt32() == 7
                     && toggle.IsChecked == true && Field(bridge, "confirmationError") is not null,
                     "the native warning and support details identify the unavailable Export route while preserving the look");
 
@@ -64,7 +64,7 @@ public static partial class StartupHook
             var report = support.RootElement;
             var presentation = report.GetProperty("ViewerPresentation");
             var mode = presentation.GetProperty("WindowsDisplayColorMode").GetString();
-            Check(report.GetProperty("SchemaVersion").GetInt32() == 6
+            Check(report.GetProperty("SchemaVersion").GetInt32() == 7
                 && presentation.GetProperty("Encoding").GetString() == "sRGB"
                 && presentation.GetProperty("WindowsDisplaySource").GetString() is "Viewer" or "MainWindow"
                 && mode is "Unknown" or "Sdr" or "WideColor" or "Hdr" or "AdvancedColor",

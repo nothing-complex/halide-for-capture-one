@@ -17,6 +17,18 @@ internal static partial class Program
     {
         if (args.Length == 1 && args[0].EndsWith("stream")) { Worker(); return; }
         if (args is ["--gpu-admission-worker"]) { await Console.In.ReadLineAsync(); return; }
+        if (args is ["--hold-native-export-queue", var adapterId, var reservedHeap])
+        {
+            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            using var self = Process.GetCurrentProcess();
+            var heapKey = new GpuHeapIdentity(Guid.ParseExact(adapterId, "N"), int.Parse(reservedHeap, CultureInfo.InvariantCulture));
+            using var reservation = await WindowsGpuRenderAdmission.AcquireAsync(new(heapKey, 100, 100),
+                GpuWorkPriority.Output, self, stop.Token);
+            Console.WriteLine("held");
+            await Console.In.ReadLineAsync(stop.Token);
+            return;
+        }
         if (args is [var holdMode, var device, var workerId]
             && holdMode is "--gpu-admission-holder" or "--gpu-admission-idle-holder")
         {
@@ -491,7 +503,9 @@ internal static partial class Program
         };
         var pixels = Pixels(64);
         var pristine = await renderer.RenderAsync(8, 8, pixels, options, default, displayPixels: true);
-        Check(stages.SequenceEqual(Enum.GetValues<RendererStage>()), "actual Vulkan worker reports five truthful bounded stages");
+        Check(stages.Where(stage => stage != RendererStage.WaitingForGpu)
+            .SequenceEqual(new[] { RendererStage.SourceAccepted, RendererStage.Preparing, RendererStage.Vulkan,
+                RendererStage.Verifying, RendererStage.Sending }), "actual Vulkan worker reports five truthful bounded stages");
         var child = typeof(OpticalRenderer).GetField("process", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         int Pid() => ((Process)child.GetValue(renderer)!).Id;
         var process = Pid();
@@ -593,9 +607,14 @@ internal static partial class Program
 
         var waitingRoot = Setup(scratch, "gpu-plan");
         var waitingFolder = Path.Combine(waitingRoot, "renderer");
-        await using var waiting = new OpticalRenderer(nativePreview: true);
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var waiting = new OpticalRenderer(nativePreview: true)
+        {
+            ReportProgress = stage => { if (stage == RendererStage.WaitingForGpu) queued.TrySetResult(); },
+        };
         using var stop = new CancellationTokenSource();
         var next = waiting.RenderAsync(1, 1, Pixels(1), [], stop.Token);
+        await queued.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var started = Stopwatch.GetTimestamp();
         while (!File.Exists(Path.Combine(waitingFolder, "plan-received")) && !next.IsCompleted
                && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(5))

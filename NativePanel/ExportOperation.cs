@@ -27,6 +27,9 @@ internal sealed class ExportActivity
     internal Action? PersistBatchStop { get; set; }
     internal event Action? Changed;
 
+    internal ExportRecovery? ReadIdleRecovery(ExportJobJournal journal) =>
+        Active is null && !BatchActive ? journal.ReadRecovery() : null;
+
     internal void Begin(ExportOperation work)
     {
         if (Active is not null)

@@ -34,6 +34,23 @@ internal static partial class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--recipe-delivery"])
+        {
+            TestRecipeDelivery();
+            Console.WriteLine($"PASS: {assertions} recipe delivery checks.");
+            return;
+        }
+        if (args is ["--export-recovery-inputs"])
+        {
+            TestExportRecoveryInputs();
+            Console.WriteLine($"PASS: {assertions} export recovery input checks.");
+            return;
+        }
+        if (args is ["--hold-export-counter", var counterDirectory])
+        {
+            HoldExportCounter(counterDirectory);
+            return;
+        }
         if (args is ["--benchmark-rgb16", var report])
         {
             BenchmarkRgb16(report);
@@ -149,6 +166,7 @@ internal static partial class Program
         TestExportMetadata(folder);
         TestExportResolution();
         TestExportJobJournal(folder);
+        TestExportRecoveryInputs();
         TestExportBatchJournal(folder);
         TestExportActivity();
         TestColorSampling();
@@ -236,6 +254,11 @@ internal static partial class Program
             == "Export 2 images as 16-bit PSD · Full image, unavailable crop paths omitted · Omits recipe watermark, recipe transparency overlay",
             "batch approval names the actual format, crop-path policy and all requested omissions before saving");
         var missingAnnotations = new SpektraExport.RecipeDelivery("Tiff", 16, "Default", SpektraExport.RecipeOmission.Annotations);
+        var maskRecipe = new SpektraExport.RecipeDelivery("Psd", 16, "Default", SpektraExport.RecipeOmission.MaskChannels);
+        Check(!maskRecipe.CanWriteRecipeDestination && maskRecipe.SaveTitle(300, 200, "sRGB").Contains("omits adjustment masks as alpha channels")
+            && maskRecipe.BatchTitle(2, false).Contains("Omits adjustment masks as alpha channels")
+            && maskRecipe.SavedNote(psd) == "The export omitted adjustment masks as alpha channels.",
+            "a Photoshop mask-channel request needs explicit approval and is disclosed in its receipt");
         Check(missingAnnotations.SavedNote(tiff) == "The export omitted recipe annotations."
             && missingAnnotations.SaveTitle(3000, 2000, "sRGB").Contains("omits recipe annotations", StringComparison.Ordinal),
             "unavailable annotations are disclosed separately from a PSD transparency overlay");

@@ -68,9 +68,20 @@ public static partial class StartupHook
         var allowMultiple = settingsType.GetProperty("MultipleSessions", Flags)!;
         var previous = allowMultiple.GetValue(settings);
         var approvedVerified = false;
+        var restoredSessionVerified = false;
         try
         {
             allowMultiple.SetValue(settings, true);
+            // This qualification needs the approved catalog and two successive Sessions.
+            // The separate concurrent-catalog teardown campaign owns closing catalog A.
+            if (File.Exists(Path.Combine(folder, "session-restore-tool.txt"))
+                && Environment.GetEnvironmentVariable("SPEKTRAFILM_HOST_SESSION") is { Length: > 0 } restoreSession)
+            {
+                await TestNativeSessionIsolation(assembly, manager, open, access, catalogA, (Forms.Form)firstWindow,
+                    panel, viewer, lookPath, savedA, restoreSession);
+                restoredSessionVerified = true;
+                return;
+            }
             // The native File > Open command uses this helper to create its window.
             var result = open.Invoke(null, new object?[] { secondPath, null, false, null, false, true, null });
             File.AppendAllText(Path.Combine(folder, "host-smoke.log"), $"Native concurrent catalog open result {result}.{Environment.NewLine}");
@@ -197,6 +208,8 @@ public static partial class StartupHook
                     Call(manager, "CloseDocument", secondPath);
             }
             finally { allowMultiple.SetValue(settings, previous); }
+            if (restoredSessionVerified)
+                File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} native Session restore assertions");
             if (approvedVerified)
                 File.WriteAllText(Path.Combine(folder, "first.passed"), $"PASS {checks} approved concurrent catalog assertions");
         }

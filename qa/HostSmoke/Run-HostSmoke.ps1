@@ -13,13 +13,16 @@ param(
     [ValidateRange(-6,6)][double] $LatestLocalLookExposure,
     [switch] $CatalogIsolation,
     [switch] $NativeLookClipboard,
+    [switch] $NativeQuickLook,
     [switch] $NativeAdjustmentClipboardModel,
     [switch] $ConcurrentCatalogs,
     [switch] $ApprovedConcurrentCatalogs,
     [switch] $ViewerInactiveRetention,
     [switch] $SessionIsolation,
+    [switch] $NativeSessionRestore,
     [switch] $ViewerLayouts,
     [switch] $FloatingWorkspaceLayout,
+    [switch] $NativeToolHeader,
     [switch] $NativeWorkspaceSwitch,
     [switch] $NativeWorkspaceOrder,
     [switch] $NativeTabRemoval,
@@ -62,6 +65,7 @@ param(
     [switch] $NativeViewerTools,
     [switch] $NativeProofingProfiles,
     [switch] $ViewerCacheAllowance,
+    [switch] $NativePrintCacheSources,
     [switch] $PanelInventory,
     [switch] $NativeEffectExport,
     [switch] $NativeExportSelection,
@@ -89,7 +93,7 @@ param(
     [switch] $NativeEffectMaskedSource,
     [switch] $NativeEffectProfileSidecars,
     [switch] $NativeEffectClone,
-    [ValidateSet('DevelopingSource','RenderingFilm','Encoding','Published','PublishedNumbered')][string] $NativeExportInterruption,
+    [ValidateSet('DevelopingSource','RenderingFilm','Encoding','Published','PublishedNumbered','RecoveredCounter','GpuQueue')][string] $NativeExportInterruption,
     [switch] $OriginalAvailabilityProbe,
     [switch] $NativeOriginalReplacement,
     [switch] $NativeDeliveryProfileApproval,
@@ -103,6 +107,13 @@ param(
     [string] $ResultsDirectory
 )
 $ErrorActionPreference='Stop'
+if ($NativeQuickLook) {
+    $allowed=@('NativeQuickLook','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','PackagedRuntime')
+    if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'The quick-look fixture needs its own disposable catalog and a verified preferences backup.'
+    }
+    $ShowTool=$true
+}
 if ($NativeLookClipboard) {
     $allowed=@('NativeLookClipboard','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
@@ -146,6 +157,14 @@ if ($NativeProofingProfiles) {
     $allowed=@('NativeProofingProfiles','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
     if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
         throw 'The named proof profiles fixture requires its own disposable catalog and verified preferences backup.'
+    }
+    $SkipRestart=$true
+    $ShowTool=$true
+}
+if ($NativePrintCacheSources) {
+    $allowed = @('NativePrintCacheSources','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle')
+    if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'Use a disposable catalog and the verified native preferences backup for the print-slider measurement.'
     }
     $SkipRestart=$true
     $ShowTool=$true
@@ -300,6 +319,14 @@ if ($NativeEffectGrain -and $NativeEffectExportMatrix) {
     throw 'The native grain comparison uses one RAW in its own effects Export fixture.'
 }
 if ($NativeEffectExportMatrix -or $NativeEffectGrain -or $isolatedEffects) { $NativeEffectExport=$true }
+if ($NativeToolHeader) {
+    $allowed=@('NativeToolHeader','SourceCatalog','CaptureOnePath','NativeSettingsConfig','ResultsDirectory','LaunchWindowStyle','PackagedRuntime')
+    if (!$NativeSettingsConfig -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'The inspector header fixture needs its own disposable catalog and verified preferences backup.'
+    }
+    $ShowTool=$true
+    $SkipRestart=$true
+}
 if (($FloatingWorkspaceLayout -or $NativeWorkspaceSwitch) -and (!$NativeSettingsConfig -or $SkipRestart -or $UpgradeFromPackage -or $ViewerLayouts -or
     ($FloatingWorkspaceLayout -and $NativeWorkspaceSwitch) -or
     $NativeEffectExport -or $NativeExportInterruption -or $CatalogIsolation -or $ConcurrentCatalogs -or $SessionIsolation -or
@@ -481,6 +508,9 @@ if ($ConcurrentCatalogs) {
         throw 'The concurrent catalog fixture controls both disposable catalogs in one licensed launch.'
     }
     $SkipRestart=$true
+}
+if ($NativeSessionRestore -and !$SessionIsolation) {
+    throw 'Native Session restore uses the isolated Session fixture.'
 }
 if ($SessionIsolation -and !$ConcurrentCatalogs) {
     throw 'Session isolation extends the dedicated concurrent-catalog fixture.'
@@ -790,7 +820,7 @@ function Get-ScopedNativeFolder([string] $name) {
     }
     return $directory
 }
-if ($NativeExportReconnect -or $ApprovedConcurrentCatalogs -or $NativeBatchExport -or $NativeExportInterruption -in @('Published','PublishedNumbered') -or $NativeExportSelection -or $NativeOriginalReplacement -or $NativeDeliveryProfileApproval -or $NativeRetrySourceApproval -or $NativeEffectCompression -or $NativeEffectOutputProfiles -or $NativeEffectFolders -or $NativeEffectSourceRevision -or $NativeEffectMaskedSource -or $NativeEffectProfileSidecars -or $NativeEffectRecipeRestart -or $NativeEffectRecipeDestination -or $NativeMultiRecipeExport -or $NativeEffectInputSharpening -or $NativeEffectWatermark) {
+if ($NativeExportReconnect -or $ApprovedConcurrentCatalogs -or $NativeBatchExport -or $NativeExportInterruption -in @('Published','PublishedNumbered','RecoveredCounter','GpuQueue') -or $NativeExportSelection -or $NativeOriginalReplacement -or $NativeDeliveryProfileApproval -or $NativeRetrySourceApproval -or $NativeEffectCompression -or $NativeEffectOutputProfiles -or $NativeEffectFolders -or $NativeEffectSourceRevision -or $NativeEffectMaskedSource -or $NativeEffectProfileSidecars -or $NativeEffectRecipeRestart -or $NativeEffectRecipeDestination -or $NativeMultiRecipeExport -or $NativeEffectInputSharpening -or $NativeEffectWatermark) {
     $recipeRoot=Get-ScopedNativeFolder $recipeFolderName
     $nativeRecipes=$recipeRoot.FullName
     $recipeBackup=Join-Path $folder 'native-recipes-before-test'
@@ -990,6 +1020,13 @@ if($SessionIsolation){
     $sessionFolder=Join-Path $folder 'Session'
     $sessionDatabase=Join-Path $sessionFolder 'Spektrafilm Session.cosessiondb'
     $fixtureCatalogs+=@($sessionDatabase,$sessionFolder)
+    if ($NativeSessionRestore) {
+        $restored=Join-Path $folder 'Restored Session'
+        $fixtureCatalogs+=@((Join-Path $restored 'Spektrafilm Session.cosessiondb'),$restored)
+        [IO.File]::WriteAllLines((Join-Path $folder 'session-restore-tool.txt'), [string[]]@(
+            (Get-Command python -CommandType Application | Select-Object -First 1 -ExpandProperty Source),
+            (Join-Path $root 'qa/session-backup-check.py')))
+    }
 }
 [IO.File]::WriteAllText((Join-Path $folder 'disposable-catalog.marker'),$sourceHash)
 $fixtureChart=$null
@@ -1056,8 +1093,8 @@ $names=@(
     'SPEKTRAFILM_PANEL_LOG','SPEKTRAFILM_HOST_SMOKE','SPEKTRAFILM_LAUNCH_ID','SPEKTRAFILM_HOST_SMOKE_COLOR_MATRIX',
     'SPEKTRAFILM_HOST_VIEWER_STRESS','SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS','SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE','SPEKTRAFILM_HOST_PANEL_INVENTORY','SPEKTRAFILM_EXPECTED_CONTROL_INVENTORY',
     'SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT','SPEKTRAFILM_HOST_MOVED_LOOK_BACKUP',
-    'SPEKTRAFILM_SHOW_TOOL','SPEKTRAFILM_HOST_PROOF_TEST','SPEKTRAFILM_HOST_CATALOG_ISOLATION',
-    'SPEKTRAFILM_HOST_VIEWER_LAYOUTS','SPEKTRAFILM_HOST_FLOATING_WORKSPACE','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_ORDER','SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL',
+    'SPEKTRAFILM_SHOW_TOOL','SPEKTRAFILM_HOST_PROOF_TEST','SPEKTRAFILM_HOST_CATALOG_ISOLATION','SPEKTRAFILM_HOST_QUICK_LOOK',
+    'SPEKTRAFILM_HOST_VIEWER_LAYOUTS','SPEKTRAFILM_HOST_FLOATING_WORKSPACE','SPEKTRAFILM_HOST_NATIVE_TOOL_HEADER','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH','SPEKTRAFILM_HOST_NATIVE_WORKSPACE_ORDER','SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL',
     'SPEKTRAFILM_HOST_NATIVE_TAB_REVEAL_ONLY',
     'SPEKTRAFILM_HOST_DURABLE_EDITS','SPEKTRAFILM_HOST_JOURNAL_SAVES','SPEKTRAFILM_HOST_LOOSE_LOOK_SAVES','SPEKTRAFILM_HOST_DURABLE_VIEWER',
     'SPEKTRAFILM_HOST_SLIDER_INTERACTION','SPEKTRAFILM_HOST_GRAIN_RECOVERY','SPEKTRAFILM_HOST_OPTICAL_AVAILABILITY','SPEKTRAFILM_HOST_LOOK_BATCH','SPEKTRAFILM_HOST_BATCH_EXPORT','SPEKTRAFILM_HOST_VARIANT_LINEAGE','SPEKTRAFILM_HOST_SUPPORT_DIAGNOSTICS','SPEKTRAFILM_HOST_LOOK_SESSION','SPEKTRAFILM_HOST_LOOK_PARITY','SPEKTRAFILM_HOST_RECORD_LOOK_SOURCES','SPEKTRAFILM_HOST_METADATA_FIXTURE',
@@ -1092,7 +1129,7 @@ try {
     $env:SPEKTRAFILM_HOST_VIEWER_STRESS=if($ViewerStress){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_CALIBRATED_VIEWER_ANALYSIS=if($CalibratedViewerAnalysis){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_VIEWER_TOOLS=if($NativeProofingProfiles){'profiles'}elseif($NativeViewerTools){'1'}else{$null}
-    $env:SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE=if($ViewerCacheAllowance){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_VIEWER_CACHE_ALLOWANCE=if($NativePrintCacheSources){'print-sources'}elseif($ViewerCacheAllowance){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_PANEL_INVENTORY=if($PanelInventory){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_EFFECT_EXPORT=if($NativeRetrySourceApproval){'retry-source-approval'}elseif($NativeDeliveryProfileApproval){'delivery-approval'}elseif($NativeExportSelection){'selection'}elseif($NativeEffectExportMatrix){'matrix'}elseif($NativeEffectClone){'clone'}elseif($NativeEffectGrain){'grain'}elseif($NativeEffectCompression){'compression'}elseif($NativeEffectOutputProfiles){'profiles'}elseif($NativeEffectFolders){'folders'}elseif($NativeEffectPanelModes){'panel-modes'}elseif($NativeEffectSourceRevision){'source-revision'}elseif($NativeEffectMaskedSource){'masked-source'}elseif($NativeEffectProfileSidecars){'profile-sidecars'}elseif($NativeEffectRecipeRestart){'recipe-restart'}elseif($NativeWideOpticsLarge){'wide-optics-large'}elseif($NativeWideOpticsExport){'wide-optics'}elseif($NativeCrossRecipeTokens){'cross-recipe-tokens'}elseif($NativeEffectRecipeDestination){'recipe-destination'}elseif($NativeEffectInputSharpening){'input-sharpening'}elseif($NativeEffectWatermark){'watermark'}elseif($NativeEffectExport){'1'}else{$null}
     if ($NativeMultiRecipeExport) {
@@ -1103,8 +1140,10 @@ try {
     $env:SPEKTRAFILM_SHOW_TOOL=if($ShowTool){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_PROOF_TEST=if($NativeSettingsConfig -and !$CatalogIsolation -and !$ViewerLayouts -and !$DurableSliderEdits -and !$MetadataFixtureRoot -and !$ViewerChurn -and !$ConcurrentCatalogs){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_CATALOG_ISOLATION=if($NativeLookClipboard){'look-clipboard'}elseif($NativeAdjustmentClipboardModel){'native-clipboard-model'}elseif($CatalogIsolation){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_QUICK_LOOK=if($NativeQuickLook){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_VIEWER_LAYOUTS=if($ViewerLayouts){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_FLOATING_WORKSPACE=if($FloatingWorkspaceLayout){'1'}else{$null}
+    $env:SPEKTRAFILM_HOST_NATIVE_TOOL_HEADER=if($NativeToolHeader){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_WORKSPACE_SWITCH=if($NativeWorkspaceSwitch){'1'}else{$null}
     $env:SPEKTRAFILM_HOST_NATIVE_WORKSPACE_ORDER=$workspaceFixtureName
     $env:SPEKTRAFILM_HOST_NATIVE_TAB_REMOVAL=if($NativeTabRemoval){'1'}else{$null}
@@ -1143,6 +1182,12 @@ try {
     $env:SPEKTRAFILM_HOST_DEVICE_LOSS=if($DeviceLossFixtureDirectory){'1'}else{$null}
     $phases=if($OrdinaryLaunchOnly){@()}elseif($NativeLookClipboard){@('A-first','B-first')}elseif($CatalogIsolation){@('A-first','B-first','A-restart','B-restart')}elseif($NativeTabRemoval -and !$SkipRestart){@('first','restart','restore-tab')}elseif($SkipRestart -or $ViewerLayouts){@('first')}else{@('first','restart')}
     if (!$OrdinaryLaunchOnly -and !$SkipRestart -and !$CatalogIsolation -and !$ViewerLayouts -and !$DurableSliderEdits) { [IO.File]::WriteAllText((Join-Path $folder 'verify-grain-restart.marker'), 'test only') }
+    if ($NativeExportInterruption -eq 'RecoveredCounter') { $phases=@('first','counter','restart') }
+    if ($NativeExportInterruption -eq 'GpuQueue') {
+        $phases=@('first')
+        $peer=Get-Item -LiteralPath (Join-Path $root 'tests/renderer/bin/Release/net8.0/RendererContracts.exe')
+        [IO.File]::WriteAllText((Join-Path $folder 'gpu-queue-peer.txt'), $peer.FullName)
+    }
     foreach($phase in $phases){
         [IO.File]::WriteAllText((Join-Path $folder 'phase.txt'),$phase)
         if($phase -ne $phases[0]){Start-Sleep -Seconds 10}

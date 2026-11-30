@@ -14,13 +14,16 @@ internal sealed class PanelLog
     internal const long FileLimit = 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false);
     private readonly string path;
+    private readonly string sessionId;
     private readonly Channel<Entry> entries;
     private readonly Task pump;
     private int dropped;
 
-    internal PanelLog(string path)
+    internal PanelLog(string path, Guid? launchSession = null)
     {
         this.path = Path.GetFullPath(path);
+        var session = launchSession.GetValueOrDefault();
+        sessionId = (session == Guid.Empty ? Guid.NewGuid() : session).ToString("N");
         entries = Channel.CreateBounded<Entry>(new BoundedChannelOptions(Capacity)
         {
             SingleReader = true,
@@ -35,7 +38,7 @@ internal sealed class PanelLog
     {
         if (message.Length > MessageLimit)
             message = message[..MessageLimit] + "…";
-        entries.Writer.TryWrite(new(DateTime.UtcNow, message, details));
+        entries.Writer.TryWrite(new(DateTime.UtcNow, sessionId, message, details));
     }
 
     internal Task Complete()
@@ -70,6 +73,6 @@ internal sealed class PanelLog
         }
     }
 
-    private sealed record Entry(DateTime Utc, string Message,
+    private sealed record Entry(DateTime Utc, string SessionId, string Message,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Details);
 }

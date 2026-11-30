@@ -139,10 +139,10 @@ $pe[0x3c] = 127
 [IO.File]::WriteAllBytes($peFixture, $pe)
 if (Get-WindowsExecutableArchitecture $peFixture) { throw 'FAIL: truncated PE accepted' }
 $count++
-$tests=@('RendererContracts','StateContracts','ViewerContracts','runner-environment','manifest','launch-status',
+$tests=@('RendererContracts','StateContracts','ViewerContracts','runner-environment','manifest','launch-status','launcher-catalogs',
     'reference-selection','catalog-backup','installer','renderer-smoke')
 $passing=@($tests | ForEach-Object { [pscustomobject]@{name=$_;exitCode=0} }) + @([pscustomobject]@{name='capture-one-integration';status='not-run'})
-if ((Confirm-ReleaseContractSummary $passing) -ne 10) { throw 'FAIL: complete contract results did not allow packaging' }
+if ((Confirm-ReleaseContractSummary $passing) -ne $tests.Count) { throw 'FAIL: complete contract results did not allow packaging' }
 $count++
 Assert-Rejected {Confirm-ReleaseContractSummary @($passing | Where-Object name -ne 'installer')} 'Missing installer suite'
 Assert-Rejected {Confirm-ReleaseContractSummary (@($passing | Where-Object name -ne 'installer') + @([pscustomobject]@{name='installer';exitCode=1}))} 'Failing installer suite'

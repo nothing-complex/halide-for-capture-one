@@ -1,6 +1,7 @@
 using System;
 
-internal enum RendererStage : byte { SourceAccepted = 1, Preparing, Vulkan, Verifying, Sending }
+// WaitingForGpu is emitted by the controller before it sends a worker request.
+internal enum RendererStage : byte { WaitingForGpu = 0, SourceAccepted = 1, Preparing, Vulkan, Verifying, Sending }
 
 internal static class RendererProtocol
 {

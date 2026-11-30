@@ -38,6 +38,7 @@ internal static class SpektraExport
         TransparencyOverlay = 4,
         Guides = 8,
         Annotations = 16,
+        MaskChannels = 32,
     }
 
     internal readonly record struct RecipeDelivery(string? Format, int TiffBits, string? CropMode,
@@ -51,6 +52,7 @@ internal static class SpektraExport
             _ => ".tif",
         };
         internal bool CanSkipRecipeOutput => Format is "Png" || Format is ("Tiff" or "Psd" or "Psb") && TiffBits == 16;
+        internal string? OmittedSettings => DescribeOmissions(Omissions);
         internal bool CanWriteRecipeDestination => CanSkipRecipeOutput && Omissions == RecipeOmission.None
             && (!CropPath || HasPsdCropPath && Format is ("Psd" or "Psb"))
             && (!HasPsdGuides || Format is ("Psd" or "Psb"));
@@ -78,7 +80,7 @@ internal static class SpektraExport
             var prefix = RequiresFormatChange ? $"Recipe requests {RequestedFormat} · " : "";
             var crop = CropPath ? HasPsdCropPath ? " · full image, editable crop path in PSD or PSB" : " · full image, crop path omitted" : "";
             var guides = HasPsdGuides ? " · editable guides in PSD or PSB" : "";
-            var omissions = DescribeOmissions(Omissions);
+            var omissions = OmittedSettings;
             var effects = omissions is null ? "" : $" · omits {omissions}";
             return $"{prefix}Save 16-bit TIFF, PNG, PSD or PSB{crop}{guides}{effects} · {width} × {height} · {profile}";
         }
@@ -129,6 +131,7 @@ internal static class SpektraExport
             if ((omissions & RecipeOmission.TransparencyOverlay) != 0) names.Add("recipe transparency overlay");
             if ((omissions & RecipeOmission.Guides) != 0) names.Add("recipe guides");
             if ((omissions & RecipeOmission.Annotations) != 0) names.Add("recipe annotations");
+            if ((omissions & RecipeOmission.MaskChannels) != 0) names.Add("adjustment masks as alpha channels");
             return string.Join(", ", names);
         }
     }

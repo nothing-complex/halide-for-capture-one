@@ -302,6 +302,8 @@ internal static class HostImageSource
             _ => throw new InvalidOperationException("Choose uncompressed, LZW or ZIP in Capture One’s TIFF recipe."),
         } : TiffCompressOption.Zip;
         var omissions = SpektraExport.RecipeOmission.None;
+        if (NativeRecipeMaskChannels<IDestinationProcessingSettings>.Requested(recipe, formatId))
+            omissions |= SpektraExport.RecipeOmission.MaskChannels;
         var watermark = recipe.WatermarkType == WatermarkType.None ? null
             : NativeExportWatermark.Capture(selection, recipe, settings, (float)scale.Scale, ignoreCrop, WatermarkProfilePath);
         if (recipe.WatermarkType != WatermarkType.None && watermark is null)

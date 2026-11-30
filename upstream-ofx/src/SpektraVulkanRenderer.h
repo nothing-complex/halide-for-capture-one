@@ -39,6 +39,7 @@ public:
   const std::string &lastError() const override;
   void releaseTransientResources() override;
   VulkanMemoryBudget availableDeviceLocalMemory() const;
+  static uint32_t productionGrainBytesPerPixel(uint32_t width, uint32_t height, const RenderParams &params);
   static VulkanTileMemoryPlan tiledMemoryPlan(uint32_t width, uint32_t height, const RenderParams &params,
                                               bool mayUsePackedDisplay, bool regional);
   std::string deviceIdentifier() const;

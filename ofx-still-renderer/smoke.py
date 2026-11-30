@@ -1,6 +1,7 @@
 """Exercise the Vulkan binary frame bridge without opening Capture One."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -65,8 +66,69 @@ def frame_request(frame, options, verb="FRAME"):
     return f"{verb} {width} {height} {options}\n".encode("ascii") + frame.astype("<f4", copy=False).tobytes()
 
 
-def run_stream(exe, request, exit_code=0, mode="--stream", env=None, timeout=20):
-    result = subprocess.run([str(exe), mode], input=request, capture_output=True, timeout=timeout, env=env)
+def validated_run(args, packet, env, timeout):
+    import msvcrt
+
+    with TemporaryDirectory(dir=Path.cwd()) as settings:
+        settings_file = Path(settings, "vk_layer_settings.txt")
+        log = Path(settings, "layer.log")
+        settings_file.write_text(
+            "khronos_validation.validate_sync = true\n"
+            "khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG\n"
+            "khronos_validation.report_flags = info,warn,error\n"
+            f"khronos_validation.log_filename = {log}\n", encoding="utf-8")
+        env = {**env, "VK_INSTANCE_LAYERS": "VK_LAYER_KHRONOS_validation",
+               "VK_LAYER_SETTINGS_PATH": str(settings_file)}
+        if sdk := env.get("VULKAN_SDK"):
+            env["VK_LAYER_PATH"] = str(Path(sdk, "Bin"))
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb") as pipe:
+            try:
+                handle = msvcrt.get_osfhandle(write_fd)
+                os.set_handle_inheritable(handle, True)
+                env["SPEKTRAFILM_REPLY_PIPE"] = str(handle)
+                startup = subprocess.STARTUPINFO(lpAttributeList={"handle_list": [handle]})
+                child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                         startupinfo=startup, env=env, close_fds=True)
+            finally:
+                os.close(write_fd)
+            with child, ThreadPoolExecutor(max_workers=1) as pool:
+                output = pool.submit(pipe.read)
+                try:
+                    stdout, stderr = child.communicate(packet, timeout=timeout)
+                except BaseException:
+                    child.kill()
+                    child.communicate()
+                    raise
+                pixels = output.result(timeout=timeout)
+        diagnostics = (stdout + stderr).decode(errors="replace")
+        if log.exists():
+            diagnostics += log.read_text(errors="replace")
+        assert "Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT" in diagnostics, diagnostics
+        assert "Validation Error" not in diagnostics and "SYNC-HAZARD" not in diagnostics, diagnostics
+        return subprocess.CompletedProcess(args, child.returncode, pixels, diagnostics.encode())
+
+
+def check_validation_transport(exe, base):
+    frame = source_frame(None)[::16, ::16].copy()
+    height, width = frame.shape[:2]
+    args = [str(exe), str(width), str(height), *base.split()]
+    baseline = subprocess.run(args, input=frame.tobytes(), capture_output=True, check=True, timeout=30)
+    assert len(baseline.stdout) == frame.nbytes
+    replies = struct.pack("<II", 0, frame.nbytes) + baseline.stdout
+    for mode in ("one-shot", "--stream", "--export-stream", "--native-preview-stream"):
+        single = mode == "one-shot"
+        result = validated_run(args if single else [str(exe), mode],
+                               frame.tobytes() if single else frame_request(frame, base), os.environ, 30)
+        result.check_returncode()
+        assert result.stdout == (baseline.stdout if single else replies), mode
+        print(f"{mode}: exact frame bytes with Vulkan synchronization validation active")
+
+
+def run_stream(exe, request, exit_code=0, mode="--stream", env=None, timeout=20, validation=False):
+    args = [str(exe), mode]
+    result = (validated_run(args, request, env or os.environ, timeout) if validation
+              else subprocess.run(args, input=request, capture_output=True, timeout=timeout, env=env))
     if result.returncode != exit_code:
         raise AssertionError(f"Expected renderer exit {exit_code}, got {result.returncode}: {result.stderr!r}")
     offset = 0
@@ -677,6 +739,61 @@ def check_negative_density_cache(exe, frame, base):
     print(f"Negative density reuse matched {2 * len(cases)} recomputed full/tiled results with unchanged scratch allocations")
 
 
+def check_production_grain_plan(exe, frame, base, reference=None, validation=False):
+    chart = frame[np.arange(193)[:, None] % frame.shape[0], np.arange(1537) % frame.shape[1]].copy()
+    chart[..., 3] = np.linspace(0, 1, chart.shape[1], dtype="<f4")
+    base += " --film-format 8 --dir-amount 0 --halation-amount 0 --scatter-amount 0 --scanner-enabled false"
+    grain = f"{base} --grain-model production --grain-seed 455"
+    cases = [
+        ("off", f"{base} --grain-model off", 0),
+        ("unlayered", f"{grain} --grain-sublayers false --grain-final-blur 0", 3),
+        ("unlayered blur", f"{grain} --grain-sublayers false --grain-final-blur 25", 5),
+        ("layered", f"{grain} --grain-dye-cloud-blur 0 --grain-microstructure 0 --grain-final-blur 0", 4),
+        ("default", grain, 8),
+        ("stacked", f"{grain} --grain-particle-area 5 --grain-particle-scale-r 10 --grain-dye-cloud-blur 10"
+         " --grain-final-blur 25 --grain-microstructure 4 --grain-microstructure-sigma 500", 10),
+    ]
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("SPEKTRAFILM_")}
+    env.update(SPEKTRAFILM_VULKAN_GRAIN_DENSITY_CACHE="0", SPEKTRAFILM_VULKAN_NEGATIVE_DENSITY_CACHE="0",
+               SPEKTRAFILM_VULKAN_TILE_WIDTH="321", SPEKTRAFILM_VULKAN_TILE_HEIGHT="96")
+    for verb in ("FRAME", "FRAME8"):
+        packet = b"".join(frame_request(chart, options, verb) + b"METRICS\n" for _, options, _ in cases)
+        def run(worker, layout, validate=False):
+            replies = run_stream(worker, packet, mode="--native-preview-stream",
+                                 env={**env, "SPEKTRAFILM_VULKAN_TILE_MODE": layout}, timeout=80, validation=validate)
+            assert len(replies) == len(cases) * 2 and all(status == 0 for status, _ in replies), layout
+            return [(pixels, json.loads(stats)) for (_, pixels), (_, stats) in zip(replies[::2], replies[1::2])]
+
+        full = run(exe, "legacy", validation)
+        tiled = run(exe, "tiled", validation)
+        prior = run(reference, "legacy") if reference else None
+        for i, (name, _, passes) in enumerate(cases):
+            pixels, metrics = full[i]
+            split, tile_metrics = tiled[i]
+            assert metrics["passCount"] - full[0][1]["passCount"] == passes, (name, metrics)
+            grain_bytes = (0, 68, 68, 84, 120, 136)[i] * chart.shape[0] * chart.shape[1]
+            assert metrics["estimatedFullFrameGpuBytes"] - full[0][1]["estimatedFullFrameGpuBytes"] == grain_bytes, name
+            assert tile_metrics["tiled"] and tile_metrics["tileCount"] > 1, name
+            if prior:
+                assert pixels == prior[i][0], (name, verb, "full-frame output changed")
+                if name == "unlayered":
+                    saved = prior[i][1]["transientCachedBytes"] - metrics["transientCachedBytes"]
+                    assert saved >= grain_bytes, (name, saved, grain_bytes)
+                    print(f"{verb} unlayered GPU scratch saved: {saved} bytes")
+            if verb == "FRAME":
+                a = np.frombuffer(pixels, "<f4").reshape(chart.shape)
+                b = np.frombuffer(split, "<f4").reshape(chart.shape)
+                np.testing.assert_array_equal(b[..., 3], chart[..., 3])
+                np.testing.assert_allclose(b[..., :3], a[..., :3], rtol=0, atol=2e-6, err_msg=name)
+            else:
+                assert pixels == split, (name, "packed tile seam")
+            if name == "unlayered":
+                assert tile_metrics["tileOverlap"] == 0
+            if name == "stacked":
+                assert tile_metrics["tileOverlap"] > 64
+            print(f"{verb} {name}: {passes} grain passes, {tile_metrics['tileOverlap']} px tile overlap")
+
+
 def check_grain_density_cache(exe, frame, base):
     chart = frame[np.arange(251)[:, None] % frame.shape[0], np.arange(387) % frame.shape[1]]
     chart[..., 3] = np.linspace(0, 1, chart.shape[1], dtype=np.float32)
@@ -690,12 +807,12 @@ def check_grain_density_cache(exe, frame, base):
                  "--grain-synthesis-layered true")
     cases = (
         (chart, production, 0),
-        (None, f"{production} --print-exposure .45", 10),
-        (None, f"{production} --print-gamma 1.3 {print_diffusion}", 10),
-        (None, f"{production} {print_diffusion} {scanner}", 10),
-        (None, f"{production} --mode scan_inverted {scanner}", 10),
+        (None, f"{production} --print-exposure .45", 8),
+        (None, f"{production} --print-gamma 1.3 {print_diffusion}", 8),
+        (None, f"{production} {print_diffusion} {scanner}", 8),
+        (None, f"{production} --mode scan_inverted {scanner}", 8),
         (None, f"{production} --grain-seed 391", 0),
-        (None, f"{production} --grain-seed 391 --print-exposure .6", 10),
+        (None, f"{production} --grain-seed 391 --print-exposure .6", 8),
         (None, f"{production} --grain-sublayers false --grain-final-blur 1.2", 0),
         (None, f"{production} --film-format 35", 0),
         (None, f"{production} --film-exposure .2", 0),
@@ -703,9 +820,9 @@ def check_grain_density_cache(exe, frame, base):
         (None, f"{production} --input-color prophoto", 0),
         (None, f"{production} --paper kodak_2383", 0),
         (changed, production, 0),
-        (None, f"{production} --print-exposure .4", 10),
+        (None, f"{production} --print-exposure .4", 8),
         (changed[:, :-13].copy(), production, 0),
-        (None, f"{production} --print-exposure .45", 10),
+        (None, f"{production} --print-exposure .45", 8),
         (None, f"{base} --grain-model off", 0),
         (None, preview, 0),
         (None, f"{preview} --print-exposure -.4", 1),
@@ -747,7 +864,7 @@ def check_grain_density_cache(exe, frame, base):
               f"with {'tiled' if tiled else 'full-frame'} development and unchanged scratch bytes")
 
 
-def check_scanner_cache(exe, frame, base):
+def check_scanner_cache(exe, frame, base, validation=False):
     chart = frame[np.arange(251)[:, None] % frame.shape[0], np.arange(387) % frame.shape[1]]
     chart[..., 3] = np.linspace(0, 1, chart.shape[1], dtype=np.float32)
     changed = chart.copy()
@@ -809,8 +926,8 @@ def check_scanner_cache(exe, frame, base):
             (frame_request(src, options, frame_verb) if src is not None else f"{reuse_verb} {options}\n".encode("ascii"))
             + b"METRICS\n" for src, options, _, _, _ in matrix
         )
-        active = run_stream(exe, packet, mode="--native-preview-stream", env=env, timeout=80)
-        reference = run_stream(exe, packet, mode="--native-preview-stream", env=forced, timeout=80)
+        active = run_stream(exe, packet, mode="--native-preview-stream", env=env, timeout=80, validation=validation)
+        reference = run_stream(exe, packet, mode="--native-preview-stream", env=forced, timeout=80, validation=validation)
         assert len(active) == len(reference) == len(matrix) * 2
         for index, (_, options, base_hit, blur_hit, print_hit) in enumerate(matrix):
             pixels, metrics = active[2 * index:2 * index + 2]
@@ -1536,12 +1653,23 @@ def main():
     parser.add_argument("--packed-strength", action="store_true", help="Check packed linear-light Viewer strength against the managed reference.")
     parser.add_argument("--numeric-stage-vectors", type=Path, help="Compare the active and dormant settings recorded by native optical QA.")
     parser.add_argument("--grain-density-cache", action="store_true", help="Compare reuse of grained density with forced recomputation.")
+    parser.add_argument("--production-grain-plan", action="store_true", help="Verify active Production grain passes and tile borders.")
+    parser.add_argument("--reference-worker", type=Path, help="Compare full-frame production-grain pixels to a previous build.")
     parser.add_argument("--scanner-cache", action="store_true", help="Compare scanner cache hits with forced recomputation.")
+    parser.add_argument("--validation-transport", action="store_true", help="Verify clean image pipes with the Khronos validation layer installed.")
     parser.add_argument("--wide-scanner", action="store_true", help="Verify wide-radius scanner tiling and cache invalidation.")
     parser.add_argument("--wide-dir", action="store_true", help="Verify wide DIR tiling and cache invalidation.")
     parser.add_argument("--gpu-memory-plans", action="store_true", help="Check tiled admission estimates against physical allocations.")
     args = parser.parse_args()
     base = "--stock kodak_portra_400 --paper kodak_portra_endura --input-color srgb"
+    if args.production_grain_plan:
+        check_production_grain_plan(args.exe, source_frame(args.image), base, args.reference_worker, args.validation_transport)
+        return
+    if args.validation_transport:
+        check_validation_transport(args.exe, base)
+        if args.scanner_cache:
+            check_scanner_cache(args.exe, source_frame(args.image), base, validation=True)
+        return
     if args.numeric_stage_vectors:
         check_numeric_stage_vectors(args.exe, args.numeric_stage_vectors)
         return
@@ -1595,7 +1723,7 @@ def main():
     check_optical_scratch_lifetime(args.exe, base)
     check_gpu_budget(args.exe, base)
     baseline, seconds = render(args.exe, frame, base)
-    print(f"Baseline {frame.shape[1]}×{frame.shape[0]} in {seconds * 1000:.0f} ms")
+    print(f"Baseline {frame.shape[1]}Ãƒâ€”{frame.shape[0]} in {seconds * 1000:.0f} ms")
 
     cases = {
         "halation": "--halation-amount 3 --halation-scale 3 --halation-boost 5",
