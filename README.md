@@ -6,9 +6,14 @@
 
 An independent Windows tool that brings the spektrafilm film and print simulation into Capture One. Develop your RAW in Capture One, adjust the film look in a docked or floating panel, and export the result as a 16-bit image.
 
-This page describes the v0.2.2 preview. You can also use the [stable v0.2.1 build and its instructions](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v0.2.1).
+**Version 1.0** includes independent Film, Diffuse and Lens controls, a live Viewer that follows Capture One’s monitor profile, and 16-bit delivery through Capture One’s Export dialog. [Download for Windows x64](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/download/v1.0.0/Spektrafilm-for-Capture-One-v1.0.0-windows-x64.zip) · [Release notes and checksum](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v1.0.0)
 
-The dual-version Windows x64 build supports **Capture One 16.4.6.2414 and 16.9.1.3943** with a Vulkan-capable GPU. It includes a separate panel compiled for each host. The published `v0.2.2-preview.1` ZIP supports 16.4 only. Each package lists its included versions in `CAPABILITIES.md`.
+The installer includes panels for two exact Windows builds and requires a Vulkan-capable GPU.
+
+| Capture One build | What to expect |
+| --- | --- |
+| **16.9.1.3943** | Verified the calibrated live Viewer and native 16-bit TIFF export with Lens active on an edited Fujifilm RAW. |
+| **16.4.6.2414** | The panel loads and neutral Lens passes through to Capture One. **Active Lens can make both the Viewer and exported TIFF substantially darker** on an edited Fujifilm RAW. Keep Lens off on this build when colour matching matters. |
 
 Capture One provides older installers in your account when your license supports them. [Capture One download guide](https://support.captureone.com/hc/en-us/articles/14996282988957-Download-an-Older-Version-of-Capture-One)
 
@@ -16,7 +21,7 @@ With both versions installed, choose **Capture One version** in the launcher's l
 
 ## Install and open
 
-1. Download the **Windows x64 ZIP** and extract it. [v0.2.2 preview download](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v0.2.2-preview.1)
+1. Download the **Windows x64 ZIP** from the release assets and extract it. [Version 1.0 downloads](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v1.0.0)
 2. Run **Install Spektrafilm for Capture One.cmd**. It installs under your Windows account and creates the **Spektrafilm for Capture One** desktop shortcut. A fresh install uses `%LOCALAPPDATA%\Programs\Spektrafilm for Capture One`.
 3. Close Capture One. Use the new shortcut and select a catalog, or choose **Browse** to add an existing `.cocatalogdb` file. Select **Open with Spektrafilm**. The launcher backs up the closed database before opening it.
 4. Select a photo and open the **Spektrafilm for Capture One** tab with the Spektrafilm icon. Allow the Viewer to develop the first frame.
@@ -44,6 +49,12 @@ Updates also preserve custom files inside bundled folders. If a new package conf
 If an update is interrupted, run the installer again. It can restore the verified prior installation and reports where it kept the interrupted copy. A completed update also keeps the prior version until a launch confirms that the Spektrafilm panel and native Export are ready. If any custom file in the prior version differs from its migrated copy, the prior folder stays available at the path printed by the installer.
 
 The preset dialogs open in `%LOCALAPPDATA%\FilmToolsForCaptureOne\Presets` by default. You can choose another location, including a preset kept in an earlier installation.
+
+## Tangent Element controls with Nudge
+
+Grade in Resolve as well? Nudge’s public Windows beta puts Resolve controls on your Tangent Element panels. A separate Capture One bridge is in development so the same hardware can follow you from Capture One’s own tools into the Spektrafilm tab. Spektrafilm also works on its own with a mouse and keyboard. [Explore Nudge](https://github.com/nothing-complex/nudge)
+
+The development bridge compiled and passed launcher preflight on **16.4.6.2414** and **16.9.1.3943**. Isolated tests covered docked and floating tool routing and recalling the selected control bank. Live hardware input, OLED feedback and Undo with Spektrafilm 1.0 still need verification. The bridge targets the four USB Tangent Element modules.
 
 ## Use the panel
 
@@ -213,7 +224,7 @@ Building requires Windows x64, Visual Studio 2022 with Desktop development with 
 & $python -m pip install -r .\requirements-build.txt
 .\Build-Windows.ps1 -BuildPanel -StageRuntime -PythonPath $python
 .\Start-Spektrafilm.ps1 -CheckOnly
-.\Package-Windows.ps1 -Version 0.1.1 -Development
+.\Package-Windows.ps1 -Version 1.0.0-local -Development
 ```
 
 Tagged release packaging reruns the Windows contracts and Vulkan smoke test against the staged runtime. The package manifest records the result fingerprint. Licensed Capture One tests run separately on a controlled Windows system.

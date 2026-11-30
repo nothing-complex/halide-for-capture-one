@@ -4,6 +4,8 @@ Updated 2026-11-30. The desktop shortcut opens the local `v0.2.2-dual.4` package
 
 ## Resume here
 
+Version 1.0.0 packages the dual-host Viewer correction with its 16.4 active Lens limitation documented at download. Release packaging uses the tagged clean checkout, both host panels and the Windows/Vulkan contract suite. Nudge’s public beta targets Resolve. The separate Capture One bridge has build and launcher checks on both exact hosts. Live hardware validation with Spektrafilm 1.0 is still open.
+
 The v0.2.2 preview includes a quiet launcher with recent Catalogs, recent Sessions, search and pins. Catalogs use the existing backup and Spektrafilm path. Sessions open natively in Capture One. The approved two-leaf icon is shared across the launcher, installer and Capture One tab. The tab uses amber when selected. Preview packages carry the exact corresponding source as `Source.zip`.
 
 Film, Diffuse and Lens have independent per-variant switches. Standalone optics use Capture One's Linear Rec.2020 development and the worker's linear Rec.709 output by default. The Viewer and native Export retain their respective colour conversions. The renderer and colour contracts passed locally. The `NativeIndependentOptics` host fixture covers Viewer output, look copy and restart, native keyword saving and a small 16-bit recipe export. That native optics acceptance pass is pending.

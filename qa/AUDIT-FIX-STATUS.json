@@ -6,6 +6,10 @@
   "source_plan": "../Audit-2026-11-16/IMPLEMENTATION-PLAN.json",
   "scope": "Incremental implementation and testing of the 70-task audit in the isolated audit worktree.",
   "full_audit_complete": false,
+  "release_1_0_0": {
+    "scope": "Dual-host Windows release of the local dual.4 features. The README and release notes distinguish the tested 16.9 monitor fix, the open 16.4 active Lens issue, and the Nudge development bridge from its downloadable Resolve beta.",
+    "host_evidence": "radial_viewer_monitor_color records the licensed results. Use the tagged package manifest and GitHub release asset digest to identify the public binary."
+  },
   "radial_viewer_monitor_color": {
     "date": "2026-11-30",
     "local_delivery": "Desktop v0.2.2-dual.4 from 7e1ac4b7e15d6adc9df8461ce4f19a67d7753618, two host manifests verified. The atomic shortcut replacement and verified prior shortcut backup are recorded in .test-results/radial-alex/desktop.json. Local preview only.",
