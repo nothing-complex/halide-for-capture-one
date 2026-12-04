@@ -13,7 +13,7 @@ End If
 On Error Resume Next
 code = shell.Run(command, 0, True)
 If Err.Number <> 0 Then
-    MsgBox "Could not start the Spektrafilm launcher. " & Err.Description, vbExclamation, "Spektrafilm for Capture One"
+    MsgBox "Could not start the Halide launcher. " & Err.Description, vbExclamation, "Halide - a spektrafilm powered plugin for Capture One"
     WScript.Quit 1
 End If
 WScript.Quit code

@@ -103,7 +103,7 @@ internal static class NativeLutExporter
         var processed = MemoryMarshal.Cast<byte, float>(rendered);
         var delivery = new SrgbDelivery(PreviewInputSpace.Srgb, "srgb", strength);
         var text = new StringBuilder(size * size * size * 36);
-        text.AppendLine($"TITLE \"Spektrafilm for Capture One sRGB {size}\"");
+        text.AppendLine($"TITLE \"Halide sRGB {size}\"");
         text.AppendLine("# Same source-built Vulkan colour engine as Spektrafilm image rendering.");
         text.AppendLine("# Original simulation and film profiles: Andrea Volpato https://github.com/andreavolpato/spektrafilm");
         text.AppendLine("# Vulkan/OFX engine: Aedan Diez https://github.com/chaert-s/spektrafilm-ofx");

@@ -102,7 +102,7 @@ public static partial class StartupHook
                 && packet.Contains("Editable fixture caption", StringComparison.Ordinal)
                 && packet.Contains("Fixture creator", StringComparison.Ordinal)
                 && packet.Contains("Fixture © 2026", StringComparison.Ordinal)
-                && packet.Contains("Spektrafilm for Capture One", StringComparison.Ordinal)
+                && packet.Contains("Halide - a spektrafilm powered plugin for Capture One", StringComparison.Ordinal)
                 && !packet.Contains("GPS", StringComparison.Ordinal), "recipe snapshot preserves edited IPTC fields and provenance with location omitted");
             Recipe("MetadataIncludeAllOther", false);
             Recipe("MetadataIncludeCopyright", false);

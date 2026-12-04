@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "date": "2026-11-16",
-  "project": "Spektrafilm for Capture One",
+  "project": "Halide",
   "baseline_commit": "d56ebefe023cd32ca6bf3a129ae7add02ff0b6b4",
   "source_plan": "../Audit-2026-11-16/IMPLEMENTATION-PLAN.json",
   "scope": "Incremental implementation and testing of the 70-task audit in the isolated audit worktree.",

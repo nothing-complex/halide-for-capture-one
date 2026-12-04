@@ -5,7 +5,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$appName = 'Spektrafilm for Capture One'
+$appName = 'Halide'
 $markerName = '.film-tools-install'
 $markerText = 'Spektrafilm for Capture One portable installation'
 $legacyMarkerText = 'Film Tools for Capture One portable installation'
@@ -306,7 +306,7 @@ try {
     . $upgradeScript.FullName
     if (!$Destination) {
         $programs = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'
-        $Destination = Join-Path $programs $appName
+        $Destination = Join-Path $programs 'Spektrafilm for Capture One'
         $legacyInstall = Join-Path $programs 'Film Tools for Capture One'
         $legacyJournal = (Get-UpgradeFiles $legacyInstall).Journal
         if (!(Test-Path -LiteralPath $Destination) -and ((Test-OwnedInstall $legacyInstall) -or

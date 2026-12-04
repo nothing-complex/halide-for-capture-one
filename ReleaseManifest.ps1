@@ -71,7 +71,7 @@ function New-ReleaseCapabilityMarkdown([string] $Root, [string] $ParameterContra
     }
     $lines = [Collections.Generic.List[string]]::new()
     $lines.AddRange([string[]]@(
-        '# Spektrafilm for Capture One capabilities',
+        '# Halide capabilities',
         '',
         'Generated for this package from the verified Capture One host manifest and the compiled Vulkan renderer.',
         '',

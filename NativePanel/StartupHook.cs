@@ -21,7 +21,8 @@ using Forms = System.Windows.Forms;
 
 internal static class StartupHook
 {
-    internal const string ProductName = "Spektrafilm for Capture One";
+    internal const string ProductName = "Halide - a spektrafilm powered plugin for Capture One";
+    private const string PreviousProductName = "Spektrafilm for Capture One";
     internal const string BrandName = "Spektrafilm";
     private static readonly string[] CustomTabIds = Enumerable.Range(1, 18)
         .Select(index => $"Custom{index}PaletteTab").ToArray();
@@ -383,7 +384,7 @@ internal static class StartupHook
 
     private static bool IsLegacyFilmTab(IInspectorPaletteTabViewModel tab) =>
         tab is InspectorPaletteTabViewModel native && native.GetType() == typeof(InspectorPaletteTabViewModel)
-        && native.Text == ProductName && CustomTabIds.Contains(native.Name, StringComparer.Ordinal)
+        && (native.Text == ProductName || native.Text == PreviousProductName) && CustomTabIds.Contains(native.Name, StringComparer.Ordinal)
         && !native.AllTools.Any() && !native.GetToolsSettings(DockableArea.PinnedArea).Any()
         && !native.GetToolsSettings(DockableArea.ScrollableArea).Any();
 

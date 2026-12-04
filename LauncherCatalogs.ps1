@@ -177,7 +177,7 @@ function Show-LauncherCatalogs([string] $Root, [string] $HistoryFile, [string[]]
         $remove.IsEnabled = $pin.IsEnabled
         $pin.Content = if ($selected -and $selected.Row['Pinned']) { 'Unpin' } else { 'Pin' }
         $isSession = $selected -and $selected.Row['Kind'] -eq 'Session'
-        $open.Content = if ($isSession) { 'Open Session' } else { 'Open with Spektrafilm' }
+        $open.Content = if ($isSession) { 'Open Session' } else { 'Open with Halide' }
         $open.ToolTip = if ($isSession) { "Open this Session with Capture One's native tools." } else { $null }
         $status.Text = if (!$view.HistoryReadable) { 'Saved project list unavailable' }
             elseif ($selected) { [string]$selected.Row['Path'] } else { '' }

@@ -18,7 +18,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CatalogIntegrity.ps1')
 . (Join-Path $PSScriptRoot 'ReferencePython.ps1')
-$appName = 'Spektrafilm for Capture One'
+$appName = 'Halide - a spektrafilm powered plugin for Capture One'
 $userData = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'FilmToolsForCaptureOne'
 $networkCatalogLauncher = $PSCommandPath
 

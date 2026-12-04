@@ -20,10 +20,10 @@ if (!$Development) {
     if ($LASTEXITCODE -ne 0 -or $tag -ne $sourceIdentity.commit) { throw "Tag v$Version must identify the exact tested source commit before release packaging." }
 }
 $dist = Join-Path $root 'dist'
-$archiveName = "Spektrafilm-for-Capture-One-v$Version-windows-x64.zip"
+$archiveName = "Halide-v$Version-windows-x64.zip"
 $archive = Join-Path $dist $archiveName
 $stage = Join-Path $dist ('stage-' + [Guid]::NewGuid().ToString('N'))
-$package = Join-Path $stage 'Spektrafilm for Capture One'
+$package = Join-Path $stage 'Halide'
 $files = @(
     'Install Spektrafilm for Capture One.cmd', 'Install-Spektrafilm.ps1', 'InstallUpgradeState.ps1',
     'ReleaseManifest.ps1', 'CatalogIntegrity.ps1', 'Restore-SpektrafilmCatalog.ps1', 'build-manifest.json', 'runtime-manifest.required',
@@ -87,7 +87,7 @@ try {
             summarySha256=(Get-FileHash -LiteralPath $summaryPath -Algorithm SHA256).Hash.ToLowerInvariant()}
     }
 
-    $sourceText = @("Spektrafilm for Capture One v$Version", 'Corresponding source and build instructions')
+    $sourceText = @("Halide v$Version", 'Corresponding source and build instructions')
     if ($Development) {
         # A public base commit does not identify the source actually compiled for a development package.
         $records = @(Get-ReleaseSourceRecords $root)

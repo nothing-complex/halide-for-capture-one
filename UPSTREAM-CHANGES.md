@@ -14,12 +14,12 @@ On 2026-11-29, the still-image worker added the optional `--scanner-unsharp-phys
 
 On 2026-11-30, the Capture One fork added an independent optics path to the GPL Vulkan renderer. It reuses the public camera diffusion kernel in linear RGB and adds a radial sampler for distortion, vignetting and lateral chromatic aberration. Full-frame and tiled dispatch share image coordinates. The public OFX source and public profile data remain the source for bundled materials.
 
-The corresponding source includes those modified files, the public stock and spectral data, shaders, and the tools that generate the C++ curves and runtime lookup tables. The subset omits upstream OFX distribution branding and PDF documentation, research output, and obsolete archived source. To rebuild Spektrafilm for Capture One, run `Build-Windows.ps1`, which compiles the `SpektraVulkanCopyHarness` target. The upstream OFX packaging targets require the upstream release assets.
+The corresponding source includes those modified files, the public stock and spectral data, shaders, and the tools that generate the C++ curves and runtime lookup tables. The subset omits upstream OFX distribution branding and PDF documentation, research output, and obsolete archived source. To rebuild Halide, run `Build-Windows.ps1`, which compiles the `SpektraVulkanCopyHarness` target. The upstream OFX packaging targets require the upstream release assets.
 
 ## Python reference
 
 The source subset in `upstream-spektrafilm` comes from Andrea Volpato’s spektrafilm commit `3bb2c2d2801ff68b92019cf1dbcbb133d60832bc`. Spektrafilm for Capture One uses the source and film profiles from that commit. The copy omits repository examples, screenshots, tests outside the source packages, and the optional third-party ICC binaries used by the upstream image exporter. The source subset includes the original notices and citation records.
 
-## Building Spektrafilm for Capture One
+## Building Halide
 
 `Build-Windows.ps1` builds the shader and spectral resources, then links the local `ofx-still-renderer` wrapper against the vendored Vulkan renderer. Pass `-BuildPanel` to build the managed panel against the installed Capture One assemblies and `-StageRuntime` to copy the runtime files into the launcher layout. The optional `lut_worker.py` runs the Python reference directly from the vendored source.

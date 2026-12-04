@@ -50,8 +50,8 @@ foreach ($shader in @('Copy','CurveDevelop','Diffusion','Dir','FilmExposure','Fo
 }
 foreach ($file in $files) { Write-Fixture (Join-Path $payload $file) "inert version one: $file" }
 Invoke-Installer
-Assert (Test-Path -LiteralPath (Join-Path $desktop 'Spektrafilm for Capture One.lnk')) 'Shortcut is created only on fixture Desktop'
-$checkLink = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'Spektrafilm for Capture One.lnk'))
+Assert (Test-Path -LiteralPath (Join-Path $desktop 'Halide.lnk')) 'Shortcut is created only on fixture Desktop'
+$checkLink = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'Halide.lnk'))
 Assert ($checkLink.TargetPath -ieq (Join-Path $env:SystemRoot 'System32\wscript.exe') -and
     $checkLink.Arguments -ceq ('//nologo "' + (Join-Path $install 'LaunchSpektrafilm.vbs') + '"')) 'Shortcut starts the windowless script host'
 Assert ($checkLink.IconLocation -ieq ((Join-Path $install 'assets\Spektrafilm.ico') + ',0')) 'Shortcut points to the shared Spektrafilm mark'
@@ -94,7 +94,7 @@ $legacy = @(Get-ChildItem -LiteralPath (Join-Path $install 'Recovered files') -R
 Assert ($legacy.Count -eq 1) 'Legacy collision is backed up without ownership receipt'
 
 # Failure after swap must restore the original directory including nested user files.
-$shortcut = Join-Path $desktop 'Spektrafilm for Capture One.lnk'
+$shortcut = Join-Path $desktop 'Halide.lnk'
 [IO.File]::Delete($shortcut)
 $com = New-Object -ComObject WScript.Shell
 try {

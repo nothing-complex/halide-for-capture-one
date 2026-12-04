@@ -2,9 +2,9 @@
 
 Film simulation and stock profiles by [Andrea Volpato](https://github.com/andreavolpato/spektrafilm). GPU port by [Aedan Diez](https://github.com/chaert-s/spektrafilm-ofx). Independent Capture One integration by Luka Kauzlaric.
 
-**Windows downloads are paused** pending clearance to use the name “Spektrafilm for Capture One”.
+**Windows downloads are paused.** The existing Windows builds were released as Spektrafilm for Capture One. Halide is the new name for this independent integration.
 
-<img src="assets/Spektrafilm.png" width="96" alt="Two sweeping blue and violet leaves with three film perforations" />
+<img src="assets/Spektrafilm.png" width="96" alt="A silver sphere nested in a blue-violet shell" />
 
 An independent Windows tool that brings the spektrafilm film and print simulation into Capture One. Develop your RAW in Capture One, adjust the film look in a docked or floating panel, and export the result as a 16-bit image.
 
@@ -15,7 +15,7 @@ An independent Windows tool that brings the spektrafilm film and print simulatio
 - [Andrea Volpato on Buy Me a Coffee](https://buymeacoffee.com/andreavolpato) — original film simulation and stock profiles.
 - [Aedan Diez on Ko-fi](https://ko-fi.com/aedandiez) — OFX plug-in and Vulkan renderer.
 
-**[Support Luka’s Capture One integration on Ko-fi](https://ko-fi.com/lukakauzlaric)**
+**[Support Halide development on Ko-fi](https://ko-fi.com/lukakauzlaric)**
 
 I develop on an older version of Capture One. Contributions go towards a perpetual licence so I can test the integration on the current version.
 
@@ -34,10 +34,12 @@ With both versions installed, choose **Capture One version** in the launcher's l
 
 ## Open a previously downloaded copy
 
+Previously downloaded builds may still show the Spektrafilm for Capture One name in the launcher, shortcut and panel.
+
 1. If you already have the Windows x64 ZIP, extract it to a local folder.
-2. Run **Install Spektrafilm for Capture One.cmd**. It installs under your Windows account and creates the **Spektrafilm for Capture One** desktop shortcut. A fresh install uses `%LOCALAPPDATA%\Programs\Spektrafilm for Capture One`.
-3. Close Capture One. Use the new shortcut and select a catalog, or choose **Browse** to add an existing `.cocatalogdb` file. Select **Open with Spektrafilm**. The launcher backs up the closed database before opening it.
-4. Select a photo and open the **Spektrafilm for Capture One** tab with the Spektrafilm icon. Allow the Viewer to develop the first frame.
+2. Run **Install Spektrafilm for Capture One.cmd**. It installs under your Windows account and creates the **Halide** desktop shortcut. A fresh install uses `%LOCALAPPDATA%\Programs\Spektrafilm for Capture One`.
+3. Close Capture One. Use the new shortcut and select a catalog, or choose **Browse** to add an existing `.cocatalogdb` file. Select **Open with Halide**. The launcher backs up the closed database before opening it.
+4. Select a photo and open the **Halide** tab with the Spektrafilm icon. Allow the Viewer to develop the first frame.
 
 For portable use, open **LaunchSpektrafilm.vbs** from the extracted folder. The launcher and desktop shortcut open without a console. The command file is also available for terminal arguments and diagnostics.
 
@@ -191,7 +193,7 @@ py -3.13 -m pip download --only-binary=:all: --require-hashes -r requirements-lu
 
 | Symptom | What to do |
 | --- | --- |
-| The Spektrafilm tab is missing after restart | Close every Capture One window and launch again through **Spektrafilm for Capture One**. Open the catalog selected at launch. |
+| The Halide tab is missing after restart | Close every Capture One window and launch again through the project shortcut. Open the catalog selected at launch. |
 | Launcher reports a version mismatch | Select the x64 Capture One 16.4.6.2414 installation. |
 | Viewer is slow | Select a smaller Viewer and drag-preview resolution. Lower the grain synthesis sample count if you are using synthesis. |
 | The Viewer shows Capture One’s proofed source | Turn off **Recipe Proofing**. If you selected a named profile in **View → Proof Profile**, choose **Selected Recipe** to resume the live film preview. Film edits still save while the preview is paused. |
@@ -227,7 +229,7 @@ To archive grain-only receipts after deleting variants, close Capture One and se
 
 If a restore stops partway through, rerun the original command with `-Apply`. For an existing catalog, the Spektrafilm launcher can also resume the restore before it opens Capture One. Keep the original backup files together until the restore finishes. A retry checks any files already published and preserves them if they changed.
 
-To uninstall, close Capture One, delete the **Spektrafilm for Capture One** desktop shortcut, and remove the installation folder printed by the installer. Keep the saved looks and catalog backups under `%LOCALAPPDATA%\FilmToolsForCaptureOne` if you want to use them later. If you used portable mode, remove the extracted folder.
+To uninstall, close Capture One, delete the **Halide** desktop shortcut, and remove the installation folder printed by the installer. Keep the saved looks and catalog backups under `%LOCALAPPDATA%\FilmToolsForCaptureOne` if you want to use them later. If you used portable mode, remove the extracted folder.
 
 ## Build from source
 
@@ -279,4 +281,4 @@ Capture One integration by [Luka Kauzlaric](https://www.lukakauzlaric.com). I'm 
 
 ThomCoffee (tkawecki on GitHub) brought the integration to Windows Capture One 16.9.0.3894. Their Darkroom fork informed the visible-region Viewer, native recipe counters, render reuse across compatible recipes and the 16.9 Export dialog binding. Both projects use `%LOCALAPPDATA%\FilmToolsForCaptureOne` by default. Use separate test catalogs and look data when comparing them, and back up your saved looks first. [Spektrafilm Darkroom for Capture One](https://github.com/tkawecki/spektrafilm-darkroom-capture-one/releases/tag/v1.4.0)
 
-Spektrafilm for Capture One is an unofficial integration developed independently of Capture One and the upstream authors. The integration is distributed under the GNU GPL v3. The independent Diffuse option reuses Aedan Diez’s GPL Vulkan filter model. The Lens controls use an independently implemented radial RGB sampler. [Radial camera model](https://docs.opencv.org/3.4.1/d4/d94/tutorial_camera_calibration.html) Film profiles and direct derivatives have separate CC BY-SA 4.0 terms. [GPL v3](LICENSE) · [Profile and LUT license](upstream-spektrafilm/SPEKTRAFILM_LICENSE.txt)
+Halide is an unofficial integration developed independently of Capture One and the upstream authors. The integration is distributed under the GNU GPL v3. The independent Diffuse option reuses Aedan Diez’s GPL Vulkan filter model. The Lens controls use an independently implemented radial RGB sampler. [Radial camera model](https://docs.opencv.org/3.4.1/d4/d94/tutorial_camera_calibration.html) Film profiles and direct derivatives have separate CC BY-SA 4.0 terms. [GPL v3](LICENSE) · [Profile and LUT license](upstream-spektrafilm/SPEKTRAFILM_LICENSE.txt)

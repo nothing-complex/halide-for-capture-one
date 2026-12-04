@@ -74,7 +74,7 @@ if ($Ui) {
     $timer.Interval = [TimeSpan]::FromMilliseconds(100)
     $timer.Add_Tick({
         $window = [Windows.PresentationSource]::CurrentSources | ForEach-Object RootVisual |
-            Where-Object { $_ -is [Windows.Window] -and $_.IsVisible -and $_.Title -eq 'Spektrafilm for Capture One' } |
+            Where-Object { $_ -is [Windows.Window] -and $_.IsVisible -and $_.Title -eq 'Halide - a spektrafilm powered plugin for Capture One' } |
             Select-Object -First 1
         if (!$window) {
             if (([DateTime]::UtcNow - $fixture.Started).TotalSeconds -gt 12) {
