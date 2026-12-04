@@ -1,0 +1,1 @@
+Public distribution of Halide for Capture One is closed. Do not publish installers, archives or draft releases.

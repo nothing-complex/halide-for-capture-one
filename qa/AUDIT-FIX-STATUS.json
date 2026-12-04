@@ -8,7 +8,7 @@
   "full_audit_complete": false,
   "release_1_0_0": {
     "reduced_inputs_test": "Development build requires only KG3.csv and irradiance_xy_tc.npy. Native GPU and reference LUT fixtures matched the original for 20 Mallett film scans and 8 Mallett prints. A separate experimental renderer without either input preserved the 20 Mallett scans and produced different prints on all 8 papers using a bare 3400 K lamp. Results in the sibling sf-optics-check-1130/.test-results/{native-stock-matrix,stock-matrix}.json. No new release or host deployment.",
-    "distribution": "The six original Windows releases were restored on 2026-12-04 after matching each archive to its original SHA-256. Historical source tags include the original data. Audit evidence: .test-results/redistribution-review/.",
+    "distribution": "The six Windows releases were withdrawn from public distribution on 2026-12-04. The original release files and recorded checksums are retained locally under .test-results/redistribution-review/.",
     "tagged_commit": "1c2868c123262af644f5b4a0afe66e18bea10d3a",
     "zip_sha256": "ab950ff6014f4bd8dcd4258f3d8cbfbf2e309d0c0af48315c91852b9a466813e",
     "delivery_evidence": "11 Windows/Vulkan release checks passed under .test-results/release-0ec6e7945a014bef9e71b6e3af82f46f. The desktop target, verified archive and backup are recorded in .test-results/publish-1.0.0/desktop.json.",
