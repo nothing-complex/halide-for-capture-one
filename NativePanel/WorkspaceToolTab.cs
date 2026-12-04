@@ -91,7 +91,7 @@ internal sealed class WorkspaceToolTab : IHandleMessage<TabRemovedMessage>, IDis
         hiddenWorkspace = key;
         removal = null;
         PanelPreferences.Update(preferences => preferences.WithWorkspaceTab(key, removed.Placement));
-        StartupHook.Log("Capture One removed the Spektrafilm tab. The live look and Export remain active in this workspace.");
+        StartupHook.Log("Capture One removed the Halide tab. The live look and Export remain active in this workspace.");
     }
 
     private bool OwnsActivePalette() => HostDocumentAccess.Current()?.ActiveDocument() is { } document

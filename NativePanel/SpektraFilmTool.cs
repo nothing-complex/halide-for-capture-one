@@ -866,7 +866,7 @@ internal static class SpektraFilmTool
             var text = SupportExportRoute(SupportStorageState()) switch
             {
                 "Spektrafilm" when strength.Value <= 0 => "Capture One Export uses 16-bit output. Look strength is 0%.",
-                "Spektrafilm" => "Capture One Export includes Spektrafilm for this variant.",
+                "Spektrafilm" => "Capture One Export includes Halide for this variant.",
                 "CaptureOne" => "Capture One Export uses the native adjustments for this variant.",
                 "LookUnavailable" => "Reload or recover this look before exporting this variant.",
                 _ => string.Empty,
@@ -1034,7 +1034,7 @@ internal static class SpektraFilmTool
                 try
                 {
                     if (ReadCopy() is { } entry && defaultLook is { } defaults && SyncSelection() && DisplayedVariant is { } variant)
-                        ApplyPresetSections(variant, entry.ToPreset(defaults), Selected() & entry.Sections, "Apply Spektrafilm settings");
+                        ApplyPresetSections(variant, entry.ToPreset(defaults), Selected() & entry.Sections, "Apply Halide settings");
                 }
                 catch (Exception error) { Report(error); }
                 return Task.CompletedTask;
@@ -1062,7 +1062,7 @@ internal static class SpektraFilmTool
                     {
                         lookClipboard.Write(look, sections);
                         nativeCopiedLast = false;
-                        status.Text = "Spektrafilm settings copied.";
+                        status.Text = "Halide settings copied.";
                         applyBatch.IsEnabled = apply.IsEnabled = true;
                     }
                     catch (Exception error) { Report(error); }
@@ -1121,7 +1121,7 @@ internal static class SpektraFilmTool
             CopiedLook? ReadCopy()
             {
                 var entry = lookClipboard.Read();
-                if (entry is null) status.Text = "Copy Spektrafilm settings before applying them.";
+                if (entry is null) status.Text = "Copy Halide settings before applying them.";
                 else if ((entry.Sections & Selected()) != LookSections.None) return entry;
                 else status.Text = "Select a section included in the copied settings.";
                 return null;
@@ -1129,7 +1129,7 @@ internal static class SpektraFilmTool
         }
 
         private static bool ConfirmBatchApply(int count) =>
-            MessageBox.Show($"Apply the copied Spektrafilm settings to {count:N0} selected variants?",
+            MessageBox.Show($"Apply the copied Halide settings to {count:N0} selected variants?",
                 StartupHook.ProductName, MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) == MessageBoxResult.OK;
 
         internal void CopyQuickLook()
@@ -1515,7 +1515,7 @@ internal static class SpektraFilmTool
                 var preset = LookPreset.From(settings);
                 var picker = new SaveFileDialog
                 {
-                    Filter = "Spektrafilm preset|*.spektra.json", FileName = "Film look.spektra.json",
+                    Filter = "Halide preset|*.spektra.json", FileName = "Film look.spektra.json",
                     InitialDirectory = UserPresetDirectory(),
                 };
                 var destination = chooseDestination(picker);
@@ -1556,7 +1556,7 @@ internal static class SpektraFilmTool
                 {
                     var picker = new OpenFileDialog
                     {
-                        Filter = "Spektrafilm preset|*.spektra.json", CheckFileExists = true,
+                        Filter = "Halide preset|*.spektra.json", CheckFileExists = true,
                         InitialDirectory = UserPresetDirectory(),
                     };
                     if (picker.ShowDialog() != true) return;
@@ -1564,7 +1564,7 @@ internal static class SpektraFilmTool
                 }
                 var preset = await Task.Run(() => PanelFiles.ReadPreset<LookPreset>(filename));
                 var applied = sections == LookSections.All ? ApplyPreset(variant, preset)
-                    : ApplyPresetSections(variant, preset, sections, "Spektrafilm preset sections");
+                    : ApplyPresetSections(variant, preset, sections, "Halide preset sections");
                 if (applied) RememberPreset(filename);
             }
             catch (Exception error)
@@ -1591,7 +1591,7 @@ internal static class SpektraFilmTool
         }
 
         private bool ApplyPreset(Guid variant, LookPreset preset) =>
-            ApplyPresetSections(variant, preset, LookSections.All, "Spektrafilm preset");
+            ApplyPresetSections(variant, preset, LookSections.All, "Halide preset");
 
         private bool ApplyPresetSections(Guid variant, LookPreset preset, LookSections sections, string historyName)
         {
@@ -1703,7 +1703,7 @@ internal static class SpektraFilmTool
             return new VariantLook(look, opticalPreview.CaptureSettings(), IsSpektraFilmEnabled, Grain: grain);
         }
 
-        private void SaveLook() => PersistLook("Spektrafilm settings");
+        private void SaveLook() => PersistLook("Halide settings");
 
         private Guid? CaptureSelectedVariantIdentity(Guid variant)
         {
@@ -1857,10 +1857,10 @@ internal static class SpektraFilmTool
                 return Task.CompletedTask;
             }
             var prompt = verified is null
-                ? "Reset this image’s Spektrafilm look to defaults? The original file and any recovery edit will be archived before replacement."
+                ? "Reset this image’s Halide look to defaults? The original file and any recovery edit will be archived before replacement."
                 : lookEdits.RecoveryKind == LookRecoveryKind.PendingEdit
                     ? "Restore this image’s pending edit? The saved look, journal, and recovery file will be archived before replacement."
-                    : "Restore this image’s verified Spektrafilm look? The current file, journal, and any recovery edit will be archived before replacement.";
+                    : "Restore this image’s verified Halide look? The current file, journal, and any recovery edit will be archived before replacement.";
             if (System.Windows.MessageBox.Show(prompt, StartupHook.ProductName, MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes)
                 return Task.CompletedTask;
@@ -2012,7 +2012,7 @@ internal static class SpektraFilmTool
                 + string.Join(", ", excludedEffects) + ".\n\nContinue with an sRGB LUT?", "Export Spektrafilm LUT",
                 MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK)
                 return null;
-            var picker = new SaveFileDialog { Filter = "3D LUT|*.cube", FileName = $"Spektrafilm sRGB {resolution}.cube" };
+            var picker = new SaveFileDialog { Filter = "3D LUT|*.cube", FileName = $"Halide sRGB {resolution}.cube" };
             return picker.ShowDialog() == true ? picker.FileName : null;
         }
 

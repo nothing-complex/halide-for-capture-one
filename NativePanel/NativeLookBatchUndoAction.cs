@@ -8,7 +8,7 @@ internal sealed class NativeLookBatchUndoAction(
 {
     private bool registered;
 
-    public string Name => "Apply Spektrafilm settings to selected variants";
+    public string Name => "Apply Halide settings to selected variants";
     public bool CanUndo => true;
 
     public void Do()

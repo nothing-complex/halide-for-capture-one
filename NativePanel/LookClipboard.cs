@@ -17,7 +17,7 @@ internal sealed record CopiedLook([property: JsonRequired] int Version, [propert
             || Sections.HasFlag(LookSections.Optics) != (Optics is not null)
             || Sections.HasFlag(LookSections.Grain) != (Grain is not null)
             || Sections.HasFlag(LookSections.Enabled) != (Enabled is not null))
-            throw new InvalidDataException("The copied Spektrafilm settings have an invalid version or section list.");
+            throw new InvalidDataException("The copied Halide settings have an invalid version or section list.");
         if (Film is not null) LookStateValidation.ValidateLook(Film);
         if (Optics is not null) LookStateValidation.ValidateOptics(Optics);
         LookStateValidation.ValidateGrain(Grain);

@@ -74,7 +74,7 @@ internal sealed class NativeVariantCloneHook : IDisposable
                     return;
                 if (reentered)
                 {
-                    report("Some clones could not inherit their Spektrafilm look. Use Copy selected settings and Apply copied settings.");
+                    report("Some clones could not inherit their Halide look. Use Copy selected settings and Apply copied settings.");
                     return;
                 }
                 var selected = ActiveSelection?.SelectedVariants?.Select(item => item.UUID).ToHashSet() ?? [];
@@ -119,7 +119,7 @@ internal sealed class NativeVariantCloneHook : IDisposable
                 if (inherited > 0)
                     StartupHook.Log("clone.looks.inherited.v1", new { Count = inherited });
                 if (incomplete)
-                    report("Some clones could not inherit their Spektrafilm look. Use Copy selected settings and Apply copied settings.");
+                    report("Some clones could not inherit their Halide look. Use Copy selected settings and Apply copied settings.");
             }
             catch (Exception error)
             {

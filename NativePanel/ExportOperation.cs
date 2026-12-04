@@ -33,7 +33,7 @@ internal sealed class ExportActivity
     internal void Begin(ExportOperation work)
     {
         if (Active is not null)
-            throw new InvalidOperationException("A Spektrafilm export is already in progress.");
+            throw new InvalidOperationException("A Halide export is already in progress.");
         Active = work;
         Changed?.Invoke();
     }
@@ -57,7 +57,7 @@ internal sealed class ExportActivity
     internal CancellationToken BeginBatch(CancellationToken lifetime)
     {
         if (BatchActive || Active is not null)
-            throw new InvalidOperationException("A Spektrafilm export is already in progress.");
+            throw new InvalidOperationException("A Halide export is already in progress.");
         batchPreparation = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         BatchActive = true;
         BatchStopped = false;

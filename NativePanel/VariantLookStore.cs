@@ -129,8 +129,8 @@ internal sealed partial class VariantLookStore
                 var detail = kind switch
                 {
                     LookRecoveryKind.PendingEdit => "Loaded the latest Spektrafilm edit from its recovery file. It conflicts with the saved look. ",
-                    LookRecoveryKind.LatestGeneration => "Loaded the latest verified Spektrafilm look. Its earlier journal entry is damaged. ",
-                    _ => "Loaded the previous verified Spektrafilm look. ",
+                    LookRecoveryKind.LatestGeneration => "Loaded the latest verified Halide look. Its earlier journal entry is damaged. ",
+                    _ => "Loaded the previous verified Halide look. ",
                 };
                 return new(LookLoadState.Recovered, verified, detail + "Choose Restore to save it again. " + issue.Message,
                     ReadOnly: true, RecoveryKind: kind);
@@ -454,7 +454,7 @@ internal sealed partial class VariantLookStore
     {
         if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("Version", out var version)
             && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out var value) && value != 1)
-            throw new LookUnsupportedException($"Saved Spektrafilm look version {value} is unsupported.");
+            throw new LookUnsupportedException($"Saved Halide look version {value} is unsupported.");
     }
 
     private InvalidDataException Block(Guid variant, Exception error, bool canRecoverPrevious = false)

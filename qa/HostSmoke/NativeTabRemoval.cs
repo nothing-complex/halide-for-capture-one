@@ -149,7 +149,7 @@ public static partial class StartupHook
                 var model = ((FrameworkElement)elementHost.Child).DataContext;
                 var windowMenu = Prop(model, "WindowMenuItem")!;
                 var entries = (IEnumerable)Prop(windowMenu, "SubItems")!;
-                var entry = entries.Cast<object>().Single(item => Equals(Prop(item, "DisplayName"), "Show Spektrafilm Tool"));
+                var entry = entries.Cast<object>().Single(item => Equals(Prop(item, "DisplayName"), "Show Halide Tool"));
                 var command = (ICommand)Prop(entry, "Command")!;
                 Check(command.CanExecute(null), "Capture One's Window menu has one enabled Spektrafilm command");
                 command.Execute(null);
@@ -157,7 +157,7 @@ public static partial class StartupHook
             }
             var menu = (Forms.ToolStripMenuItem)Field(main, "windowToolStripMenuItem")!;
             var itemToClick = menu.DropDownItems.OfType<Forms.ToolStripMenuItem>().Single(item => item.Name == "SpektrafilmRevealTool");
-            Check(itemToClick.Enabled && itemToClick.Text == "Show Spektrafilm Tool",
+            Check(itemToClick.Enabled && itemToClick.Text == "Show Halide Tool",
                 "Capture One's Window menu has one enabled Spektrafilm command");
             itemToClick.PerformClick();
             return "WinForms";

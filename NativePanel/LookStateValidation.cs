@@ -7,7 +7,7 @@ internal static class LookStateValidation
     internal static void Validate(VariantLook saved)
     {
         if (saved is null || saved.Version != 1 || saved.Look is null || saved.Optics is null)
-            throw new InvalidDataException("The saved Spektrafilm look has an unsupported format or version.");
+            throw new InvalidDataException("The saved Halide look has an unsupported format or version.");
         ValidateLook(saved.Look);
         ValidateOptics(saved.Optics);
         ValidateGrain(saved.Grain);

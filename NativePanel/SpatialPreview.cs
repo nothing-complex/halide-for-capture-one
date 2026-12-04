@@ -479,7 +479,7 @@ internal sealed partial class SpatialPreview : IDisposable
         }
         choices["film-format"].ToolTip = "Film format sets the physical scale of grain, diffusion and other optical effects.";
         values["enlarger-scale"].ToolTip = "1.0 keeps the original framing. Higher values magnify the image inside the frame.";
-        return Section("optics", "Spektrafilm optics", body);
+        return Section("optics", "Halide optics", body);
     }
 
     private FrameworkElement BuildSection(OpticalSection group)
@@ -1423,7 +1423,7 @@ internal sealed partial class SpatialPreview : IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (OutputRenderActive)
-            throw new InvalidOperationException("Wait for the current Spektrafilm export to finish.");
+            throw new InvalidOperationException("Wait for the current Halide export to finish.");
         lutRenderActive = true;
         try
         {
@@ -1492,7 +1492,7 @@ internal sealed partial class SpatialPreview : IDisposable
         }
         if (!enabled)
         {
-            exportActivity.Report(null, "Enable Spektrafilm to retry the interrupted render.");
+            exportActivity.Report(null, "Enable Halide to retry the interrupted render.");
             return false;
         }
         return await RunExportWithDestinationAsync(retry.FollowRecipe, Window.GetWindow(retryExport), chooseDestination, interrupted);
@@ -1615,7 +1615,7 @@ internal sealed partial class SpatialPreview : IDisposable
                             NativeModelChanged = retry.NativeModel != expected.NativeModel,
                             DeliveryChanged = retry.Delivery != expected.Delivery || retry.FollowRecipe != expected.FollowRecipe,
                         });
-                        throw new InvalidOperationException("Capture One settings, the Spektrafilm look or the Export Recipe changed. Restore them or start a new export.");
+                        throw new InvalidOperationException("Capture One settings, the Halide look or the Export Recipe changed. Restore them or start a new export.");
                     }
                 }
                 work.Token.ThrowIfCancellationRequested();
@@ -1763,7 +1763,7 @@ internal sealed partial class SpatialPreview : IDisposable
                     double? renderMs = null;
                     if (strength > 0 && !reused)
                     {
-                        Advance(ExportStage.RenderingFilm, "Rendering the Spektrafilm look…");
+                        Advance(ExportStage.RenderingFilm, "Rendering the Halide look…");
                         await using var exporter = new OpticalRenderer(export: true)
                         {
                             ReportProgress = stage =>
@@ -1773,7 +1773,7 @@ internal sealed partial class SpatialPreview : IDisposable
                                     RendererStage.WaitingForGpu => WaitingForGpuMessage,
                                     RendererStage.SourceAccepted => "Checking the source pixels…",
                                     RendererStage.Preparing => "Preparing the film render…",
-                                    RendererStage.Vulkan => "Rendering the Spektrafilm look…",
+                                    RendererStage.Vulkan => "Rendering the Halide look…",
                                     RendererStage.Verifying => "Verifying rendered pixels…",
                                     _ => "Reading the rendered pixels…",
                                 };
@@ -1880,7 +1880,7 @@ internal sealed partial class SpatialPreview : IDisposable
                 var counterStatus = form is { IsDisposed: false, Disposing: false } && numbered?.AdvanceCounter is { } advance
                     ? AdvanceNativeExportCounter(advance, jobId) : "";
                 var noteText = deliveryNote is null ? "" : Environment.NewLine + deliveryNote;
-                Advance(ExportStage.Completed, $"Saved 16-bit Spektrafilm export · {result.PixelWidth} × {result.PixelHeight}{counterStatus}{noteText}",
+                Advance(ExportStage.Completed, $"Saved 16-bit Halide export · {result.PixelWidth} × {result.PixelHeight}{counterStatus}{noteText}",
                     result.PixelWidth, result.PixelHeight, deliveryNote: deliveryNote);
                 StartupHook.Log($"Spektrafilm 16-bit export saved at {result.PixelWidth}x{result.PixelHeight}: {approved.Path}");
                 return true;
@@ -1890,11 +1890,11 @@ internal sealed partial class SpatialPreview : IDisposable
                     receipt = exportJobs.Accept(work.VariantId, existingOutput.Path);
                     interruptedExport = null;
                     var name = Path.GetFileName(existingOutput.Path);
-                    Advance(ExportStage.Skipped, $"Skipped Spektrafilm export · {name} already exists.");
+                    Advance(ExportStage.Skipped, $"Skipped Halide export · {name} already exists.");
                     StartupHook.Log("export.recipe-skip.v1", new { JobId = receipt.JobId });
                     if (!exportStatus.IsVisible)
                     {
-                        try { SubmitNativeExportNotice("Spektrafilm export skipped", "The recipe’s output file already exists."); }
+                        try { SubmitNativeExportNotice("Halide export skipped", "The recipe’s output file already exists."); }
                         catch (Exception error) { StartupHook.Log("Could not display the export skip notice: " + error.Message); }
                     }
                     return true;
@@ -1904,20 +1904,20 @@ internal sealed partial class SpatialPreview : IDisposable
         catch (OperationCanceledException error) when (exportWork?.Token.IsCancellationRequested == true)
         {
             ReportStagingCleanup(error);
-            Advance(ExportStage.Canceled, "Spektrafilm export canceled.");
+            Advance(ExportStage.Canceled, "Halide export canceled.");
             return false;
         }
         catch (Exception error)
         {
             ReportStagingCleanup(error);
-            StartupHook.Log("Spektrafilm export failed: " + error);
+            StartupHook.Log("Halide export failed: " + error);
             var message = error.GetBaseException().Message;
             if (outputPublished && receipt?.Publication?.OutputIdentity is not null)
             {
                 exportActivity.Report(exportWork, "The output was saved. Resume the batch to verify its receipt. " + message);
                 return false;
             }
-            Advance(ExportStage.Failed, $"Spektrafilm export failed. {message}", error: message);
+            Advance(ExportStage.Failed, $"Halide export failed. {message}", error: message);
             if (disposed || batch is not null) return false;
             if (interrupted is not null && receipt is null) return false;
             if (receipt is not null)
@@ -1929,9 +1929,9 @@ internal sealed partial class SpatialPreview : IDisposable
                 return false;
             }
             if (owner is { IsVisible: true })
-                MessageBox.Show(owner, message, "Could not export with Spektrafilm", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(owner, message, "Could not export with Halide", MessageBoxButton.OK, MessageBoxImage.Error);
             else
-                MessageBox.Show(message, "Could not export with Spektrafilm", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(message, "Could not export with Halide", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
         finally
@@ -2083,7 +2083,7 @@ internal sealed partial class SpatialPreview : IDisposable
     }
 
     private static bool ShowNativeExportFailureNotice() =>
-        SubmitNativeExportNotice("Spektrafilm export failed", "Open the Spektrafilm tool for details.");
+        SubmitNativeExportNotice("Halide export failed", "Open the Halide tool for details.");
 
     private static bool SubmitNativeExportNotice(string title, string message) =>
         P1.C1.ToastNotificationFactory.CreateAndShowToastNotification(
@@ -2093,12 +2093,12 @@ internal sealed partial class SpatialPreview : IDisposable
     private static string DescribePreviousExport(ExportReceipt? receipt) => receipt?.Stage switch
     {
         null => string.Empty,
-        ExportStage.Completed => $"Last Spektrafilm export · {receipt.Width} × {receipt.Height} · {Path.GetFileName(receipt.Destination)}"
+        ExportStage.Completed => $"Last Halide export · {receipt.Width} × {receipt.Height} · {Path.GetFileName(receipt.Destination)}"
             + (receipt.DeliveryNote is { } note ? Environment.NewLine + note : ""),
-        ExportStage.Skipped => $"Previous Spektrafilm export skipped · {Path.GetFileName(receipt.Destination)} already exists.",
-        ExportStage.Canceled => "Previous Spektrafilm export canceled.",
-        ExportStage.Failed => "Previous Spektrafilm export failed. " + receipt.Error,
-        _ => "Unfinished Spektrafilm export · " + Path.GetFileName(receipt.Destination),
+        ExportStage.Skipped => $"Previous Halide export skipped · {Path.GetFileName(receipt.Destination)} already exists.",
+        ExportStage.Canceled => "Previous Halide export canceled.",
+        ExportStage.Failed => "Previous Halide export failed. " + receipt.Error,
+        _ => "Unfinished Halide export · " + Path.GetFileName(receipt.Destination),
     };
 
     private static string? ChooseExportDestination(SaveFileDialog picker, Window? owner) =>
@@ -2617,7 +2617,7 @@ internal sealed partial class SpatialPreview : IDisposable
             queued = true;
             status.Text = error is HostImageSource.DevelopmentDeadlineException
                 ? "Retrying Capture One image development…"
-                : "Restarting the Spektrafilm Viewer renderer…";
+                : "Restarting the Halide Viewer renderer…";
         }
         catch (Exception error) when (settingsVersion == inputRevision)
         {

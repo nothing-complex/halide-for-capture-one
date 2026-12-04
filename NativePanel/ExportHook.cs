@@ -188,7 +188,7 @@ internal sealed class ExportHook : IDisposable
             return false;
         }
         if (IsBatchSelection(editMultiple) ? Batch?.Ready() == true : isActive()) return true;
-        Warn("Wait for the saved Spektrafilm look to load. Open the tool to see its status.");
+        Warn("Wait for the saved Halide look to load. Open the tool to see its status.");
         return false;
     }
 
@@ -331,7 +331,7 @@ internal sealed class ExportHook : IDisposable
     private void Fail(Exception error)
     {
         StartupHook.Log(error.ToString());
-        Warn($"Spektrafilm export could not start. {error.GetBaseException().Message}");
+        Warn($"Halide export could not start. {error.GetBaseException().Message}");
     }
 
     private void Warn(string message)

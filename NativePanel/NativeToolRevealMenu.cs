@@ -8,7 +8,7 @@ using Forms = System.Windows.Forms;
 
 internal static class NativeToolRevealMenu
 {
-    internal const string Caption = "Show Spektrafilm Tool";
+    internal const string Caption = "Show Halide Tool";
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     internal static Action? Attach(Forms.Form form, Action show)

@@ -102,8 +102,8 @@ internal static class OpticalControls
     private const string StandaloneDiffusionPrefix = "standalone-diffusion-";
     internal static readonly IReadOnlyList<OpticalToggle> EffectSwitches =
         Array.AsReadOnly<OpticalToggle>([
-            new(DiffuseEnabled, "Enable Spektrafilm Diffuse", SendsToWorker: false),
-            new(LensEnabled, "Enable Spektrafilm Lens", SendsToWorker: false),
+            new(DiffuseEnabled, "Enable Halide Diffuse", SendsToWorker: false),
+            new(LensEnabled, "Enable Halide Lens", SendsToWorker: false),
         ]);
 
     internal static bool IsStandaloneDiffusion(string key) =>
@@ -160,13 +160,13 @@ internal static class OpticalControls
                 ], Requires: new("Increase Halation spread to adjust the stock channels.", new("halation-scale", Above: 0))),
             ], Requires: new("Increase Halation amount to adjust the stock channels.", new("halation-amount", Above: 0))),
         ]),
-        DiffusionSection("standalone", "Spektrafilm Diffuse", defaultFilter: "black_pro_mist",
-            requires: new("Enable Spektrafilm Diffuse to adjust the filter.", new(DiffuseEnabled))),
-        new("optics-lens", "Spektrafilm Lens", [
+        DiffusionSection("standalone", "Halide Diffuse", defaultFilter: "black_pro_mist",
+            requires: new("Enable Halide Diffuse to adjust the filter.", new(DiffuseEnabled))),
+        new("optics-lens", "Halide Lens", [
             new OpticalSlider("lens-distortion", "Radial distortion", -.25, .25, 0, .005),
             new OpticalSlider("lens-vignette", "Corner darkening (EV)", 0, 4, 0, .05),
             new OpticalSlider("lens-fringe", "Lateral chromatic aberration", -.03, .03, 0, .0005),
-        ], Requires: new("Enable Spektrafilm Lens to adjust these settings.", new(LensEnabled))),
+        ], Requires: new("Enable Halide Lens to adjust these settings.", new(LensEnabled))),
         new(null, "", [
             new OpticalChoice("film-format", "Film format", [
                 new("8", "8 mm"), new("super8", "Super 8"), new("16", "16 mm"), new("super16", "Super 16"),

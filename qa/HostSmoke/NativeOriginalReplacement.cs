@@ -60,7 +60,7 @@ public static partial class StartupHook
             var accepted = false;
             Exception? error = null;
             var frame = new DispatcherFrame();
-            var warned = DismissOwnedMessageBox(hwnd.Handle, "Could not export with Spektrafilm", Forms.DialogResult.OK, () =>
+            var warned = DismissOwnedMessageBox(hwnd.Handle, "Could not export with Halide", Forms.DialogResult.OK, () =>
             {
                 _ = owner.Dispatcher.InvokeAsync(async () =>
                 {

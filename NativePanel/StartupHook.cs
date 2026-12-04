@@ -23,7 +23,7 @@ internal static class StartupHook
 {
     internal const string ProductName = "Halide - a spektrafilm powered plugin for Capture One";
     private const string PreviousProductName = "Spektrafilm for Capture One";
-    internal const string BrandName = "Spektrafilm";
+    internal const string BrandName = "Halide";
     private static readonly string[] CustomTabIds = Enumerable.Range(1, 18)
         .Select(index => $"Custom{index}PaletteTab").ToArray();
     private static bool showToolOnLaunch = Environment.GetEnvironmentVariable("SPEKTRAFILM_SHOW_TOOL") == "1";
@@ -376,7 +376,7 @@ internal static class StartupHook
         catch (Exception error)
         {
             EnsureRecoveryWatchdog();
-            Log("Could not show the Spektrafilm tool: " + error.GetBaseException().Message);
+            Log("Could not show the Halide tool: " + error.GetBaseException().Message);
             Forms.MessageBox.Show(form, error.GetBaseException().Message, ProductName,
                 Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Warning);
         }
