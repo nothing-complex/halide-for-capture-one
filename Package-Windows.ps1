@@ -124,7 +124,7 @@ try {
             "Source tree SHA-256: $($sourceIdentity.treeDigest)"
         )
     } else {
-        $sourceText += "https://github.com/nothing-complex/spektrafilm-for-capture-one/tree/v$Version"
+        $sourceText += "https://github.com/nothing-complex/halide-for-capture-one/tree/v$Version"
     }
     $sourceText | Set-Content -LiteralPath (Join-Path $package 'SOURCE.txt') -Encoding ascii
     $packagedVersions = @($build.host.version) + @($build.additionalHosts | ForEach-Object { if ($_) { $_.version } })

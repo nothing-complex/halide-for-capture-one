@@ -4,7 +4,7 @@ Halide is an independent project for a separately installed copy of Capture One.
 
 ## Windows distribution status
 
-Windows downloads are paused. Two local inputs still contribute to the renderer. The Schott KG3 curve sets the enlarger light used by all eight print stocks. The Hanatos spectral array supplies the Hanatos 2025 and 2026 reconstruction modes. The renderer includes values calculated from KG3 and uses a converted copy of the Hanatos array at runtime. Redistribution terms for those inputs are still under review. Historical release tags include the original data. [Windows release status](https://github.com/nothing-complex/spektrafilm-for-capture-one/releases/tag/v1.0.0)
+Windows downloads are paused. Two local inputs still contribute to the renderer. The Schott KG3 curve sets the enlarger light used by all eight print stocks. The Hanatos spectral array supplies the Hanatos 2025 and 2026 reconstruction modes. The renderer includes values calculated from KG3 and uses a converted copy of the Hanatos array at runtime. Redistribution terms for those inputs are still under review. Historical release tags include the original data. [Windows release status](https://github.com/nothing-complex/halide-for-capture-one/releases/tag/v1.0.0)
 
 For a local build, supply a copy of the two inputs you have permission to use. Run `python .\Import-SpectralInputs.py "D:\path\to\data"` with the `src/spektrafilm/data` folder of the reference source or the `Resources/data` folder of the OFX source at the revisions below. The importer checks both digests before restoring them locally. [Files and SHA-256 digests](qa/local-spectral-inputs.json)
 

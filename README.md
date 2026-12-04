@@ -267,7 +267,7 @@ Add `-Gpu -PythonPath $python` after staging a renderer to run the Vulkan smoke 
 
 For ongoing development, start with the [handover](HANDOVER.md) and [current audit task status](qa/AUDIT-FIX-STATUS.json). They distinguish completed delivery steps, remaining acceptance work and the tested/installed runtime revision.
 
-Changes for newer Capture One builds can be submitted from a fork. Push your fix to your fork, then open a pull request against `experimental/unchecked-capture-one`. [Fork and pull request instructions](https://github.com/nothing-complex/spektrafilm-for-capture-one/tree/experimental/unchecked-capture-one#contribute-a-compatibility-fix)
+Changes for newer Capture One builds can be submitted from a fork. Push your fix to your fork, then open a pull request against `experimental/unchecked-capture-one`. [Fork and pull request instructions](https://github.com/nothing-complex/halide-for-capture-one/tree/experimental/unchecked-capture-one#contribute-a-compatibility-fix)
 
 Run the Windows contracts locally when targeting an older branch without the workflow. On branches with the workflow, GitHub may ask a maintainer to approve a run from a fork. [GitHub Actions approval for forks](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
 
