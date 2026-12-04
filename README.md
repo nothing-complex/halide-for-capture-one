@@ -1,4 +1,4 @@
-# Spektrafilm for Capture One
+# Halide - a spektrafilm powered plugin for Capture One
 
 Film simulation and stock profiles by [Andrea Volpato](https://github.com/andreavolpato/spektrafilm). GPU port by [Aedan Diez](https://github.com/chaert-s/spektrafilm-ofx). Independent Capture One integration by Luka Kauzlaric.
 
@@ -39,7 +39,7 @@ Previously downloaded builds may still show the Spektrafilm for Capture One name
 1. If you already have the Windows x64 ZIP, extract it to a local folder.
 2. Run **Install Spektrafilm for Capture One.cmd**. It installs under your Windows account and creates the **Halide** desktop shortcut. A fresh install uses `%LOCALAPPDATA%\Programs\Spektrafilm for Capture One`.
 3. Close Capture One. Use the new shortcut and select a catalog, or choose **Browse** to add an existing `.cocatalogdb` file. Select **Open with Halide**. The launcher backs up the closed database before opening it.
-4. Select a photo and open the **Halide** tab with the Spektrafilm icon. Allow the Viewer to develop the first frame.
+4. Select a photo and open the film tool tab. Allow the Viewer to develop the first frame.
 
 For portable use, open **LaunchSpektrafilm.vbs** from the extracted folder. The launcher and desktop shortcut open without a console. The command file is also available for terminal arguments and diagnostics.
 
@@ -67,7 +67,7 @@ The preset dialogs open in `%LOCALAPPDATA%\FilmToolsForCaptureOne\Presets` by de
 
 ## Tangent Element controls with Nudge
 
-Grade in Resolve as well? Nudge’s public Windows beta puts Resolve controls on your Tangent Element panels. A separate Capture One bridge is in development so the same hardware can follow you from Capture One’s own tools into the Spektrafilm tab. Spektrafilm also works on its own with a mouse and keyboard. [Explore Nudge](https://github.com/nothing-complex/nudge)
+Grade in Resolve as well? Nudge’s public Windows beta puts Resolve controls on your Tangent Element panels. A separate Capture One bridge is in development so the same hardware can follow you from Capture One’s own tools into the Halide tab. Halide also works on its own with a mouse and keyboard. [Explore Nudge](https://github.com/nothing-complex/nudge)
 
 The development bridge compiled and passed launcher preflight on **16.4.6.2414** and **16.9.1.3943**. Isolated tests covered docked and floating tool routing and recalling the selected control bank. Live hardware input, OLED feedback and Undo with Spektrafilm 1.0 still need verification. The bridge targets the four USB Tangent Element modules.
 
