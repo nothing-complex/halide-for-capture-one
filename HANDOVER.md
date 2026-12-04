@@ -6,9 +6,9 @@ Updated 2026-11-30. The desktop shortcut opens the tagged `v1.0.0` Windows packa
 
 Halide replaces the previous integration name in the launcher, native panel titles, and packaging. Existing tags and packages identify historical builds. Saved-look keys, installer ownership markers, and runtime paths are shared with the historical builds.
 
-The working renderer now requires two of the fifteen separately supplied inputs. In a clean build with the KG3 curve and Hanatos spectral array alone, all 20 Mallett film scans and eight Mallett prints matched the prior renderer on a GPU colour chart. Removing both remaining inputs and substituting a bare 3400 K lamp in an experimental renderer changed all eight print outputs. The experiment is in Luka's separate `sf-optics-check-1130` checkout. Release distribution remains paused.
+The working renderer now requires two of the fifteen separately supplied inputs. In a clean build with the KG3 curve and Hanatos spectral array alone, all 20 Mallett film scans and eight Mallett prints matched the prior renderer on a GPU colour chart. Removing both remaining inputs and substituting a bare 3400 K lamp in an experimental renderer changed all eight print outputs. The experiment is in Luka's separate `sf-optics-check-1130` checkout. The original Windows downloads are available on GitHub.
 
-All six published Windows ZIPs and their checksums have been withdrawn. The tags preserve corresponding source and include the historical data. Windows distribution remains paused. See the release notes.
+On 2026-12-04 the six original Windows ZIPs and their checksum files were restored. The tags preserve corresponding source and include the historical data. See the release notes.
 
 Version 1.0.0 packages the dual-host Viewer correction with its 16.4 active Lens limitation documented at download. Release packaging uses the tagged clean checkout, both host panels and the Windows/Vulkan contract suite. Nudge’s public beta targets Resolve. The separate Capture One bridge has build and launcher checks on both exact hosts. Live hardware validation with Spektrafilm 1.0 is still open.
 

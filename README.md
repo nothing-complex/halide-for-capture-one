@@ -2,7 +2,7 @@
 
 Film simulation and stock profiles by [Andrea Volpato](https://github.com/andreavolpato/spektrafilm). GPU port by [Aedan Diez](https://github.com/chaert-s/spektrafilm-ofx). Independent Capture One integration by Luka Kauzlaric.
 
-**Windows downloads are paused.** The existing Windows builds were released as Spektrafilm for Capture One. Halide is the new name for this independent integration.
+**[Download Halide 1.0 for Windows](https://github.com/nothing-complex/halide-for-capture-one/releases/tag/v1.0.0).** The original Windows build uses the former name, Spektrafilm for Capture One. [Browse all releases](https://github.com/nothing-complex/halide-for-capture-one/releases).
 
 <img src="assets/Spektrafilm.png" width="96" alt="A silver sphere nested in a blue-violet shell" />
 
@@ -32,11 +32,11 @@ Capture One provides older installers in your account when your license supports
 
 With both versions installed, choose **Capture One version** in the launcher's left sidebar. Each version has its own recent projects and pins. **Open a copy of your catalog for the 16.9 trial** so you can return to the 16.4 original after the trial. Capture One upgrades older catalog databases when opening them in 16.9. [Capture One 16.9.1 release notes](https://support.captureone.com/hc/en-us/articles/40617282859677-Capture-One-16-9-1-release-notes)
 
-## Open a previously downloaded copy
+## Download and install
 
 Previously downloaded builds may still show the Spektrafilm for Capture One name in the launcher, shortcut and panel.
 
-1. If you already have the Windows x64 ZIP, extract it to a local folder.
+1. Download the Windows x64 ZIP from the release page and extract it to a local folder. Compare its SHA-256 with the adjacent checksum file.
 2. Run **Install Spektrafilm for Capture One.cmd**. It installs under your Windows account and creates a desktop shortcut. The shortcut is called **Halide** in the rebranded build. A fresh install uses `%LOCALAPPDATA%\Programs\Spektrafilm for Capture One`.
 3. Close Capture One. Use the new shortcut and select a catalog, or choose **Browse** to add an existing `.cocatalogdb` file. Select **Open with Halide**. The launcher backs up the closed database before opening it.
 4. Select a photo and open the film tool tab. Allow the Viewer to develop the first frame.
